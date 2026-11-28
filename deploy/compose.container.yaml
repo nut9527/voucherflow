@@ -50,8 +50,14 @@ services:
       VF_REDIS_PORT: "6379"
       VF_CACHE_ENABLED: "true"
       VF_RATE_LIMIT_ENABLED: "true"
-      VF_MESSAGING_ENABLED: "true"
-      VF_MESSAGING_PUBLISHING_ENABLED: "true"
+      VF_CLAIM_CAMPAIGN_LIMIT: "${VF_CLAIM_CAMPAIGN_LIMIT:-100}"
+      VF_MESSAGING_ENABLED: "${VF_MESSAGING_ENABLED:-true}"
+      VF_CLAIM_CONSUMER_ENABLED: "${VF_CLAIM_CONSUMER_ENABLED:-true}"
+      VF_CLAIM_SERVICE_RATE: "${VF_CLAIM_SERVICE_RATE:-65}"
+      VF_CLAIM_QUEUE_BUDGET: "${VF_CLAIM_QUEUE_BUDGET:-40s}"
+      VF_CLAIM_CONSUMER_THREADS: "${VF_CLAIM_CONSUMER_THREADS:-4}"
+      VF_CLAIM_WORKER_RATE: "${VF_CLAIM_WORKER_RATE:-65}"
+      VF_CLAIM_TICKET_SECRET: ${VF_CLAIM_TICKET_SECRET:-}
       VF_MQ_ENDPOINTS: broker:8081
       VF_SUPPLIER_ENABLED: "true"
       VF_SUPPLIER_URL: http://supplier:8090
@@ -64,8 +70,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      broker:
-        condition: service_started
       supplier:
         condition: service_started
     stop_grace_period: 45s

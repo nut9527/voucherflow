@@ -59,7 +59,15 @@
                 v.campaign_id != o.campaign_id OR v.user_id != o.user_id OR v.expires_at != o.expires_at OR o.status != 'FULFILLED'
                 OR (v.status='USED' AND (SELECT COUNT(*) FROM redemption_records r WHERE r.voucher_id=v.id) != 1)
                 OR (v.status='UNUSED' AND EXISTS(SELECT 1 FROM redemption_records r WHERE r.voucher_id=v.id))
-        ))
+        )) +
+        (SELECT COUNT(*) FROM campaign_stock_buckets b
+         LEFT JOIN (
+            SELECT stock_bucket, SUM(status IN ('PENDING','UNKNOWN')) AS pending,
+                   SUM(status='FULFILLED') AS fulfilled
+            FROM fulfillment_orders WHERE campaign_id=#{campaignId} GROUP BY stock_bucket
+         ) o ON o.stock_bucket=b.bucket_no
+         WHERE b.campaign_id=#{campaignId} AND
+           (b.reserved_stock!=COALESCE(o.pending,0) OR b.issued_stock!=COALESCE(o.fulfilled,0)))
     </select>
     <select id="databaseNow" resultType="java.time.Instant">SELECT UTC_TIMESTAMP(3)</select>
 </mapper>

@@ -11,7 +11,8 @@ $files = @('compose.yaml', 'deploy/compose.container.yaml')
 $compose = @(Get-ProjectComposeArguments -ComposeFiles $files) + @('--profile', 'linux')
 
 if ($Action -eq 'stop') {
-    docker @compose stop --timeout 45
+    $allServices = @(Get-ProjectComposeArguments -ComposeFiles ($files + 'deploy/compose.claim-workers.yaml')) + @('--profile', 'linux')
+    docker @allServices stop --timeout 45
     exit $LASTEXITCODE
 }
 
@@ -22,20 +23,25 @@ if ($LASTEXITCODE -ne 0 -or $dockerOs -ne 'linux') {
 & (Join-Path $PSScriptRoot 'setup-local.ps1')
 foreach ($module in @('.', 'supplier-simulator')) {
     $exitCode = Invoke-ProjectMaven -MavenArguments @(
-        '-f', (Join-Path $module 'pom.xml'), '-Dmaven.test.skip=true', 'package'
+        '-f', (Join-Path $module 'pom.xml'), '-Dmaven.test.skip=true', 'clean', 'package'
     )
     if ($exitCode -ne 0) { exit $exitCode }
 }
 
 $previousFaults = [Environment]::GetEnvironmentVariable('VF_SUPPLIER_FAULTS_ENABLED', 'Process')
+$previousMessaging = [Environment]::GetEnvironmentVariable('VF_MESSAGING_ENABLED', 'Process')
 try {
     $env:VF_SUPPLIER_FAULTS_ENABLED = $Faults.IsPresent.ToString().ToLowerInvariant()
     docker @compose up -d --wait --wait-timeout 120 mysql redis supplier-db
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     docker @compose up -d namesrv broker
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & (Join-Path $PSScriptRoot 'mq-bootstrap.ps1') -ComposeFiles $files
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    try {
+        if ($LASTEXITCODE -ne 0) { throw 'Broker startup failed.' }
+        & (Join-Path $PSScriptRoot 'mq-bootstrap.ps1') -ComposeFiles $files
+    } catch {
+        $env:VF_MESSAGING_ENABLED = 'false'
+        Write-Warning "Queued claims are offline. Direct fulfillment and redemption will start. Restart after broker recovery. $($_.Exception.Message)"
+    }
     docker @compose up -d --build supplier app
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -51,4 +57,5 @@ try {
     }
 } finally {
     [Environment]::SetEnvironmentVariable('VF_SUPPLIER_FAULTS_ENABLED', $previousFaults, 'Process')
+    [Environment]::SetEnvironmentVariable('VF_MESSAGING_ENABLED', $previousMessaging, 'Process')
 }

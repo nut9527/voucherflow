@@ -31,7 +31,13 @@ function Wait-TerminalOrder {
 }
 
 try {
-    Assert-RecoveryArchive $snapshot $manifest
+    $storeArchive = Join-Path $snapshot 'broker-store.tar.gz'
+    if (!$manifest.PSObject.Properties['brokerStoreSha256']) { throw 'Missing broker storage manifest.' }
+    if ($manifest.brokerStoreSha256 -and (Get-FileHash -LiteralPath $storeArchive).Hash -ne $manifest.brokerStoreSha256) {
+        throw 'Broker store archive checksum mismatch.'
+    }
+    $accepted = $manifest.acceptedClaims
+    if ($accepted.Count -and !$manifest.brokerStoreSha256) { throw 'Missing archive for accepted claims.' }
     if ($Action -eq 'Prepare') {
         # 准备阶段导入两端快照，并逐表核对恢复数据。
         foreach ($service in @('mysql', 'supplier-db')) {
@@ -47,12 +53,19 @@ try {
             & (Join-Path $PSScriptRoot 'restore-local.ps1') -Service $service -Database $database `
                 -Backup (Join-Path $snapshot "$service.sql") -ComposeFiles $files -Project $project
             $grant = @'
-MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot <<SQL
-GRANT ALL PRIVILEGES ON $1.* TO '$MYSQL_USER'@'%';
-SQL
+MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "GRANT ALL PRIVILEGES ON $1.* TO '$MYSQL_USER'@'%';"
 '@
             docker @compose exec -T $service sh -c $grant sh $database
             if ($LASTEXITCODE -ne 0) { throw 'Cannot authorize the isolated application database account.' }
+            if ($service -eq 'mysql' -and ($manifest.main.tables.table -contains 'campaign_stock_buckets')) {
+                $viewCheck = @'
+MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u "$MYSQL_USER" -D "$1" -e "SELECT COUNT(*) FROM campaign_stock_totals; SELECT COUNT(DISTINCT campaign_id) FROM campaign_stock_buckets; SELECT COUNT(*) FROM information_schema.view_table_usage WHERE view_schema=DATABASE() AND view_name='campaign_stock_totals' AND table_schema=DATABASE() AND table_name='campaign_stock_buckets';"
+'@
+                $counts = @(docker @compose exec -T $service sh -c $viewCheck sh $database)
+                if ($LASTEXITCODE -ne 0 -or $counts.Count -ne 3 -or $counts[0] -ne $counts[1] -or $counts[2] -ne '1') {
+                    throw 'Application account cannot reconcile restored inventory view with its buckets.'
+                }
+            }
             $restored = Get-RecoveryDatabaseManifest $compose $service $database
             $expected = if ($service -eq 'mysql') { $manifest.main } else { $manifest.supplier }
             if ($restored.tables.Count -ne $expected.tables.Count) { throw 'Restored table inventory differs.' }
@@ -63,14 +76,29 @@ SQL
                 }
             }
         }
+        $brokerStore = Join-Path $directory 'mq-store'
+        if (Test-Path -LiteralPath $brokerStore) { throw 'Choose a fresh recovery directory for the broker store.' }
+        New-Item -ItemType Directory -Path $brokerStore | Out-Null
+        if ($manifest.brokerStoreSha256) {
+            tar -xzf $storeArchive -C $brokerStore
+            if ($LASTEXITCODE -ne 0) { throw 'Isolated broker restore failed.' }
+        }
         docker @compose up -d namesrv broker
         if ($LASTEXITCODE -ne 0) { throw 'Isolated recovery broker did not start.' }
         & (Join-Path $PSScriptRoot 'mq-bootstrap.ps1') -ComposeFiles $files -Project $project
         if ($LASTEXITCODE -ne 0) { throw 'Isolated recovery messaging bootstrap failed.' }
+        if ($accepted.Count) {
+            $replies = @($accepted | ForEach-Object {
+                "ZADD vf:{claim-queue}:accepted $([long]$_.acceptedAtMs) $([guid]$_.id)"
+            } | docker @compose exec -T redis redis-cli -e --raw)
+            if ($LASTEXITCODE -ne 0 -or $replies.Count -ne $accepted.Count -or @($replies -ne '1').Count) {
+                throw 'Isolated queue admission index differs from the snapshot.'
+            }
+        }
         [ordered]@{ run = $Run; mainTables = $manifest.main.tables.Count; supplierTables = $manifest.supplier.tables.Count; checksumsMatch = $true } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'prepared.json') -Encoding utf8NoBOM
     } elseif ($Action -eq 'Start') {
-        # 启动阶段要求镜像与快照一致，再重放已发送但尚未消费的事件。
+        # 启动阶段要求镜像与快照一致，恢复消费者从备份位点继续处理。
         if (!(Test-Path -LiteralPath (Join-Path $directory 'prepared.json'))) { throw 'Run Prepare successfully before Start.' }
         foreach ($service in @('app', 'supplier')) {
             $name = if ($service -eq 'app') { 'voucherflow:local' } else { 'voucherflow-supplier:local' }
@@ -91,11 +119,6 @@ SQL
             }
         }
         $artifacts | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $directory 'artifacts.json') -Encoding utf8NoBOM
-        if ($manifest.unconsumedSentEvents -gt 0) {
-            docker @compose exec -T app java -Duser.home=/app/.local -Dloader.main=com.example.voucherflow.outbox.DlqReplayTool `
-                -cp /app/voucherflow.jar org.springframework.boot.loader.launch.PropertiesLauncher /recovery/sent-unconsumed.jsonl broker:8081
-            if ($LASTEXITCODE -ne 0) { throw 'Isolated recovery replay failed; archive is preserved.' }
-        }
         Write-Host 'Restored services are ready on the isolated network.'
     } else {
         # 验证阶段等待旧订单收敛，并用一笔新业务检查恢复环境可继续履约。
@@ -103,10 +126,21 @@ SQL
         $base = 'http://127.0.0.1:18080'
         $admin = New-VfApiSession -BaseUrl $base -Username 'admin-demo' -Password $settings['VF_DEMO_ADMIN_PASSWORD']
         try {
+            $deadline = [datetime]::UtcNow.AddSeconds(120)
+            do {
+                $decisions = Get-RecoveryDecisionCount $compose vf_restore_main $accepted
+                if ($decisions -eq $accepted.Count) { break }
+                if ([datetime]::UtcNow -ge $deadline) {
+                    throw "Decided $decisions of $($accepted.Count) accepted claims. Inspect the restored consumer and its dead letters."
+                }
+                Start-Sleep -Seconds 2
+            } while ($true)
             $results = @()
-            # 旧终态必须保持不变；快照中的待处理订单应在恢复后完成。
+            # 保留旧终态与人工暂停；自动履约任务在恢复后继续执行。
             foreach ($old in $manifest.orders) {
-                $order = Wait-TerminalOrder $admin $old.orderId
+                $order = if ($old.jobState -eq 'PAUSED' -and $old.orderId -ne $manifest.pendingOrderId) {
+                    Invoke-VfApi $admin ("/api/admin/fulfillments/" + $old.orderId)
+                } else { Wait-TerminalOrder $admin $old.orderId }
                 if ($old.status -in @('FULFILLED', 'FAILED') -and $order.fulfillmentStatus -ne $old.status) {
                     throw 'Restored terminal order changed its business result.'
                 }
@@ -133,6 +167,14 @@ SQL
             $orders = @(Get-RecoveryOrders $compose vf_restore_main)
             $verified = @()
             foreach ($order in $orders) {
+                if ($order.status -in @('PENDING','UNKNOWN') -and $order.jobState -eq 'PAUSED' -and
+                    ($manifest.orders | Where-Object { $_.orderId -eq $order.orderId -and $_.jobState -eq 'PAUSED' -and $_.requestNo -eq $order.requestNo })) {
+                    $verified += [ordered]@{ orderId = $order.orderId; localStatus = $order.status; jobState = 'PAUSED' }
+                    continue
+                }
+                if ($order.status -in @('PENDING','UNKNOWN')) {
+                    $order.status = (Wait-TerminalOrder $admin $order.orderId).fulfillmentStatus
+                }
                 $remote = Invoke-RestMethod ("http://127.0.0.1:18090/supplier/fulfillments/" + $order.requestNo) `
                     -Headers @{ Authorization = 'Bearer ' + $settings['VF_SUPPLIER_API_TOKEN'] } -TimeoutSec 5
                 $expected = if ($order.status -eq 'FULFILLED') { 'SUCCEEDED' } elseif ($order.status -eq 'FAILED') { 'REJECTED' } else { throw 'Restored order remains unsettled.' }
@@ -160,7 +202,9 @@ SQL
             [ordered]@{
                 run = $Run; project = $project; oldOrders = $results; supplierChecks = $verified
                 pendingOrderId = $manifest.pendingOrderId; newOrderId = $newOrder.orderId
-                unconsumedEventsReplayed = $manifest.unconsumedSentEvents; sourceContainsNewRequest = $false
+                brokerStoreSha256 = $manifest.brokerStoreSha256; sourceContainsNewRequest = $false
+                undecidedClaimsAtSnapshot = $manifest.undecidedClaimCount; recordedAcceptedClaims = $accepted.Count
+                verifiedClaimDecisions = $decisions
                 artifacts = (Get-Content -LiteralPath (Join-Path $directory 'artifacts.json') -Raw | ConvertFrom-Json)
             } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $directory 'verification.json') -Encoding utf8NoBOM
             Write-Host "Verified restored supplier business: $directory"

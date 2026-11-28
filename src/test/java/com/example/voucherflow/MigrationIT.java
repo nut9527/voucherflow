@@ -18,7 +18,6 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
-import org.springframework.transaction.annotation.Transactional;
 
 /** 验证数据库迁移历史、索引、会话配置和 UTC 时间映射。 */
 class MigrationIT extends MySqlIntegrationTest {
@@ -32,7 +31,8 @@ class MigrationIT extends MySqlIntegrationTest {
                         jdbc.queryForList(
                                 "SELECT version FROM flyway_schema_history WHERE success = 1",
                                 String.class))
-                .contains("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
+                .contains(
+                        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14");
         assertThat(
                         jdbc.queryForObject(
                                 """
@@ -53,49 +53,37 @@ class MigrationIT extends MySqlIntegrationTest {
                     GROUP_CONCAT(column_name ORDER BY seq_in_index))
                 FROM information_schema.statistics
                 WHERE table_schema = DATABASE()
-                  AND index_name IN ('ix_outbox_state_created', 'ix_order_status_created', 'ix_diff_state')
+                  AND index_name IN ('ix_job_ready', 'ix_order_status_created', 'ix_diff_state')
                 GROUP BY table_name, index_name
                 """,
                                 String.class))
                 .containsExactlyInAnyOrder(
-                        "outbox_events:ix_outbox_state_created:state,created_at",
+                        "fulfillment_orders:ix_job_ready:job_state,next_run_at,id",
                         "fulfillment_orders:ix_order_status_created:status,created_at",
                         "reconciliation_diffs:ix_diff_state:state");
     }
 
     @Test
-    @Transactional
-    void indexedMetricsPreservePendingCountAndOldestAge() {
-        for (String state : new String[] {"PENDING", "SENDING", "SENT"}) {
-            String id = UUID.randomUUID().toString();
-            jdbc.update(
-                    """
-                    INSERT INTO outbox_events(id,event_type,aggregate_type,aggregate_id,payload,state,created_at)
-                    VALUES (?,'MetricsFixture','TEST',?,'{}',?,TIMESTAMPADD(SECOND,-90,UTC_TIMESTAMP(3)))
-                    """,
-                    id,
-                    id,
-                    state);
-        }
+    void fulfillmentMetricsReflectStoredOrders() {
         var registry = new SimpleMeterRegistry();
         var metrics = new BusinessMetrics(jdbc, registry);
         try {
             metrics.refresh();
             assertThat(registry.get("vf.metrics.last.refresh.epoch.seconds").gauge().value())
                     .isPositive();
-            assertThat(registry.get("vf.outbox.pending").gauge().value())
+            assertThat(registry.get("vf.fulfillment.paused").gauge().value())
                     .isEqualTo(
                             jdbc.queryForObject(
-                                    "SELECT COUNT(*) FROM outbox_events WHERE state IN ('PENDING','SENDING')",
+                                    "SELECT COUNT(*) FROM fulfillment_orders WHERE job_state='PAUSED'",
                                     Double.class));
             double expectedAge =
                     jdbc.queryForObject(
                             """
                     SELECT COALESCE(MAX(TIMESTAMPDIFF(SECOND,created_at,UTC_TIMESTAMP(3))),0)
-                    FROM outbox_events WHERE state IN ('PENDING','SENDING')
+                    FROM fulfillment_orders WHERE status IN ('PENDING','UNKNOWN')
                     """,
                             Double.class);
-            assertThat(registry.get("vf.outbox.oldest.pending.seconds").gauge().value())
+            assertThat(registry.get("vf.fulfillment.oldest.reservation.seconds").gauge().value())
                     .isBetween(expectedAge - 2, expectedAge);
         } finally {
             registry.close();

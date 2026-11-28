@@ -14,14 +14,21 @@ try {
         Start-Sleep -Seconds 2
     }
     if (!$ready) { throw 'RocketMQ broker registration did not become ready.' }
-    foreach ($topic in @('vf_fulfillment', 'vf_notification')) {
-        docker @compose exec -T broker sh mqadmin updateTopic -n namesrv:9876 -c VoucherFlowCluster -t $topic -a '+message.type=NORMAL'
-        if ($LASTEXITCODE -ne 0) { throw "Cannot provision topic $topic" }
-    }
-    # 更新消费者组配置时保留既有消费位点，供服务重启后继续消费。
-    foreach ($group in @('vf_fulfillment_worker', 'vf_notification_worker')) {
-        docker @compose exec -T broker sh mqadmin updateSubGroup -n namesrv:9876 -c VoucherFlowCluster -g $group -m true -r 5
-        if ($LASTEXITCODE -ne 0) { throw "Cannot provision consumer group $group" }
+    docker @compose exec -T broker sh mqadmin updateTopic -n namesrv:9876 -c VoucherFlowCluster -t vf_claim_requests -a '+message.type=NORMAL'
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot provision vf_claim_requests' }
+    docker @compose exec -T broker sh mqadmin updateSubGroup -n namesrv:9876 -c VoucherFlowCluster -g vf_claim_workers -m true -r 5
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot provision vf_claim_workers' }
+    # gRPC POP 默认从队尾初始化。主题尚未写入时，为每个分区持久化零位点。
+    $topicStatus = @(docker @compose exec -T broker sh mqadmin topicStatus -n namesrv:9876 -t vf_claim_requests 2>&1)
+    $offsets = @($topicStatus | ForEach-Object {
+        if ($_ -match '^\s*voucherflow-broker\s+\d+\s+\d+\s+(\d+)') { [long]$Matches[1] }
+    })
+    if ($LASTEXITCODE -ne 0 -or !$offsets.Count) { throw 'Cannot inspect claim topic offsets.' }
+    if (($offsets | Measure-Object -Maximum).Maximum -eq 0) {
+        $initialized = @(docker @compose exec -T broker sh mqadmin resetOffsetByTime -n namesrv:9876 -t vf_claim_requests -g vf_claim_workers -s 0 2>&1)
+        if ($LASTEXITCODE -ne 0 -or @($initialized -match '^\s*voucherflow-broker\s+\d+\s+0\s*$').Count -ne $offsets.Count) {
+            throw 'Cannot initialize all claim queues at offset zero.'
+        }
     }
     Write-Host 'RocketMQ topics and consumer groups are ready. Existing consumer offsets are preserved.'
 } finally { Pop-Location }

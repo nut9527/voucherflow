@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGES = ["compose.yaml", "deploy/compose.container.yaml", "perf/supplier-load.compose.yaml"]
 SECRET_NAMES = ("DB_PASSWORD", "MYSQL_ROOT_PASSWORD", "SUPPLIER_DB_PASSWORD",
                 "SUPPLIER_MYSQL_ROOT_PASSWORD", "SUPPLIER_API_TOKEN", "SUPPLIER_CALLBACK_SECRET",
-                "DEMO_ADMIN_PASSWORD", "DEMO_USER_PASSWORD")
+                "DEMO_ADMIN_PASSWORD", "DEMO_USER_PASSWORD", "CLAIM_TICKET_SECRET")
 
 
 def save(path, value):
@@ -81,12 +81,12 @@ class Stack:
             if time.monotonic() > deadline:
                 raise TimeoutError("Isolated broker registration timed out")
             time.sleep(1)
-        for topic in ("vf_fulfillment", "vf_notification"):
-            self.cmd("exec", "-T", "broker", "sh", "mqadmin", "updateTopic", "-n", "namesrv:9876",
-                     "-c", "VoucherFlowCluster", "-t", topic, "-a", "+message.type=NORMAL")
-        for group in ("vf_fulfillment_worker", "vf_notification_worker"):
-            self.cmd("exec", "-T", "broker", "sh", "mqadmin", "updateSubGroup", "-n", "namesrv:9876",
-                     "-c", "VoucherFlowCluster", "-g", group, "-m", "true", "-r", "5")
+        self.cmd("exec", "-T", "broker", "sh", "mqadmin", "updateTopic", "-n", "namesrv:9876",
+                     "-c", "VoucherFlowCluster", "-t", "vf_claim_requests", "-a", "+message.type=NORMAL")
+        self.cmd("exec", "-T", "broker", "sh", "mqadmin", "updateSubGroup", "-n", "namesrv:9876",
+                     "-c", "VoucherFlowCluster", "-g", "vf_claim_workers", "-m", "true", "-r", "5")
+        self.cmd("exec", "-T", "broker", "sh", "mqadmin", "resetOffsetByTime", "-n", "namesrv:9876",
+                 "-t", "vf_claim_requests", "-g", "vf_claim_workers", "-s", "0")
         self.cmd("up", "-d", "--pull", "never", "--no-build", "app")
         self.base = "http://" + self.cmd("port", "app", "8080")
         self.supplier = "http://" + self.cmd("port", "supplier", "8090")
@@ -219,10 +219,11 @@ def analyze(stack, admin, scenario, campaign, count, seconds, directory, resume_
              and inventory_ok and supplier_delta == count and not anomalies)
     arrivals_after_resume = sum(int(r[4]) > resume_ms for r in rows) if resume_ms else None
     racing_arrivals = sum(resume_ms < int(r[4]) <= drained_at for r in rows) if drained_at else None
-    if scenario != "normal":
-        expected_state = "WAITING_EVENT" if scenario == "broker" else "READY"
-        valid &= bool(paused_states[expected_state] and cohort and drained_at and arrivals_after_resume
+    if scenario == "worker":
+        valid &= bool(paused_states["READY"] and cohort and drained_at and arrivals_after_resume
                       and racing_arrivals and cutoff is not None and drained_at < cutoff)
+    elif scenario == "broker":
+        valid &= bool(paused_states["DONE"] and arrivals_after_resume)
     samples = []
     for row in rows:
         index = int(row[0].split("-")[-1])
@@ -369,7 +370,8 @@ def main():
             if args.run_demos:
                 env = dict(stack.env, VF_DEMO_ADMIN_PASSWORD=stack.settings["VF_DEMO_ADMIN_PASSWORD"],
                            VF_DEMO_USER_PASSWORD=stack.settings["VF_DEMO_USER_PASSWORD"])
-                for script, extra in [("demo-flow", []), ("demo-supplier", ["-SupplierUrl",stack.supplier])]:
+                for script, extra in [("demo-flow", []), ("demo-queued", []),
+                                      ("demo-supplier", ["-SupplierUrl", stack.supplier])]:
                     subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "scripts" / (script+".ps1")),
                                     "-BaseUrl",stack.base,*extra],env=env,cwd=ROOT,check=True,timeout=180)
             if not all(r["passed"] for r in report["rounds"]):

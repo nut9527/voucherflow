@@ -2,7 +2,6 @@ package com.example.voucherflow;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.doReturn;
 
 import com.example.voucherflow.campaign.CampaignDtos;
 import com.example.voucherflow.campaign.CampaignService;
@@ -62,20 +61,20 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
     @Autowired tools.jackson.databind.ObjectMapper json;
     @Autowired SupplierCallbackService callbacks;
     @Autowired FulfillmentWorker worker;
-    @Autowired com.example.voucherflow.outbox.EventCodec eventCodec;
-    @Autowired com.example.voucherflow.outbox.ConsumedEventStore consumedEvents;
+    private final java.util.List<Long> testOrders = new java.util.ArrayList<>();
 
-    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
-    com.example.voucherflow.outbox.MessagingProperties messaging;
-
-    @org.junit.jupiter.api.BeforeEach
-    void enableMessagingContract() {
-        doReturn(true).when(messaging).enabled();
-        doReturn(true).when(messaging).publishingEnabled();
+    @org.junit.jupiter.api.AfterEach
+    void restoreSupplierSettings() {
+        properties.setEnabled(true);
+        for (long id : testOrders) {
+            jdbc.update(
+                    "UPDATE fulfillment_orders SET job_state='PAUSED',lease_until=NULL,execution_token=NULL WHERE id=? AND job_state IN ('READY','RUNNING')",
+                    id);
+        }
     }
 
     @Test
-    void pausedPublishingRejectsNewSupplierWorkButPreservesClaimReplay() {
+    void disabledSupplierRejectsNewWorkButPreservesClaimReplay() {
         var now = Instant.now();
         long campaign =
                 as(
@@ -98,9 +97,11 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                                                                 "v1",
                                                                 testStoreId(),
                                                                 "饮品",
-                                                                "到店兑换一次"))
+                                                                "到店兑换一次",
+                                                                com.example.voucherflow.campaign
+                                                                        .model.ClaimMode.DIRECT))
                                                 .id()));
-        doReturn(false).when(messaging).publishingEnabled();
+        properties.setEnabled(false);
         assertThatThrownBy(() -> as(admin(), Role.ADMIN, () -> campaigns.publish(campaign)))
                 .isInstanceOfSatisfying(
                         BusinessException.class,
@@ -112,23 +113,27 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                                 "SELECT status FROM campaigns WHERE id=?", String.class, campaign))
                 .isEqualTo("DRAFT");
 
-        doReturn(true).when(messaging).publishingEnabled();
+        properties.setEnabled(true);
         as(admin(), Role.ADMIN, () -> campaigns.publish(campaign));
         long user =
                 jdbc.queryForObject("SELECT id FROM users WHERE username='user-demo'", Long.class);
-        doReturn(false).when(messaging).publishingEnabled();
+        properties.setEnabled(false);
         assertThatThrownBy(() -> as(user, Role.USER, () -> claims.claim(campaign)))
                 .isInstanceOfSatisfying(
                         BusinessException.class,
                         error -> assertThat(error.code()).isEqualTo(ErrorCode.SYSTEM_BUSY));
         assertThat(count("SELECT COUNT(*) FROM fulfillment_orders WHERE campaign_id=?", campaign))
                 .isZero();
-        assertThat(count("SELECT available_stock FROM campaigns WHERE id=?", campaign))
+        assertThat(
+                        count(
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                campaign))
                 .isEqualTo(1);
 
-        doReturn(true).when(messaging).publishingEnabled();
+        properties.setEnabled(true);
         var original = as(user, Role.USER, () -> claims.claim(campaign));
-        doReturn(false).when(messaging).publishingEnabled();
+        testOrders.add(Long.parseLong(original.orderId()));
+        properties.setEnabled(false);
         var replay = as(user, Role.USER, () -> claims.claim(campaign));
         assertThat(replay.orderId()).isEqualTo(original.orderId());
         assertThat(replay.replayed()).isTrue();
@@ -224,7 +229,10 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                                 "SELECT COUNT(*) FROM stock_ledger WHERE order_id=? AND entry_type='CONFIRM'",
                                 id))
                 .isEqualTo(1);
-        assertThat(count("SELECT reserved_stock FROM campaigns WHERE id=?", order.campaignId()))
+        assertThat(
+                        count(
+                                "SELECT reserved_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                order.campaignId()))
                 .isZero();
     }
 
@@ -305,7 +313,10 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                         "CALLBACK",
                         null,
                         result(order, "NOT_FOUND", null, null)));
-        assertThat(count("SELECT reserved_stock FROM campaigns WHERE id=?", order.campaignId()))
+        assertThat(
+                        count(
+                                "SELECT reserved_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                order.campaignId()))
                 .isEqualTo(1);
         finalizer.applyReceipt(
                 evidence.record(
@@ -315,7 +326,10 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                         null,
                         result(order, "REJECTED", 2L, null)));
         assertThat(store.find(id).status()).isEqualTo("FAILED");
-        assertThat(count("SELECT available_stock FROM campaigns WHERE id=?", order.campaignId()))
+        assertThat(
+                        count(
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                order.campaignId()))
                 .isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM user_vouchers WHERE order_id=?", id)).isZero();
     }
@@ -395,12 +409,6 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
             throws Exception {
         long id = order();
         var original = store.find(id);
-        String payload =
-                jdbc.queryForObject(
-                        "SELECT payload FROM outbox_events WHERE order_id=? AND event_type='FulfillmentRequested.v1'",
-                        String.class,
-                        id);
-        var event = eventCodec.decode(payload);
         String url = "/api/admin/fulfillments/" + id + "/timeline";
         String overdue =
                 "/api/admin/fulfillments/overdue?ageSeconds=60&campaignId=" + original.campaignId();
@@ -410,14 +418,7 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                     "UPDATE fulfillment_orders SET created_at=TIMESTAMPADD(HOUR,-2,UTC_TIMESTAMP(3)) WHERE id=?",
                     id);
             var pending = http.call("GET", overdue, null, 200).path("items").get(0);
-            assertThat(pending.path("lastStep").asText()).isEqualTo("OUTBOX_RECORDED");
-            assertThat(pending.path("publishState").asText()).isEqualTo("PENDING");
-
-            jdbc.update(
-                    "UPDATE outbox_events SET state='SENT',sent_at=UTC_TIMESTAMP(3) WHERE id=?",
-                    event.eventId());
-            consumedEvents.consume(
-                    "vf_fulfillment_worker", event, () -> jobs.registerRequested(event));
+            assertThat(pending.path("jobState").asText()).isEqualTo("READY");
             jdbc.update("UPDATE fulfillment_orders SET job_state=? WHERE id=?", previousState, id);
             if ("PAUSED".equals(previousState)) {
                 applyPausedOrderUpgrade();
@@ -490,7 +491,7 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
             assertThat(done.path("order").path("lastStep").asText()).isEqualTo("VOUCHER_ISSUED");
             assertThat(done.path("order").path("nextAction").asText()).isEqualTo("NONE");
             assertThat(done.path("entries").toString())
-                    .contains("CONSUMER_COMMITTED", "SUPPLIER_RECEIPT_RECORDED");
+                    .contains("ORDER_ACCEPTED", "SUPPLIER_RECEIPT_RECORDED");
             assertThat(done.path("entries").toString()).doesNotContain("supplier-proof-");
             assertThat(http.call("GET", overdue, null, 200).path("items").size()).isZero();
         }
@@ -526,7 +527,7 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                     .isZero();
             assertThat(
                             count(
-                                    "SELECT reserved_stock FROM campaigns WHERE id=?",
+                                    "SELECT reserved_stock FROM campaign_stock_totals WHERE campaign_id=?",
                                     execution.order().campaignId()))
                     .isOne();
         }
@@ -557,6 +558,21 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
         assertThat(retry.order().id()).isEqualTo(id);
         assertThat(retry.action()).isEqualTo("ISSUE");
         assertThat(retry.order().requestNo()).isEqualTo(original.order().requestNo());
+    }
+
+    @Test
+    void expiredQueryBudgetCannotAuthorizeFirstIssue() {
+        long id = order();
+        jdbc.update(
+                """
+                UPDATE fulfillment_orders SET next_action='QUERY',created_at=UTC_TIMESTAMP(3)-INTERVAL 2 HOUR,
+                    next_run_at='2000-01-01' WHERE id=?
+                """,
+                id);
+        assertThat(jobs.claim(1)).isEmpty();
+        assertThat(store.find(id).jobState()).isEqualTo("PAUSED");
+        assertThat(count("SELECT COUNT(*) FROM fulfillment_attempts WHERE order_id=?", id))
+                .isZero();
     }
 
     @Test
@@ -614,7 +630,7 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
         for (long id : blocked) {
             assertThat(
                             count(
-                                    "SELECT reserved_stock FROM campaigns WHERE id=?",
+                                    "SELECT reserved_stock FROM campaign_stock_totals WHERE campaign_id=?",
                                     store.find(id).campaignId()))
                     .isEqualTo(1);
             assertThat(
@@ -748,7 +764,10 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                                             .isEqualTo(
                                                     com.example.voucherflow.common.ErrorCode
                                                             .REPAIR_NOT_ALLOWED));
-            assertThat(count("SELECT reserved_stock FROM campaigns WHERE id=?", order.campaignId()))
+            assertThat(
+                            count(
+                                    "SELECT reserved_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                    order.campaignId()))
                     .isEqualTo(1);
             remote.result = result(order, "REJECTED", 2L, null);
             var receipt = as(admin(), Role.ADMIN, () -> repairs.repair(diff, request));
@@ -963,32 +982,6 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
             var observed = http.call("GET", evidenceUrl, null, 200).path("items").get(0);
             assertThat(observed.path("id").asText()).isEqualTo(diff.id());
             assertThat(observed.path("evidence").asText()).contains("CONFLICT");
-
-            String event =
-                    jdbc.queryForObject(
-                            "SELECT id FROM outbox_events WHERE order_id=? AND event_type='VoucherIssued.v1'",
-                            String.class,
-                            id);
-            jdbc.update("UPDATE outbox_events SET state='FAILED' WHERE id=?", event);
-            long replayable = diff(id, "OUTBOX_PUBLISH_FAILED");
-            jdbc.update(
-                    "UPDATE reconciliation_diffs SET target_event_id=? WHERE id=?",
-                    event,
-                    replayable);
-            long laterReview = diff(id, "TERMINAL_CONFLICT");
-            jdbc.update(
-                    "UPDATE reconciliation_diffs SET state='REVIEW_ONLY' WHERE id=?", laterReview);
-            var next = http.call("GET", timeline, null, 200).path("order");
-            assertThat(next.path("nextAction").asText()).isEqualTo("PREVIEW_REPAIR");
-            assertThat(next.path("diffId").asText()).isEqualTo(Long.toString(replayable));
-            var preview =
-                    http.call(
-                            "GET",
-                            "/api/admin/reconciliation/diffs/" + replayable + "/repair-preview",
-                            null,
-                            200);
-            assertThat(preview.path("allowedOperations").get(0).asText())
-                    .isEqualTo("REPLAY_OUTBOX");
         }
         assertThat(
                         as(admin(), Role.ADMIN, () -> repairs.preview(Long.parseLong(diff.id())))
@@ -1298,7 +1291,10 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                                                                     "v1",
                                                                     testStoreId(),
                                                                     "饮品",
-                                                                    "到店兑换一次"))
+                                                                    "到店兑换一次",
+                                                                    com.example.voucherflow.campaign
+                                                                            .model.ClaimMode
+                                                                            .DIRECT))
                                                     .id());
                             campaigns.publish(id);
                             return id;
@@ -1308,7 +1304,9 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                 "INSERT INTO users(username,password_hash,role) VALUES(?,'unused-test-hash','USER')",
                 name);
         long user = jdbc.queryForObject("SELECT id FROM users WHERE username=?", Long.class, name);
-        return as(user, Role.USER, () -> Long.parseLong(claims.claim(campaign).orderId()));
+        long orderId = as(user, Role.USER, () -> Long.parseLong(claims.claim(campaign).orderId()));
+        testOrders.add(orderId);
+        return orderId;
     }
 
     private long count(String sql, Object... args) {

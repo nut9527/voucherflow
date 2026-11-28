@@ -18,20 +18,7 @@ function Get-RecoveryArtifacts {
     return $artifacts
 }
 
-# 核对未消费事件归档的摘要与条数，确认其与快照清单一致。
-function Assert-RecoveryArchive {
-    param([string]$Directory, $Manifest)
-    $archive = Join-Path $Directory 'sent-unconsumed.jsonl'
-    if (!(Test-Path -LiteralPath $archive -PathType Leaf) -or !$Manifest.archive.sha256 -or
-            (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $Manifest.archive.sha256) {
-        throw 'Recovery event archive is missing or its checksum differs.'
-    }
-    $lines = @(Get-Content -LiteralPath $archive)
-    if ($lines.Count -ne $Manifest.unconsumedSentEvents -or $lines.Count -ne $Manifest.archive.count) {
-        throw 'Recovery event archive count differs.'
-    }
-}
-
+# 在指定容器和数据库执行只读核验。
 function Invoke-RecoverySql {
     param([string[]]$ComposeArguments, [string]$Service, [string]$Database, [string]$Sql)
     $result = $Sql | docker @ComposeArguments exec -T $Service sh -c `
@@ -67,6 +54,26 @@ SELECT JSON_OBJECT('orderId',CAST(id AS CHAR),'campaignId',CAST(campaign_id AS C
 FROM fulfillment_orders WHERE fulfillment_mode='SUPPLIER' ORDER BY id
 '@
     return @(Invoke-RecoverySql $ComposeArguments mysql $Database $sql | ForEach-Object { $_ | ConvertFrom-Json })
+}
+
+function Get-RecoveryAcceptedClaims {
+    param([string[]]$ComposeArguments)
+    $entries = @(docker @ComposeArguments exec -T redis redis-cli -e --raw ZRANGE 'vf:{claim-queue}:accepted' 0 -1 WITHSCORES | Where-Object { $_ })
+    if ($LASTEXITCODE -ne 0 -or $entries.Count % 2 -ne 0) { throw 'Cannot read accepted claim IDs from Redis.' }
+    for ($i = 0; $i -lt $entries.Count; $i += 2) {
+        [pscustomobject]@{ id = ([guid]$entries[$i]).ToString(); acceptedAtMs = [long]$entries[$i + 1] }
+    }
+}
+
+function Get-RecoveryDecisionCount {
+    param([string[]]$ComposeArguments, [string]$Database, [object[]]$Claims)
+    if (!$Claims.Count) { return 0 }
+    $ids = ($Claims | ForEach-Object { "'{0}'" -f ([guid]$_.id) }) -join ','
+    $sql = @"
+SELECT COUNT(*) FROM claim_results r LEFT JOIN fulfillment_orders o ON o.id=r.order_id
+WHERE r.claim_id IN ($ids) AND (r.rejection IS NOT NULL OR (o.user_id=r.user_id AND o.campaign_id=r.campaign_id))
+"@
+    return [long](Invoke-RecoverySql $ComposeArguments mysql $Database $sql)
 }
 
 function Wait-RecoveryHealth {

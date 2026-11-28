@@ -24,8 +24,7 @@ import com.example.voucherflow.issuance.FulfillmentDtos;
 import com.example.voucherflow.issuance.FulfillmentQueryService;
 import com.example.voucherflow.issuance.mapper.OrderMapper;
 import com.example.voucherflow.issuance.model.OrderRow;
-import com.example.voucherflow.outbox.DomainEvent;
-import com.example.voucherflow.outbox.OutboxEventService;
+import com.example.voucherflow.notification.NotificationService;
 import com.example.voucherflow.reconciliation.LocalReconciliationService;
 import com.example.voucherflow.redemption.RedemptionService;
 import com.example.voucherflow.redemption.VoucherDtos;
@@ -39,7 +38,6 @@ import java.sql.Connection;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -61,6 +59,8 @@ import org.springframework.test.util.AopTestUtils;
 import org.springframework.transaction.IllegalTransactionStateException;
 
 /** 验证本地领取到核销的事务闭环，覆盖并发库存、幂等回执、回滚与一致性快照。 */
+@org.springframework.test.context.TestPropertySource(
+        properties = "voucherflow.inventory.local-buckets=8")
 class LocalFlowIT extends MySqlIntegrationTest {
     @Autowired ClaimService claims;
     @Autowired CampaignService campaigns;
@@ -73,7 +73,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
     @MockitoSpyBean LedgerMapper ledgerMapper;
     @MockitoSpyBean VoucherMapper voucherMapper;
     @MockitoSpyBean RedemptionMapper redemptionMapper;
-    @MockitoSpyBean OutboxEventService outbox;
+    @MockitoSpyBean NotificationService notifications;
 
     @AfterEach
     void clearIdentity() {
@@ -167,7 +167,10 @@ class LocalFlowIT extends MySqlIntegrationTest {
         doThrow(failure).when(orderMapper).insert(any(OrderRow.class));
         assertThatThrownBy(() -> as(user, Role.USER, () -> claims.claim(campaign)))
                 .isSameAs(failure);
-        assertThat(count("SELECT available_stock FROM campaigns WHERE id=?", campaign))
+        assertThat(
+                        count(
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                campaign))
                 .isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM fulfillment_orders WHERE campaign_id=?", campaign))
                 .isZero();
@@ -183,7 +186,10 @@ class LocalFlowIT extends MySqlIntegrationTest {
         verify(orderMapper, times(2)).insert(any(OrderRow.class));
         assertThat(count("SELECT COUNT(*) FROM fulfillment_orders WHERE campaign_id=?", campaign))
                 .isZero();
-        assertThat(count("SELECT available_stock FROM campaigns WHERE id=?", campaign))
+        assertThat(
+                        count(
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                campaign))
                 .isEqualTo(1);
     }
 
@@ -207,7 +213,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
         assertThat(stats.confirmCount()).isEqualTo(1);
         assertThat(
                         count(
-                                "SELECT COUNT(*) FROM outbox_events WHERE aggregate_type='USER_VOUCHER' AND aggregate_id=?",
+                                "SELECT COUNT(*) FROM notifications WHERE voucher_id=?",
                                 first.voucherId()))
                 .isEqualTo(1);
         assertThat(as(user, Role.USER, () -> orders.ownedByCampaign(campaign)).orderId())
@@ -248,6 +254,14 @@ class LocalFlowIT extends MySqlIntegrationTest {
                             }
                         });
         assertThat(results.stream().filter(Boolean::booleanValue)).hasSize(stock);
+        assertThat(
+                        count(
+                                "SELECT COUNT(DISTINCT stock_bucket) FROM fulfillment_orders WHERE campaign_id=?",
+                                campaign))
+                .isEqualTo(
+                        count(
+                                "SELECT COUNT(*) FROM campaign_stock_buckets WHERE campaign_id=?",
+                                campaign));
         long winner = users.get(results.indexOf(true));
         var replay = as(winner, Role.USER, () -> claims.claim(campaign));
         assertThat(replay.replayed()).isTrue();
@@ -262,37 +276,81 @@ class LocalFlowIT extends MySqlIntegrationTest {
         assertThat(stats.confirmCount()).isEqualTo(stock);
     }
 
+    @Test
+    void lastAvailableBucketCanBeClaimedAfterAnotherTransactionRollsBack() throws Exception {
+        long campaign = campaign(2), first = user(), next = user();
+        while (next % 2 != first % 2) next = user();
+        long claimant = next;
+        as(first, Role.USER, () -> claims.claim(campaign));
+
+        try (var executor = Executors.newSingleThreadExecutor();
+                var lock = jdbc.getDataSource().getConnection()) {
+            lock.setAutoCommit(false);
+            try (var statement =
+                    lock.prepareStatement(
+                            "UPDATE campaign_stock_buckets SET available_stock=0,issued_stock=1 WHERE campaign_id=? AND available_stock=1")) {
+                statement.setLong(1, campaign);
+                assertThat(statement.executeUpdate()).isOne();
+            }
+            var started = new CountDownLatch(1);
+            var waiting =
+                    executor.submit(
+                            () ->
+                                    as(
+                                            claimant,
+                                            Role.USER,
+                                            () -> {
+                                                started.countDown();
+                                                return claims.claim(campaign);
+                                            }));
+            try {
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> waiting.get(200, TimeUnit.MILLISECONDS))
+                        .isInstanceOf(java.util.concurrent.TimeoutException.class);
+            } finally {
+                lock.rollback();
+            }
+            assertThat(waiting.get(5, TimeUnit.SECONDS).voucherId()).isNotNull();
+        }
+        assertThat(
+                        as(admin(), Role.ADMIN, () -> reconciliation.checkCampaign(campaign))
+                                .consistent())
+                .isTrue();
+    }
+
     @ParameterizedTest
-    @ValueSource(strings = {"order", "ledger", "voucher", "outbox"})
+    @ValueSource(strings = {"order", "ledger", "voucher", "notification"})
     void writeFailureRollsBackEveryBusinessFact(String step) {
         long campaign = campaign(2), user = user();
         var failure = new IllegalStateException("test write failure");
         switch (step) {
             case "order" -> doThrow(failure).when(orderMapper).insert(any(OrderRow.class));
             case "ledger" ->
-                    doThrow(failure).when(ledgerMapper).insert(anyLong(), anyLong(), any());
+                    doThrow(failure).when(ledgerMapper).insertLocalIssue(anyLong(), anyLong());
             case "voucher" -> doThrow(failure).when(voucherMapper).insert(any(VoucherRow.class));
-            case "outbox" -> {
-                OutboxEventService target = AopTestUtils.getUltimateTargetObject(outbox);
+            case "notification" -> {
+                NotificationService target = AopTestUtils.getUltimateTargetObject(notifications);
                 doAnswer(
                                 call -> {
                                     call.callRealMethod();
-                                    DomainEvent event = call.getArgument(0);
                                     assertThat(
                                                     count(
-                                                            "SELECT COUNT(*) FROM outbox_events WHERE id=?",
-                                                            event.eventId()))
+                                                            "SELECT COUNT(*) FROM notifications WHERE user_id=?",
+                                                            user))
                                             .isEqualTo(1);
                                     throw failure;
                                 })
                         .when(target)
-                        .appendInCurrentTransaction(any());
+                        .record(anyLong(), anyLong(), any());
             }
             default -> throw new IllegalArgumentException(step);
         }
         assertThatThrownBy(() -> as(user, Role.USER, () -> claims.claim(campaign)))
                 .isSameAs(failure);
-        assertThat(count("SELECT available_stock FROM campaigns WHERE id=?", campaign))
+        assertThat(
+                        count(
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                campaign))
                 .isEqualTo(2);
         assertThat(count("SELECT COUNT(*) FROM fulfillment_orders WHERE campaign_id=?", campaign))
                 .isZero();
@@ -300,29 +358,13 @@ class LocalFlowIT extends MySqlIntegrationTest {
                 .isZero();
         assertThat(count("SELECT COUNT(*) FROM stock_ledger WHERE campaign_id=?", campaign))
                 .isZero();
-        assertThat(
-                        count(
-                                "SELECT COUNT(*) FROM outbox_events WHERE JSON_UNQUOTE(JSON_EXTRACT(payload,'$.data.userId'))=?",
-                                Long.toString(user)))
-                .isZero();
+        assertThat(count("SELECT COUNT(*) FROM notifications WHERE user_id=?", user)).isZero();
     }
 
     @Test
-    void outboxCannotWriteOutsideBusinessTransaction() {
-        var event =
-                new DomainEvent(
-                        UUID.randomUUID().toString(),
-                        "VoucherIssued.v1",
-                        1,
-                        "USER_VOUCHER",
-                        "test",
-                        Instant.now(),
-                        null,
-                        Map.of("userId", "test"));
-        assertThatThrownBy(() -> outbox.appendInCurrentTransaction(event))
+    void notificationRequiresOrderTransaction() {
+        assertThatThrownBy(() -> notifications.record(1, 1, null))
                 .isInstanceOf(IllegalTransactionStateException.class);
-        assertThat(count("SELECT COUNT(*) FROM outbox_events WHERE id=?", event.eventId()))
-                .isZero();
     }
 
     @Test
@@ -348,7 +390,11 @@ class LocalFlowIT extends MySqlIntegrationTest {
         var replay = as(admin, Role.ADMIN, () -> redemptions.redeem(voucher));
         assertThat(replay.id()).isEqualTo(first.id());
         assertThat(replay.createdAt()).isEqualTo(first.createdAt());
-        assertThat(count("SELECT available_stock FROM campaigns WHERE id=?", campaign)).isZero();
+        assertThat(
+                        count(
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                campaign))
+                .isZero();
     }
 
     @Test
@@ -388,7 +434,11 @@ class LocalFlowIT extends MySqlIntegrationTest {
                 ErrorCode.VOUCHER_EXPIRED);
         assertThat(as(user, Role.USER, () -> vouchers.ownedDetail(voucher)).status())
                 .isEqualTo("EXPIRED");
-        assertThat(count("SELECT available_stock FROM campaigns WHERE id=?", campaign)).isZero();
+        assertThat(
+                        count(
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                campaign))
+                .isZero();
     }
 
     @Test
@@ -427,6 +477,19 @@ class LocalFlowIT extends MySqlIntegrationTest {
         var stats = as(admin(), Role.ADMIN, () -> reconciliation.checkCampaign(campaign));
         assertThat(stats.differences().values()).allMatch(value -> value == 0);
         assertThat(stats.brokenLinks()).isPositive();
+        assertThat(stats.consistent()).isFalse();
+    }
+
+    @Test
+    void reconciliationChecksTheBucketActuallyChargedToEachOrder() {
+        long campaign = campaign(2);
+        var claim = as(user(), Role.USER, () -> claims.claim(campaign));
+        jdbc.update(
+                "UPDATE fulfillment_orders SET stock_bucket=1-stock_bucket WHERE id=?",
+                claim.orderId());
+        var stats = as(admin(), Role.ADMIN, () -> reconciliation.checkCampaign(campaign));
+        assertThat(stats.differences().values()).allMatch(value -> value == 0);
+        assertThat(stats.brokenLinks()).isEqualTo(2);
         assertThat(stats.consistent()).isFalse();
     }
 
@@ -474,7 +537,10 @@ class LocalFlowIT extends MySqlIntegrationTest {
         assertCode(() -> as(user, Role.USER, () -> claims.claim(campaign)), expected);
         assertThat(count("SELECT COUNT(*) FROM fulfillment_orders WHERE campaign_id=?", campaign))
                 .isZero();
-        assertThat(count("SELECT available_stock FROM campaigns WHERE id=?", campaign))
+        assertThat(
+                        count(
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
+                                campaign))
                 .isEqualTo(1);
     }
 
@@ -633,7 +699,9 @@ class LocalFlowIT extends MySqlIntegrationTest {
                                             null,
                                             testStoreId(),
                                             "饮品",
-                                            "到店兑换一次"));
+                                            "到店兑换一次",
+                                            com.example.voucherflow.campaign.model.ClaimMode
+                                                    .DIRECT));
                     long id = Long.parseLong(created.id());
                     campaigns.publish(id);
                     return id;

@@ -1,9 +1,8 @@
 package com.example.voucherflow.reconciliation;
 
+import jakarta.annotation.PostConstruct;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
-
-import jakarta.annotation.PostConstruct;
 
 /** 控制对账扫描每批最多读取的订单数量。 */
 @Component

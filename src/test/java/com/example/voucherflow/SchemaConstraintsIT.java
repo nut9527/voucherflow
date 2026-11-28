@@ -15,14 +15,14 @@ class SchemaConstraintsIT extends MySqlIntegrationTest {
     void rejectsNegativeStockEvenWhenTotalStillBalances() {
         long campaign = campaign();
         rejects(
-                "ck_campaign_stock_nonnegative",
+                "ck_bucket_stock_nonnegative",
                 () ->
                         jdbc.update(
-                                "UPDATE campaigns SET available_stock=-1,reserved_stock=11 WHERE id=?",
+                                "UPDATE campaign_stock_buckets SET available_stock=-1,reserved_stock=11 WHERE campaign_id=?",
                                 campaign));
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT available_stock FROM campaigns WHERE id=?",
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
                                 Integer.class,
                                 campaign))
                 .isEqualTo(10);
@@ -32,11 +32,14 @@ class SchemaConstraintsIT extends MySqlIntegrationTest {
     void rejectsBrokenStockSum() {
         long campaign = campaign();
         rejects(
-                "ck_campaign_stock_sum",
-                () -> jdbc.update("UPDATE campaigns SET available_stock=9 WHERE id=?", campaign));
+                "ck_bucket_stock_sum",
+                () ->
+                        jdbc.update(
+                                "UPDATE campaign_stock_buckets SET available_stock=9 WHERE campaign_id=?",
+                                campaign));
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT available_stock FROM campaigns WHERE id=?",
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
                                 Integer.class,
                                 campaign))
                 .isEqualTo(10);
@@ -73,6 +76,29 @@ class SchemaConstraintsIT extends MySqlIntegrationTest {
                                 Long.class,
                                 campaign))
                 .isEqualTo(original);
+    }
+
+    @Test
+    void claimDecisionCannotBothRejectAndCreateAnOrder() {
+        long campaign = campaign();
+        long order = order(campaign);
+        rejects(
+                "ck_claim_decision",
+                () ->
+                        jdbc.update(
+                                "INSERT INTO claim_results(claim_id,campaign_id,user_id,order_id,rejection) VALUES(UUID(),?,?,?,'OUT_OF_STOCK')",
+                                campaign,
+                                userId("user-demo"),
+                                order));
+    }
+
+    @Test
+    void permitsOneInAppNotificationPerOrder() {
+        long order = order(campaign());
+        long user = userId("user-demo");
+        String insert = "INSERT INTO notifications(user_id,order_id,content) VALUES (?,?,'通知')";
+        jdbc.update(insert, user, order);
+        rejects("uk_notification_order_channel", () -> jdbc.update(insert, user, order));
     }
 
     @Test
@@ -200,13 +226,18 @@ class SchemaConstraintsIT extends MySqlIntegrationTest {
         String name = "schema-" + UUID.randomUUID();
         jdbc.update(
                 """
-                INSERT INTO campaigns(name,total_stock,available_stock,status,start_at,end_at,redeem_end_at,fulfillment_mode,created_by)
-                VALUES (?,10,10,'DRAFT',DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 1 HOUR),
+                INSERT INTO campaigns(name,total_stock,status,start_at,end_at,redeem_end_at,fulfillment_mode,created_by)
+                VALUES (?,10,'DRAFT',DATE_SUB(UTC_TIMESTAMP(3),INTERVAL 1 HOUR),
                     DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 1 HOUR),DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 1 DAY),'LOCAL',?)
                 """,
                 name,
                 userId("admin-demo"));
-        return jdbc.queryForObject("SELECT id FROM campaigns WHERE name=?", Long.class, name);
+        long campaign =
+                jdbc.queryForObject("SELECT id FROM campaigns WHERE name=?", Long.class, name);
+        jdbc.update(
+                "INSERT INTO campaign_stock_buckets(campaign_id,bucket_no,capacity,available_stock) VALUES (?,0,10,10)",
+                campaign);
+        return campaign;
     }
 
     private long order(long campaign) {

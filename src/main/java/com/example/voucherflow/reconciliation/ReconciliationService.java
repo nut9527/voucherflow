@@ -1,13 +1,12 @@
 package com.example.voucherflow.reconciliation;
 
-import org.springframework.stereotype.Service;
-
 import com.example.voucherflow.common.PageQuery;
 import com.example.voucherflow.common.PageResult;
 import com.example.voucherflow.identity.CurrentUser;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.DiffDetail;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RunDetail;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RunRequest;
+import org.springframework.stereotype.Service;
 
 /** 校验管理员身份，提供对账任务创建、详情和差异分页查询。 */
 @Service

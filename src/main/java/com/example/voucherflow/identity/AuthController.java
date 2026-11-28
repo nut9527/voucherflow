@@ -1,10 +1,9 @@
 package com.example.voucherflow.identity;
 
+import com.example.voucherflow.common.ApiResponse;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import com.example.voucherflow.common.ApiResponse;
 
 /** 提供 CSRF 凭证和当前登录身份查询，登录与退出由安全过滤器处理。 */
 @RestController

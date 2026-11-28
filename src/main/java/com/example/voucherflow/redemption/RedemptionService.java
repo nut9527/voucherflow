@@ -1,10 +1,5 @@
 package com.example.voucherflow.redemption;
 
-import java.util.Objects;
-
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
-
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.identity.CurrentUser;
@@ -13,6 +8,9 @@ import com.example.voucherflow.redemption.mapper.VoucherMapper;
 import com.example.voucherflow.redemption.model.RedemptionRow;
 import com.example.voucherflow.redemption.model.VoucherRow;
 import com.example.voucherflow.redemption.model.VoucherStatus;
+import java.util.Objects;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 在同一事务内核销券并生成回执，重复核销返回首次回执。 */
 @Service
@@ -38,8 +36,9 @@ public class RedemptionService {
         long adminId = currentUser.requireAdminId();
         return tx.execute(
                 status -> {
-                    var voucher = vouchers.lockById(voucherId)
-                            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+                    var voucher =
+                            vouchers.lockById(voucherId)
+                                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
                     if (voucher.getStoreId() != null) {
                         throw new BusinessException(ErrorCode.FORBIDDEN);
                     }
@@ -74,8 +73,7 @@ public class RedemptionService {
                     redemptions
                             .findByVoucherId(voucherId)
                             .orElseThrow(
-                                    () -> new IllegalStateException(
-                                            "Used voucher has no receipt")),
+                                    () -> new IllegalStateException("Used voucher has no receipt")),
                     true);
         }
         if (vouchers.markUsedIfValid(voucherId) != 1) {

@@ -1,8 +1,7 @@
 package com.example.voucherflow.issuance.model;
 
-import java.time.Instant;
-
 import com.example.voucherflow.campaign.model.FulfillmentMode;
+import java.time.Instant;
 
 /** 订单持久化模型，保存领取身份、履约方式及供应商幂等请求快照。 */
 public class OrderRow {
@@ -11,6 +10,16 @@ public class OrderRow {
     private String requestNo;
     private long campaignId;
     private long userId;
+    private int stockBucket;
+
+    public int getStockBucket() {
+        return stockBucket;
+    }
+
+    public void setStockBucket(int stockBucket) {
+        this.stockBucket = stockBucket;
+    }
+
     private FulfillmentMode fulfillmentMode;
     private String supplierId;
     private String productCode;

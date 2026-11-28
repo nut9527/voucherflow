@@ -9,6 +9,7 @@
         <result column="store_id" property="storeId"/>
         <result column="redeemable_item" property="redeemableItem"/>
         <result column="usage_rules" property="usageRules"/>
+        <result column="stock_bucket_count" property="stockBucketCount"/>
         <result column="total_stock" property="totalStock"/>
         <result column="available_stock" property="availableStock"/>
         <result column="reserved_stock" property="reservedStock"/>
@@ -17,6 +18,7 @@
         <result column="start_at" property="startAt"/>
         <result column="end_at" property="endAt"/>
         <result column="redeem_end_at" property="redeemEndAt"/>
+        <result column="claim_mode" property="claimMode"/>
         <result column="fulfillment_mode" property="fulfillmentMode"/>
         <result column="supplier_id" property="supplierId"/>
         <result column="product_code" property="productCode"/>
@@ -28,20 +30,20 @@
 
     <insert id="insertDraft" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO campaigns
-            (name,description,total_stock,available_stock,reserved_stock,issued_stock,status,
-             start_at,end_at,redeem_end_at,fulfillment_mode,supplier_id,product_code,contract_version,
+            (name,description,total_stock,stock_bucket_count,status,
+             start_at,end_at,redeem_end_at,claim_mode,fulfillment_mode,supplier_id,product_code,contract_version,
              store_id,redeemable_item,usage_rules,created_by,created_at,updated_at)
-        VALUES (#{name},#{description},#{totalStock},#{totalStock},0,0,'DRAFT',
-                #{startAt},#{endAt},#{redeemEndAt},#{fulfillmentMode},#{supplierId},#{productCode},
+        VALUES (#{name},#{description},#{totalStock},#{stockBucketCount},'DRAFT',
+                #{startAt},#{endAt},#{redeemEndAt},#{claimMode},#{fulfillmentMode},#{supplierId},#{productCode},
                 #{contractVersion},#{storeId},#{redeemableItem},#{usageRules},#{createdBy},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
     </insert>
     <!-- 仅草稿可重设总库存，此时全部库存仍为可用库存。 -->
     <update id="updateDraft">
         UPDATE campaigns
         SET name=#{params.name},description=#{params.description},
-            total_stock=#{params.totalStock},available_stock=#{params.totalStock},
+            total_stock=#{params.totalStock},
             start_at=#{params.startAt},end_at=#{params.endAt},redeem_end_at=#{params.redeemEndAt},
-            fulfillment_mode=#{params.fulfillmentMode},supplier_id=#{params.supplierId},
+            claim_mode=#{params.claimMode},fulfillment_mode=#{params.fulfillmentMode},supplier_id=#{params.supplierId},
             product_code=#{params.productCode},contract_version=#{params.contractVersion},
             store_id=#{params.storeId},redeemable_item=#{params.redeemableItem},usage_rules=#{params.usageRules},
             updated_at=UTC_TIMESTAMP(3)
@@ -50,6 +52,30 @@
     <select id="storeExists" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM stores WHERE id=#{storeId})
     </select>
+    <sql id="withStock">
+        SELECT c.*, COALESCE(s.available_stock,IF(c.status='DRAFT',c.total_stock,0)) AS available_stock,
+            COALESCE(s.reserved_stock,0) AS reserved_stock, COALESCE(s.issued_stock,0) AS issued_stock
+        FROM campaigns c LEFT JOIN campaign_stock_totals s ON s.campaign_id=c.id
+    </sql>
+    <select id="findById" resultMap="campaign"><include refid="withStock"/> WHERE c.id=#{id}</select>
+    <select id="findAdminPage" resultMap="campaign">
+        <include refid="withStock"/> WHERE c.id&gt;#{afterId} ORDER BY c.id LIMIT #{limit}
+    </select>
+    <select id="shareById" resultMap="campaign">
+        SELECT * FROM campaigns WHERE id=#{id} FOR SHARE
+    </select>
+    <insert id="initializeBuckets">
+        INSERT INTO campaign_stock_buckets(campaign_id,bucket_no,capacity,available_stock)
+        WITH RECURSIVE numbers(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM numbers WHERE n&lt;31),
+        stock AS (
+            SELECT c.id, n,
+               CASE WHEN c.fulfillment_mode='SUPPLIER' THEN c.total_stock
+                    ELSE (c.total_stock DIV c.stock_bucket_count)+(n&lt;MOD(c.total_stock,c.stock_bucket_count)) END AS quota
+            FROM campaigns c JOIN numbers ON n=0 OR (c.fulfillment_mode='LOCAL' AND n&lt;LEAST(c.stock_bucket_count,c.total_stock))
+            WHERE c.id=#{id}
+        )
+        SELECT id,n,quota,quota FROM stock
+    </insert>
     <!-- 行锁将同一活动的管理操作与库存变化串行化，锁在调用方事务结束时释放。 -->
     <select id="lockById" resultMap="campaign">
         SELECT * FROM campaigns WHERE id=#{id} FOR UPDATE

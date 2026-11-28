@@ -18,6 +18,7 @@ public enum ErrorCode {
     CAMPAIGN_DISABLED(HttpStatus.CONFLICT, "活动已停用"),
     OUT_OF_STOCK(HttpStatus.CONFLICT, "权益已领完"),
     VOUCHER_EXPIRED(HttpStatus.CONFLICT, "权益已过期"),
+    SUPPLIER_CAPACITY(HttpStatus.SERVICE_UNAVAILABLE, "供应商待发订单已满"),
     SYSTEM_BUSY(HttpStatus.SERVICE_UNAVAILABLE, "系统繁忙，请稍后重试"),
     RESULT_UNKNOWN(HttpStatus.SERVICE_UNAVAILABLE, "结果待确认，请查询原订单"),
     REVISION_CONFLICT(HttpStatus.CONFLICT, "记录已变更，请重新复核"),

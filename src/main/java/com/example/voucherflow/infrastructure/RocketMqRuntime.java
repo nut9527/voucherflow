@@ -1,228 +1,190 @@
 package com.example.voucherflow.infrastructure;
 
-import java.util.List;
-import java.util.concurrent.ArrayBlockingQueue;
+import com.example.voucherflow.common.BusinessException;
+import com.example.voucherflow.common.ErrorCode;
+import com.example.voucherflow.queue.ClaimCommand;
+import com.example.voucherflow.queue.ClaimDecisions;
+import com.example.voucherflow.queue.ClaimQueueBudget;
+import com.example.voucherflow.queue.ClaimQueueProperties;
+import java.nio.ByteBuffer;
+import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-
+import org.apache.rocketmq.client.apis.ClientConfiguration;
+import org.apache.rocketmq.client.apis.ClientException;
+import org.apache.rocketmq.client.apis.ClientServiceProvider;
+import org.apache.rocketmq.client.apis.StaticSessionCredentialsProvider;
+import org.apache.rocketmq.client.apis.consumer.FilterExpression;
 import org.apache.rocketmq.client.apis.consumer.SimpleConsumer;
 import org.apache.rocketmq.client.apis.message.MessageView;
 import org.apache.rocketmq.client.apis.producer.Producer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import tools.jackson.databind.ObjectMapper;
 
-import com.example.voucherflow.outbox.MessagingProperties;
-import com.example.voucherflow.outbox.OutboxDispatcher;
-import com.example.voucherflow.outbox.OutboxLeaseService;
-import com.example.voucherflow.outbox.RocketMqConsumerLoop;
-import com.example.voucherflow.outbox.RocketMqEventSender;
-
-/** 管理消息连接、发送与消费调度、过期租约回收以及客户端停机流程。 */
-public class RocketMqRuntime implements AutoCloseable {
+/**
+ * Maintains independent producer and consumer clients so ordinary claims never wait for the broker.
+ */
+public final class RocketMqRuntime implements AutoCloseable {
+    public static final String TOPIC = "vf_claim_requests";
+    public static final String GROUP = "vf_claim_workers";
     private static final Logger log = LoggerFactory.getLogger(RocketMqRuntime.class);
-    private final MessagingProperties properties;
-    private final OutboxLeaseService leases;
-    private final ClientFactory factory;
-    private final Consumer<MessageView> fulfillmentHandler;
-    private final Consumer<MessageView> notificationHandler;
-    private final com.example.voucherflow.common.ExecutionProbe probe;
-    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(
-            5, Thread.ofPlatform().name("message-maintenance-", 0).factory());
-    private final List<ExecutorService> pools;
-    private final Object lifecycle = new Object();
-    private volatile Session session;
+    private final ClientServiceProvider provider = ClientServiceProvider.loadService();
+    private final ClaimQueueProperties config;
+    private final ClientConfiguration client;
+    private final ClaimDecisions decisions;
+    private final ClaimQueueBudget budget;
+    private final ObjectMapper json;
+    private final ScheduledExecutorService connector =
+            Executors.newSingleThreadScheduledExecutor(
+                    Thread.ofPlatform().name("claim-mq-connect").factory());
+    private final ExecutorService workers;
+    private final int workerCount;
+    private final long claimIntervalNanos;
+    private volatile Producer producer;
+    private volatile SimpleConsumer consumer;
     private volatile boolean stopping;
 
-    public RocketMqRuntime(
-            MessagingProperties properties,
-            OutboxLeaseService leases,
-            ClientFactory factory,
-            Consumer<MessageView> fulfillmentHandler,
-            Consumer<MessageView> notificationHandler,
-            com.example.voucherflow.common.ExecutionProbe probe) {
-        this.properties = properties;
-        this.leases = leases;
-        this.factory = factory;
-        this.fulfillmentHandler = fulfillmentHandler;
-        this.notificationHandler = notificationHandler;
-        this.probe = probe;
-        pools = List.of(
-                pool(properties.sendThreads(), "outbox-send-"),
-                pool(properties.consumerThreads(), "fulfillment-consume-"),
-                pool(properties.consumerThreads(), "notification-consume-"));
+    RocketMqRuntime(
+            ClaimQueueProperties config,
+            ClaimDecisions decisions,
+            ClaimQueueBudget budget,
+            ObjectMapper json) {
+        this.config = config;
+        this.decisions = decisions;
+        this.budget = budget;
+        this.json = json;
+        var builder =
+                ClientConfiguration.newBuilder()
+                        .setEndpoints(config.endpoints())
+                        .setRequestTimeout(config.requestTimeout())
+                        .enableSsl(config.tls());
+        if (!config.accessKey().isBlank())
+            builder.setCredentialProvider(
+                    new StaticSessionCredentialsProvider(config.accessKey(), config.secretKey()));
+        client = builder.build();
+        workerCount = Math.min(config.consumerThreads(), config.workerRate());
+        claimIntervalNanos = TimeUnit.SECONDS.toNanos(1) * workerCount / config.workerRate();
+        workers =
+                Executors.newFixedThreadPool(
+                        workerCount, Thread.ofPlatform().name("claim-consume-", 0).factory());
     }
 
-    // 发送、履约消费与通知消费分别使用有界线程池，隔离各自的处理容量。
-    private static ExecutorService pool(int count, String name) {
-        return new ThreadPoolExecutor(
-                count,
-                count,
-                0,
-                TimeUnit.MILLISECONDS,
-                new ArrayBlockingQueue<>(count),
-                Thread.ofPlatform().name(name, 0).factory(),
-                new ThreadPoolExecutor.AbortPolicy());
-    }
-
-    /** 分别调度连接、两类消费、租约回收及事件发送，避免某一任务阻断整条链路。 */
     public void start() {
-        scheduler.scheduleWithFixedDelay(this::connect, 0, 5, TimeUnit.SECONDS);
-        scheduler.scheduleWithFixedDelay(
-                () -> {
-                    var current = session;
-                    if (current != null) {
-                        current.fulfillment().receiveTick();
-                    }
-                },
-                0,
-                250,
-                TimeUnit.MILLISECONDS);
-        scheduler.scheduleWithFixedDelay(
-                () -> {
-                    var current = session;
-                    if (current != null) {
-                        current.notifications().receiveTick();
-                    }
-                },
-                0,
-                250,
-                TimeUnit.MILLISECONDS);
-        scheduler.scheduleWithFixedDelay(
-                () -> {
-                    try {
-                        leases.recoverExpired();
-                    } catch (RuntimeException ex) {
-                        log.warn("Outbox recovery failed: {}", ex.getClass().getSimpleName());
-                    }
-                },
-                1,
-                1,
-                TimeUnit.SECONDS);
-        scheduler.scheduleWithFixedDelay(
-                () -> {
-                    var current = session;
-                    if (properties.publishingEnabled() && current != null && ready()) {
-                        current.dispatcher().drain();
-                    }
-                },
-                1,
-                1,
-                TimeUnit.SECONDS);
+        connector.scheduleWithFixedDelay(this::connect, 0, 3, TimeUnit.SECONDS);
     }
 
-    // 连接尚未建立时由定时任务继续尝试；发布会话与停机共用生命周期锁。
-    private void connect() {
-        if (stopping || session != null) {
-            return;
-        }
+    private synchronized void connect() {
+        if (stopping) return;
         try {
-            var clients = factory.connect();
-            var fulfillment = new RocketMqConsumerLoop(
-                    "vf_fulfillment_worker",
-                    clients.fulfillment(),
-                    fulfillmentHandler,
-                    pools.get(1),
-                    properties.consumerThreads(),
-                    properties.invisibleDuration(),
-                    probe);
-            var notifications = new RocketMqConsumerLoop(
-                    "vf_notification_worker",
-                    clients.notifications(),
-                    notificationHandler,
-                    pools.get(2),
-                    properties.consumerThreads(),
-                    properties.invisibleDuration());
-            var dispatcher = new OutboxDispatcher(
-                    leases, clients.sender(), pools.getFirst(), properties.sendThreads());
-            synchronized (lifecycle) {
-                if (!stopping) {
-                    session = new Session(clients, fulfillment, notifications, dispatcher);
+            if (producer == null)
+                producer =
+                        provider.newProducerBuilder()
+                                .setClientConfiguration(client)
+                                .setTopics(TOPIC)
+                                .setMaxAttempts(1)
+                                .build();
+            if (config.consumerEnabled() && consumer == null) {
+                consumer =
+                        provider.newSimpleConsumerBuilder()
+                                .setClientConfiguration(client)
+                                .setConsumerGroup(GROUP)
+                                .setAwaitDuration(Duration.ofSeconds(8))
+                                .setSubscriptionExpressions(Map.of(TOPIC, FilterExpression.SUB_ALL))
+                                .build();
+                for (int i = 0; i < workerCount; i++) workers.submit(this::consume);
+            }
+        } catch (Exception ex) {
+            log.warn("Claim broker connection unavailable: {}", ex.getMessage());
+        }
+    }
+
+    public boolean ready() {
+        return producer != null && !stopping;
+    }
+
+    public void send(ClaimCommand command) {
+        Producer current = producer;
+        if (current == null || stopping) throw new BusinessException(ErrorCode.SYSTEM_BUSY);
+        var message =
+                provider.newMessageBuilder()
+                        .setTopic(TOPIC)
+                        .setKeys(command.claimId().toString())
+                        .setBody(json.writeValueAsBytes(command))
+                        .build();
+        try {
+            current.send(message);
+        } catch (ClientException | RuntimeException ex) {
+            log.warn(
+                    "Claim send outcome unknown, claimId={}, error={}",
+                    command.claimId(),
+                    ex.getClass().getSimpleName());
+            throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
+        }
+    }
+
+    private void consume() {
+        long nextClaim = System.nanoTime();
+        while (!stopping) {
+            try {
+                for (var message : consumer.receive(8, Duration.ofSeconds(30))) {
+                    TimeUnit.NANOSECONDS.sleep(nextClaim - System.nanoTime());
+                    if (stopping) return;
+                    // Pace database work even when the broker has a full backlog.
+                    nextClaim = System.nanoTime() + claimIntervalNanos;
+                    process(message);
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (Exception ex) {
+                if (stopping) return;
+                log.warn("Claim receive failed: {}", ex.getMessage());
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
                     return;
                 }
             }
-            fulfillment.closeClient();
-            notifications.closeClient();
-            closeProducer(clients.producer());
-        } catch (Exception ex) {
-            log.warn("Messaging connection unavailable: {}", ex.getClass().getSimpleName());
         }
     }
 
-    /** 两个消费循环均完成初始化后，运行时才允许发布新的 Outbox 消息。 */
-    public boolean ready() {
-        var current = session;
-        return !stopping
-                && current != null
-                && current.fulfillment().initialized()
-                && current.notifications().initialized();
+    private void process(MessageView message) {
+        try {
+            ByteBuffer buffer = message.getBody();
+            byte[] bytes = new byte[buffer.remaining()];
+            buffer.get(bytes);
+            ClaimCommand command = json.readValue(bytes, ClaimCommand.class);
+            decisions.process(command);
+            budget.completed(command.claimId());
+            consumer.ack(message);
+        } catch (Exception ex) {
+            log.warn(
+                    "Claim delivery deferred, messageId={}, attempt={}, error={}",
+                    message.getMessageId(),
+                    message.getDeliveryAttempt(),
+                    ex.toString());
+        }
     }
 
     @Override
-    public void close() {
-        Session current;
-        synchronized (lifecycle) {
-            if (stopping) {
-                return;
-            }
-            stopping = true;
-            current = session;
-        }
-        if (current != null) {
-            current.dispatcher().stop();
-            current.fulfillment().stop();
-            current.notifications().stop();
-        }
-        scheduler.shutdown();
-        pools.forEach(ExecutorService::shutdown);
-        // 所有执行池共用一个停机期限，先等待在途任务，再关闭底层客户端。
-        long deadline = System.nanoTime() + properties.shutdownTimeout().toNanos();
+    public synchronized void close() throws Exception {
+        if (stopping) return;
+        stopping = true;
+        connector.shutdownNow();
+        workers.shutdown();
         try {
-            scheduler.awaitTermination(
-                    Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-            for (var pool : pools) {
-                pool.awaitTermination(
-                        Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            if (!workers.awaitTermination(8, TimeUnit.SECONDS)) workers.shutdownNow();
+        } finally {
+            try {
+                if (consumer != null) consumer.close();
+            } finally {
+                if (producer != null) producer.close();
             }
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
         }
-        if (current != null) {
-            current.fulfillment().closeClient();
-            current.notifications().closeClient();
-            closeProducer(current.clients().producer());
-        }
-        scheduler.shutdownNow();
-        pools.forEach(ExecutorService::shutdownNow);
-    }
-
-    private static void closeProducer(Producer producer) {
-        try {
-            producer.close();
-        } catch (Exception ex) {
-            log.warn("Producer close failed: {}", ex.getClass().getSimpleName());
-        }
-    }
-
-    @FunctionalInterface
-    public interface ClientFactory {
-        Clients connect() throws Exception;
-    }
-
-    public record Clients(
-            Producer producer,
-            SimpleConsumer fulfillment,
-            SimpleConsumer notifications,
-            RocketMqEventSender sender) {
-    }
-
-    private record Session(
-            Clients clients,
-            RocketMqConsumerLoop fulfillment,
-            RocketMqConsumerLoop notifications,
-            OutboxDispatcher dispatcher) {
     }
 }

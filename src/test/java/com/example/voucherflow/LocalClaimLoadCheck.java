@@ -40,8 +40,11 @@ import org.springframework.session.Session;
 import org.springframework.session.SessionRepository;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.ConfigurableTransactionManager;
+import org.springframework.transaction.TransactionExecution;
+import org.springframework.transaction.TransactionExecutionListener;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -62,9 +65,11 @@ class LocalClaimLoadCheck extends MySqlIntegrationTest {
         properties.add("voucherflow.rate-limit.enabled", () -> true);
     }
 
+    @Autowired com.example.voucherflow.campaign.mapper.CampaignMapper campaigns;
     @Autowired SessionRepository<?> sessions;
     @Autowired ObjectMapper json;
     @Autowired ClaimSql sample;
+    @Autowired ConfigurableTransactionManager transactions;
     private final HttpClient http =
             HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
 
@@ -120,18 +125,26 @@ class LocalClaimLoadCheck extends MySqlIntegrationTest {
             for (long id : ids) work.add(() -> account(id, sessions));
             for (var result : pool.invokeAll(work)) accounts.add(result.get());
         }
+        transactions.addListener(sample);
         run(accounts, 40, 5);
+        Path root = Path.of("").toAbsolutePath().normalize();
+        Path report =
+                root.resolve(System.getProperty("vf.load.output", "target/local-claim-load.json"))
+                        .normalize();
+        if (!report.startsWith(root))
+            throw new IllegalArgumentException("Report must be inside the project");
+        Files.createDirectories(report.getParent());
         var measurements = new ArrayList<Round>();
         for (int i = 0; i < rounds; i++) {
             for (int rate : rates) {
                 var measured = run(accounts, rate, seconds);
                 measurements.add(measured);
+                Files.writeString(
+                        report,
+                        json.writerWithDefaultPrettyPrinter().writeValueAsString(measurements));
                 System.out.println(json.writeValueAsString(measured));
             }
         }
-        Files.writeString(
-                Path.of("target", "local-claim-load.json"),
-                json.writerWithDefaultPrettyPrinter().writeValueAsString(measurements));
     }
 
     private <S extends Session> Account account(long id, SessionRepository<S> repository)
@@ -162,15 +175,16 @@ class LocalClaimLoadCheck extends MySqlIntegrationTest {
         int count = rate * seconds;
         jdbc.update(
                 """
-                INSERT INTO campaigns(name,description,total_stock,available_stock,status,start_at,end_at,redeem_end_at,fulfillment_mode,created_by,
+                INSERT INTO campaigns(name,description,total_stock,stock_bucket_count,status,start_at,end_at,redeem_end_at,fulfillment_mode,created_by,
                                       store_id,redeemable_item,usage_rules)
                 SELECT 'hot-load','',?,?,'ACTIVE',NOW()-INTERVAL 1 HOUR,NOW()+INTERVAL 1 HOUR,NOW()+INTERVAL 1 DAY,'LOCAL',id,
                        (SELECT id FROM stores WHERE name='hot-load'),'Coffee','In store'
                 FROM users WHERE username='admin-demo'
                 """,
                 count,
-                count);
+                Integer.getInteger("vf.load.buckets", 8));
         long campaign = jdbc.queryForObject("SELECT MAX(id) FROM campaigns", Long.class);
+        campaigns.initializeBuckets(campaign);
         long waits = lockWaitMs();
         sample.reset();
         var times = new ArrayList<Long>();
@@ -286,7 +300,7 @@ class LocalClaimLoadCheck extends MySqlIntegrationTest {
         }
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT issued_stock FROM campaigns WHERE id=?",
+                                "SELECT issued_stock FROM campaign_stock_totals WHERE campaign_id=?",
                                 Integer.class,
                                 campaign))
                 .isEqualTo(committed);
@@ -301,13 +315,13 @@ class LocalClaimLoadCheck extends MySqlIntegrationTest {
         }
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT available_stock FROM campaigns WHERE id=?",
+                                "SELECT available_stock FROM campaign_stock_totals WHERE campaign_id=?",
                                 Integer.class,
                                 campaign))
                 .isEqualTo(count - committed);
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT reserved_stock FROM campaigns WHERE id=?",
+                                "SELECT reserved_stock FROM campaign_stock_totals WHERE campaign_id=?",
                                 Integer.class,
                                 campaign))
                 .isZero();
@@ -348,44 +362,55 @@ class LocalClaimLoadCheck extends MySqlIntegrationTest {
         }
     }
 
-    /** 从准备活动加锁查询开始计时，仅汇总已提交事务的耗时和 MyBatis 语句数。 */
+    /** 从事务管理器开始领取事务计到提交，另计事务内 MyBatis 语句。 */
     @Intercepts(
             @Signature(
                     type = StatementHandler.class,
                     method = "prepare",
                     args = {Connection.class, Integer.class}))
-    static class ClaimSql implements Interceptor {
+    static class ClaimSql implements Interceptor, TransactionExecutionListener {
         final LongAdder sql = new LongAdder(),
                 transactionNanos = new LongAdder(),
                 commits = new LongAdder();
         final ThreadLocal<StatementCount> measuring = new ThreadLocal<>();
 
         static class StatementCount {
+            final long start = System.nanoTime();
             int value;
         }
 
         @Override
-        public Object intercept(Invocation call) throws Throwable {
-            String statement = ((StatementHandler) call.getTarget()).getBoundSql().getSql();
-            if (measuring.get() == null
-                    && statement.contains("FROM campaigns WHERE id=")
-                    && statement.contains("FOR UPDATE")) {
-                var count = new StatementCount();
-                measuring.set(count);
-                long start = System.nanoTime();
-                TransactionSynchronizationManager.registerSynchronization(
-                        new TransactionSynchronization() {
-                            @Override
-                            public void afterCompletion(int status) {
-                                measuring.remove();
-                                if (status == STATUS_COMMITTED) {
-                                    commits.increment();
-                                    sql.add(count.value);
-                                    transactionNanos.add(System.nanoTime() - start);
-                                }
-                            }
-                        });
+        public void beforeBegin(TransactionExecution tx) {
+            if (RequestContextHolder.getRequestAttributes()
+                            instanceof ServletRequestAttributes request
+                    && request.getRequest().getRequestURI().endsWith("/claim")) {
+                measuring.set(new StatementCount());
             }
+        }
+
+        @Override
+        public void afterCommit(TransactionExecution tx, Throwable error) {
+            var count = measuring.get();
+            measuring.remove();
+            if (error == null && count != null && count.value > 0) {
+                commits.increment();
+                sql.add(count.value);
+                transactionNanos.add(System.nanoTime() - count.start);
+            }
+        }
+
+        @Override
+        public void afterRollback(TransactionExecution tx, Throwable error) {
+            measuring.remove();
+        }
+
+        @Override
+        public void afterBegin(TransactionExecution tx, Throwable error) {
+            if (error != null) measuring.remove();
+        }
+
+        @Override
+        public Object intercept(Invocation call) throws Throwable {
             var count = measuring.get();
             if (count != null) count.value++;
             return call.proceed();

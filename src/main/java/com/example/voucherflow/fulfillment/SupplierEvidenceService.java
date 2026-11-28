@@ -1,13 +1,11 @@
 package com.example.voucherflow.fulfillment;
 
+import com.example.voucherflow.fulfillment.supplier.HttpSupplierClient;
+import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 import java.util.UUID;
-
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
-
-import com.example.voucherflow.fulfillment.supplier.HttpSupplierClient;
-import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 
 /** 区分只读观察与修复取证，并统一保存供应商响应及其幂等身份。 */
 @Service
@@ -104,8 +102,17 @@ public class SupplierEvidenceService {
         String hash = SupplierProtocol.resultHash(result);
         String state = "REPAIR_QUERY".equals(source) ? "HELD_FOR_COMMAND" : "PENDING";
         try {
-            return tx.execute(status -> receipts.insert(
-                    orderId, order.supplierId(), key, hash, source, token, result, state));
+            return tx.execute(
+                    status ->
+                            receipts.insert(
+                                    orderId,
+                                    order.supplierId(),
+                                    key,
+                                    hash,
+                                    source,
+                                    token,
+                                    result,
+                                    state));
         } catch (DuplicateKeyException ex) {
             var previous = receipts.findByKey(order.supplierId(), key);
             if (!hash.equals(previous.hash())) {

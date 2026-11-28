@@ -1,16 +1,13 @@
 package com.example.voucherflow.fulfillment;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.time.Clock;
-
-import org.springframework.dao.EmptyResultDataAccessException;
-import org.springframework.stereotype.Service;
-
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
-
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Clock;
+import org.springframework.dao.EmptyResultDataAccessException;
+import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
 /** 验证回调时效、签名和订单关联，将供应商结果持久化为待处理证据。 */

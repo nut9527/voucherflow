@@ -37,7 +37,8 @@ class CampaignReadServiceTest {
                     FulfillmentMode.LOCAL,
                     null,
                     null,
-                    null);
+                    null,
+                    com.example.voucherflow.campaign.model.ClaimMode.DIRECT);
 
     @Test
     void lateLeaderRechecksCacheBeforeDatabase() {
@@ -77,6 +78,19 @@ class CampaignReadServiceTest {
                 .isInstanceOf(BusinessException.class);
         verifyNoInteractions(cache);
         assertThat(metrics.counter("voucherflow.cache.database.reads").count()).isEqualTo(1);
+    }
+
+    @Test
+    void onlySuccessfulPublishedRoutesAreRetained() {
+        var service = service(true, start);
+        when(cache.get(7))
+                .thenReturn(
+                        Optional.of(CampaignCacheEntry.of(Optional.empty())),
+                        Optional.of(CampaignCacheEntry.of(Optional.of(metadata))));
+        assertThatThrownBy(() -> service.claimMode(7)).isInstanceOf(BusinessException.class);
+        assertThat(service.claimMode(7)).isEqualTo(metadata.claimMode());
+        assertThat(service.claimMode(7)).isEqualTo(metadata.claimMode());
+        verify(cache, times(2)).get(7);
     }
 
     @Test

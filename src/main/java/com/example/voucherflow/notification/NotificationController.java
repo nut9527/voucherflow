@@ -1,13 +1,12 @@
 package com.example.voucherflow.notification;
 
+import com.example.voucherflow.common.ApiResponse;
+import com.example.voucherflow.common.PageQuery;
+import com.example.voucherflow.common.PageResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import com.example.voucherflow.common.ApiResponse;
-import com.example.voucherflow.common.PageQuery;
-import com.example.voucherflow.common.PageResult;
 
 /** 提供当前用户的站内通知游标分页查询。 */
 @RestController

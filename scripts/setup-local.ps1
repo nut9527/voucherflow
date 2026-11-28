@@ -23,6 +23,7 @@ $lines = @(
     "VF_SUPPLIER_DB_PASSWORD=$(New-LocalPassword)"
     "VF_SUPPLIER_MYSQL_ROOT_PASSWORD=$(New-LocalPassword)"
     "VF_SUPPLIER_API_TOKEN=$(New-LocalPassword)"
+    "VF_CLAIM_TICKET_SECRET=$(New-LocalPassword)"
     "VF_SUPPLIER_CALLBACK_SECRET=$(New-LocalPassword)"
 )
 if (Test-Path -LiteralPath $envPath) {

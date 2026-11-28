@@ -1,11 +1,10 @@
 package com.example.voucherflow.identity;
 
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.stereotype.Component;
-
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.identity.model.Role;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.stereotype.Component;
 
 /** 从安全上下文读取登录身份，并按业务入口要求检查用户角色。 */
 @Component

@@ -1,10 +1,9 @@
 package com.example.voucherflow.fulfillment;
 
+import com.example.voucherflow.common.ApiResponse;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
-
-import com.example.voucherflow.common.ApiResponse;
 
 /** 接收供应商原始回调报文及签名头，交由回调服务验签和存证。 */
 @RestController

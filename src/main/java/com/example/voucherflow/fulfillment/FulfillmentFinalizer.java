@@ -1,13 +1,12 @@
 package com.example.voucherflow.fulfillment;
 
-import com.example.voucherflow.campaign.mapper.CampaignMapper;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.inventory.InventoryService;
 import com.example.voucherflow.issuance.mapper.OrderMapper;
 import com.example.voucherflow.issuance.model.FulfillmentStatus;
 import com.example.voucherflow.issuance.model.OrderRow;
-import com.example.voucherflow.outbox.OutboxEventService;
+import com.example.voucherflow.notification.NotificationService;
 import com.example.voucherflow.redemption.mapper.VoucherMapper;
 import com.example.voucherflow.redemption.model.VoucherRow;
 import java.util.Objects;
@@ -15,38 +14,31 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 统一确认履约终态，在同一事务中更新订单、库存流水、券和待发布事件。 */
+/** 在同一事务中确认履约终态、库存流水、券和站内通知。 */
 @Service
 public class FulfillmentFinalizer {
-    private final CampaignMapper campaigns;
     private final OrderMapper orders;
     private final InventoryService inventory;
     private final VoucherMapper vouchers;
-    private final FulfillmentEventFactory events;
-    private final OutboxEventService outbox;
+    private final NotificationService notifications;
     private final SupplierStore supplier;
     private final SupplierReceiptStore receipts;
 
     public FulfillmentFinalizer(
-            CampaignMapper campaigns,
             OrderMapper orders,
             InventoryService inventory,
             VoucherMapper vouchers,
-            FulfillmentEventFactory events,
-            OutboxEventService outbox,
+            NotificationService notifications,
             SupplierStore supplier,
             SupplierReceiptStore receipts) {
-        this.campaigns = campaigns;
         this.orders = orders;
         this.inventory = inventory;
         this.vouchers = vouchers;
-        this.events = events;
-        this.outbox = outbox;
+        this.notifications = notifications;
         this.supplier = supplier;
         this.receipts = receipts;
     }
 
-    /** 领取事务已锁定活动并插入订单，直接使用本次插入取得的订单号。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public FinalizationResult issueLocalVoucherInCurrentTransaction(OrderRow order) {
         var voucher = issueVoucher(order, null);
@@ -70,9 +62,6 @@ public class FulfillmentFinalizer {
 
     private EvidenceApplyResult apply(
             long orderId, long receiptId, String commandId, Long expectedRevision) {
-        var snapshot = supplier.find(orderId);
-        // 按活动、订单、回执的顺序加锁，与库存变更保持相同的锁顺序。
-        campaigns.lockById(snapshot.campaignId()).orElseThrow();
         var order = supplier.lock(orderId);
         var receipt = receipts.lock(receiptId);
         if (receipt.orderId() != orderId) {
@@ -179,7 +168,7 @@ public class FulfillmentFinalizer {
         } else {
             inventory.releaseInCurrentTransaction(order.campaignId(), order.id());
             supplier.markFailed(order.id());
-            outbox.appendInCurrentTransaction(events.fulfillmentFailed(row, supplier.now()));
+            notifications.record(row.getUserId(), row.getId(), null);
         }
         supplier.completeWithReceipt(order.id(), receipt.id(), commandId);
         receipts.setState(receipt.id(), "APPLIED");
@@ -197,8 +186,7 @@ public class FulfillmentFinalizer {
         voucher.setExpiresAt(order.getExpiresAt());
         voucher.setSupplierVoucherRef(supplierVoucherRef);
         vouchers.insert(voucher);
-        voucher = vouchers.findById(voucher.getId()).orElseThrow();
-        outbox.appendInCurrentTransaction(events.voucherIssued(order, voucher));
+        notifications.record(order.getUserId(), order.getId(), voucher.getId());
         return voucher;
     }
 }

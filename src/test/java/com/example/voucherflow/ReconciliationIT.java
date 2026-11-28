@@ -15,6 +15,8 @@ import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.common.PageQuery;
+import com.example.voucherflow.fulfillment.ReceiptEvidence;
+import com.example.voucherflow.fulfillment.SupplierEvidenceService;
 import com.example.voucherflow.identity.LoginPrincipal;
 import com.example.voucherflow.identity.model.Role;
 import com.example.voucherflow.issuance.ClaimService;
@@ -38,6 +40,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -45,9 +48,14 @@ import org.springframework.transaction.support.TransactionTemplate;
 @TestPropertySource(
         properties = {
             "voucherflow.reconciliation.interval-ms=3600000",
-            "voucherflow.reconciliation.batch-size=2"
+            "voucherflow.reconciliation.batch-size=2",
+            "voucherflow.fulfillment.enabled=true",
+            "voucherflow.fulfillment.api-token=local-reconciliation-test-password",
+            "voucherflow.fulfillment.callback-secret=local-reconciliation-test-password",
+            "voucherflow.fulfillment.worker-enabled=false"
         })
 class ReconciliationIT extends MySqlIntegrationTest {
+    @MockitoBean SupplierEvidenceService supplier;
     @Autowired CampaignService campaigns;
     @Autowired ClaimService claims;
     @MockitoSpyBean ReconciliationStore store;
@@ -77,6 +85,10 @@ class ReconciliationIT extends MySqlIntegrationTest {
     }
 
     private long campaign(int stock) {
+        return campaign(stock, FulfillmentMode.LOCAL);
+    }
+
+    private long campaign(int stock, FulfillmentMode mode) {
         login("admin-demo", Role.ADMIN);
         var now = Instant.now();
         var id =
@@ -90,58 +102,35 @@ class ReconciliationIT extends MySqlIntegrationTest {
                                                 now.minusSeconds(60),
                                                 now.plusSeconds(600),
                                                 now.plusSeconds(1200),
-                                                FulfillmentMode.LOCAL,
-                                                null,
-                                                null,
-                                                null,
+                                                mode,
+                                                mode == FulfillmentMode.SUPPLIER
+                                                        ? "simulator"
+                                                        : null,
+                                                mode == FulfillmentMode.SUPPLIER ? "coffee" : null,
+                                                mode == FulfillmentMode.SUPPLIER ? "v1" : null,
                                                 testStoreId(),
                                                 "饮品",
-                                                "到店兑换一次"))
+                                                "到店兑换一次",
+                                                com.example.voucherflow.campaign.model.ClaimMode
+                                                        .DIRECT))
                                 .id());
         campaigns.publish(id);
         return id;
     }
 
     @Test
-    void scanRecordsFailedEventAndReplayIsAuditedAndIdempotent() {
-        long campaign = campaign();
-        login("user-demo", Role.USER);
-        var order = claims.claim(campaign);
-        String event =
-                jdbc.queryForObject(
-                        "SELECT id FROM outbox_events WHERE aggregate_type='USER_VOUCHER' AND aggregate_id=?",
-                        String.class,
-                        order.voucherId());
-        jdbc.update("UPDATE outbox_events SET state='FAILED',attempt_count=10 WHERE id=?", event);
-        login("admin-demo", Role.ADMIN);
-        var run = service.create(new RunRequest(campaign));
-        var lease = store.claim().orElseThrow();
-        worker.process(lease);
-        assertThat(service.detail(Long.parseLong(run.id())).state()).isEqualTo("COMPLETED");
-        var diff = service.diffs(Long.parseLong(run.id()), new PageQuery()).items().getFirst();
-        assertThat(diff.targetEventId()).isEqualTo(event);
+    void requeryIsAuditedAndIdempotent() {
+        var diff = pausedDiff();
         var preview = repairs.preview(Long.parseLong(diff.id()));
-        assertThat(preview.allowedOperations()).containsExactly(RepairOperation.REPLAY_OUTBOX);
+        assertThat(preview.allowedOperations()).containsExactly(RepairOperation.REQUERY);
         var request =
                 new RepairRequest(
                         UUID.randomUUID(),
                         preview.currentRevision(),
-                        RepairOperation.REPLAY_OUTBOX,
-                        "retry original event");
+                        RepairOperation.REQUERY,
+                        "recheck supplier status");
         var receipt = repairs.repair(Long.parseLong(diff.id()), request);
         assertThat(repairs.repair(Long.parseLong(diff.id()), request)).isEqualTo(receipt);
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT attempt_count FROM outbox_events WHERE id=?",
-                                Integer.class,
-                                event))
-                .isEqualTo(10);
-        assertThat(
-                        jdbc.queryForObject(
-                                "SELECT manual_publish_granted_total FROM outbox_events WHERE id=?",
-                                Integer.class,
-                                event))
-                .isEqualTo(3);
         assertThatThrownBy(
                         () ->
                                 repairs.repair(
@@ -174,7 +163,7 @@ class ReconciliationIT extends MySqlIntegrationTest {
 
     @Test
     void staleRevisionRejectsNewCommandWithoutGrantingCredits() {
-        var diff = failedEventDiff();
+        var diff = pausedDiff();
         long id = Long.parseLong(diff.id());
         var preview = repairs.preview(id);
         jdbc.update(
@@ -184,8 +173,8 @@ class ReconciliationIT extends MySqlIntegrationTest {
                 new RepairRequest(
                         UUID.randomUUID(),
                         preview.currentRevision(),
-                        RepairOperation.REPLAY_OUTBOX,
-                        "retry original event");
+                        RepairOperation.REQUERY,
+                        "recheck supplier status");
         assertThatThrownBy(() -> repairs.repair(id, request))
                 .isInstanceOfSatisfying(
                         BusinessException.class,
@@ -198,23 +187,23 @@ class ReconciliationIT extends MySqlIntegrationTest {
                 .isZero();
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT manual_publish_granted_total FROM outbox_events WHERE id=?",
+                                "SELECT manual_query_granted_total FROM fulfillment_orders WHERE id=?",
                                 Integer.class,
-                                diff.targetEventId()))
+                                diff.orderId()))
                 .isZero();
         assertThat(store.diff(id, false).state()).isEqualTo("OPEN");
     }
 
     @Test
-    void failureAfterWritingResultRollsBackCommandEventCreditsAndDifference() {
-        var diff = failedEventDiff();
+    void failureAfterWritingResultRollsBackCommandQueryCreditsAndDifference() {
+        var diff = pausedDiff();
         long id = Long.parseLong(diff.id());
         var request =
                 new RepairRequest(
                         UUID.randomUUID(),
                         repairs.preview(id).currentRevision(),
-                        RepairOperation.REPLAY_OUTBOX,
-                        "retry original event");
+                        RepairOperation.REQUERY,
+                        "recheck supplier status");
         doAnswer(
                         invocation -> {
                             invocation.callRealMethod();
@@ -232,15 +221,15 @@ class ReconciliationIT extends MySqlIntegrationTest {
                 .isZero();
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT state FROM outbox_events WHERE id=?",
+                                "SELECT job_state FROM fulfillment_orders WHERE id=?",
                                 String.class,
-                                diff.targetEventId()))
-                .isEqualTo("FAILED");
+                                diff.orderId()))
+                .isEqualTo("PAUSED");
         assertThat(
                         jdbc.queryForObject(
-                                "SELECT manual_publish_granted_total FROM outbox_events WHERE id=?",
+                                "SELECT manual_query_granted_total FROM fulfillment_orders WHERE id=?",
                                 Integer.class,
-                                diff.targetEventId()))
+                                diff.orderId()))
                 .isZero();
         assertThat(store.diff(id, false).state()).isEqualTo("OPEN");
         doCallRealMethod().when(store).completeCommand(any(RepairReceipt.class));
@@ -275,7 +264,6 @@ class ReconciliationIT extends MySqlIntegrationTest {
                                                             "OBSERVING",
                                                             java.util.List.of()),
                                                     0,
-                                                    null,
                                                     "{}");
                                             jdbc.update(
                                                     "UPDATE reconciliation_runs SET lease_until=TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)) WHERE id=?",
@@ -293,16 +281,13 @@ class ReconciliationIT extends MySqlIntegrationTest {
         assertThat(store.run(lease.id()).state()).isEqualTo("COMPLETED");
     }
 
-    private DiffDetail failedEventDiff() {
-        long campaign = campaign();
+    private DiffDetail pausedDiff() {
+        long campaign = campaign(2, FulfillmentMode.SUPPLIER);
         login("user-demo", Role.USER);
         var order = claims.claim(campaign);
-        String event =
-                jdbc.queryForObject(
-                        "SELECT id FROM outbox_events WHERE aggregate_type='USER_VOUCHER' AND aggregate_id=?",
-                        String.class,
-                        order.voucherId());
-        jdbc.update("UPDATE outbox_events SET state='FAILED',attempt_count=10 WHERE id=?", event);
+        jdbc.update("UPDATE fulfillment_orders SET job_state='PAUSED' WHERE id=?", order.orderId());
+        org.mockito.Mockito.when(supplier.observe(Long.parseLong(order.orderId())))
+                .thenReturn(new ReceiptEvidence(0, "UNAVAILABLE", null, null));
         login("admin-demo", Role.ADMIN);
         var run = service.create(new RunRequest(campaign));
         worker.process(store.claim().orElseThrow());
@@ -354,7 +339,7 @@ class ReconciliationIT extends MySqlIntegrationTest {
     }
 
     @Test
-    void pagedScanPersistsAccountingSnapshotAndFindsFailedEventsAcrossPages() {
+    void pagedScanPersistsAccountingSnapshotAcrossPages() {
         long campaign = campaign(3);
         for (int i = 0; i < 3; i++) {
             String username = "paged-" + UUID.randomUUID();
@@ -362,12 +347,7 @@ class ReconciliationIT extends MySqlIntegrationTest {
                     "INSERT INTO users(username,password_hash,role) VALUES(?,'unused','USER')",
                     username);
             login(username, Role.USER);
-            var order = claims.claim(campaign);
-            if (i != 1) {
-                jdbc.update(
-                        "UPDATE outbox_events SET state='FAILED' WHERE aggregate_type='USER_VOUCHER' AND aggregate_id=?",
-                        order.voucherId());
-            }
+            claims.claim(campaign);
         }
         login("admin-demo", Role.ADMIN);
         long run = Long.parseLong(service.create(new RunRequest(campaign)).id());
@@ -381,9 +361,7 @@ class ReconciliationIT extends MySqlIntegrationTest {
         worker.process(next);
         assertThat(store.run(run).state()).isEqualTo("COMPLETED");
         assertThat(store.run(run).scannedCount()).isEqualTo(3);
-        assertThat(store.diffs(run, 0, 20))
-                .hasSize(2)
-                .allSatisfy(diff -> assertThat(diff.diffType()).isEqualTo("OUTBOX_PUBLISH_FAILED"));
+        assertThat(store.diffs(run, 0, 20)).isEmpty();
         verify(local, times(1)).inspect(campaign);
     }
 }

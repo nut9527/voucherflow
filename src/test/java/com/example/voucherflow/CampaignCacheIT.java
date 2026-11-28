@@ -120,7 +120,8 @@ class CampaignCacheIT extends MySqlIntegrationTest {
                                         null,
                                         testStoreId(),
                                         "饮品",
-                                        "到店兑换一次"))
+                                        "到店兑换一次",
+                                        com.example.voucherflow.campaign.model.ClaimMode.DIRECT))
                         .id());
     }
 }

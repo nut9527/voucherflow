@@ -1,5 +1,8 @@
 package com.example.voucherflow.identity;
 
+import com.example.voucherflow.identity.mapper.UserMapper;
+import com.example.voucherflow.identity.model.Role;
+import com.example.voucherflow.identity.model.UserRow;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -9,13 +12,9 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
-import com.example.voucherflow.identity.mapper.UserMapper;
-import com.example.voucherflow.identity.model.Role;
-import com.example.voucherflow.identity.model.UserRow;
-
 /** 在本地或测试环境按配置初始化演示账号，保留已存在账号的密码。 */
 @Component
-@Profile({ "local", "test" })
+@Profile({"local", "test"})
 @ConditionalOnProperty(name = "voucherflow.demo-users.enabled", havingValue = "true")
 public class DemoUserInitializer implements ApplicationRunner {
     private final UserMapper users;

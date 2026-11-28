@@ -4,7 +4,6 @@ import com.example.voucherflow.campaign.mapper.CampaignMapper;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
-import com.example.voucherflow.fulfillment.FulfillmentEventFactory;
 import com.example.voucherflow.fulfillment.FulfillmentFinalizer;
 import com.example.voucherflow.fulfillment.FulfillmentProperties;
 import com.example.voucherflow.fulfillment.SupplierStore;
@@ -16,8 +15,6 @@ import com.example.voucherflow.issuance.mapper.OrderMapper;
 import com.example.voucherflow.issuance.model.FulfillmentStatus;
 import com.example.voucherflow.issuance.model.OrderRow;
 import com.example.voucherflow.issuance.model.OrderView;
-import com.example.voucherflow.outbox.MessagingProperties;
-import com.example.voucherflow.outbox.OutboxEventService;
 import java.util.UUID;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
@@ -37,10 +34,7 @@ public class ClaimService {
     private final FulfillmentFinalizer finalizer;
     private final TransactionTemplate tx;
     private final FulfillmentProperties fulfillment;
-    private final FulfillmentEventFactory events;
-    private final OutboxEventService outbox;
     private final SupplierStore supplier;
-    private final MessagingProperties messaging;
 
     public ClaimService(
             CurrentUser currentUser,
@@ -50,10 +44,7 @@ public class ClaimService {
             FulfillmentFinalizer finalizer,
             TransactionTemplate tx,
             FulfillmentProperties fulfillment,
-            FulfillmentEventFactory events,
-            OutboxEventService outbox,
-            SupplierStore supplier,
-            MessagingProperties messaging) {
+            SupplierStore supplier) {
         this.currentUser = currentUser;
         this.campaigns = campaigns;
         this.orders = orders;
@@ -61,30 +52,17 @@ public class ClaimService {
         this.finalizer = finalizer;
         this.tx = tx;
         this.fulfillment = fulfillment;
-        this.events = events;
-        this.outbox = outbox;
         this.supplier = supplier;
-        this.messaging = messaging;
     }
 
-    /** 先回查已有领取结果，新订单在事务中创建。 */
+    /** 在同一事务中复用已有领取结果或创建新订单。 */
     public FulfillmentDtos.ClaimResult claim(long campaignId) {
         long userId = currentUser.requireUserId();
-        // 已受理的领取优先返回原结果，活动结束、库存售罄或暂停接单都不影响幂等查询。
-        var existing = orders.findByCampaignAndUser(campaignId, userId);
-        if (existing.isPresent()) {
-            return replay(existing.get());
-        }
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
-                return tx.execute(status -> create(campaignId, userId));
+                return tx.execute(status -> createForUserInCurrentTransaction(campaignId, userId));
             } catch (ReservationNotAcquiredException ex) {
-                return orders.findByCampaignAndUser(campaignId, userId)
-                        .map(this::replay)
-                        .orElseThrow(
-                                () ->
-                                        new BusinessException(
-                                                inventory.reservationFailure(campaignId)));
+                break;
             } catch (DataAccessResourceFailureException | TransactionSystemException ex) {
                 // 连接或提交失败时事务可能已经落库，先回查而不直接判为领取失败。
                 return replayUnknown(campaignId, userId);
@@ -94,21 +72,20 @@ public class ClaimService {
                         .map(this::replay)
                         .orElseThrow(() -> ex);
             } catch (PessimisticLockingFailureException ex) {
-                // 锁冲突后重新开启一次事务，避免在已失败的事务中继续执行。
-                if (attempt == 0) {
-                    continue;
-                }
-                throw new BusinessException(ErrorCode.SYSTEM_BUSY);
+                // 第一次锁冲突后另开事务；两次均冲突时回查订单和已提交库存。
             }
         }
-        throw new BusinessException(ErrorCode.SYSTEM_BUSY);
+        return orders.findByCampaignAndUser(campaignId, userId)
+                .map(this::replay)
+                .orElseThrow(() -> new BusinessException(inventory.reservationFailure(campaignId)));
     }
 
-    private FulfillmentDtos.ClaimResult create(long campaignId, long userId) {
-        // 活动行锁串行化库存变更，取得锁后再次检查并发请求是否已经创建订单。
+    public FulfillmentDtos.ClaimResult createForUserInCurrentTransaction(
+            long campaignId, long userId) {
+        // 管理端停用需取得活动独占锁，同一活动的领取共享活动状态。
         var campaign =
                 campaigns
-                        .lockById(campaignId)
+                        .shareById(campaignId)
                         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         var existing = orders.findByCampaignAndUser(campaignId, userId);
         if (existing.isPresent()) {
@@ -116,10 +93,7 @@ public class ClaimService {
         }
         if (campaign.getFulfillmentMode() == FulfillmentMode.SUPPLIER
                 && (!fulfillment.isEnabled()
-                        || !messaging.enabled()
-                        || !messaging.publishingEnabled()
                         || !fulfillment.isAcceptingNew()
-                        || campaign.getReservedStock() >= fulfillment.getMaxReservedPerCampaign()
                         || !fulfillment.getSupplierId().equals(campaign.getSupplierId())
                         || !fulfillment
                                 .getContractVersion()
@@ -127,12 +101,12 @@ public class ClaimService {
             throw new BusinessException(ErrorCode.SYSTEM_BUSY);
         }
         boolean local = campaign.getFulfillmentMode() == FulfillmentMode.LOCAL;
-        if (local) {
-            inventory.issueLocalInCurrentTransaction(campaignId);
-        } else {
-            inventory.reserveInCurrentTransaction(campaignId);
-        }
+        int bucket =
+                local
+                        ? inventory.issueLocalInCurrentTransaction(campaign, userId)
+                        : inventory.reserveInCurrentTransaction(campaign);
         var order = new OrderRow();
+        order.setStockBucket(bucket);
         order.setRequestNo(UUID.randomUUID().toString());
         order.setCampaignId(campaignId);
         order.setUserId(userId);
@@ -152,8 +126,6 @@ public class ClaimService {
         orders.insert(order);
         if (!local) {
             inventory.appendReserveInCurrentTransaction(campaignId, order.getId());
-            // 订单、预留流水与履约请求事件共同提交，后续由消息链路登记持久任务。
-            outbox.appendInCurrentTransaction(events.fulfillmentRequested(order, supplier.now()));
             return new FulfillmentDtos.ClaimResult(
                     order.getId().toString(),
                     Long.toString(campaignId),
@@ -161,7 +133,6 @@ public class ClaimService {
                     null,
                     false);
         }
-        // 券、订单终态和发券事件随领取事务一起提交。
         inventory.recordLocalIssueInCurrentTransaction(campaignId, order.getId());
         var result = finalizer.issueLocalVoucherInCurrentTransaction(order);
         return new FulfillmentDtos.ClaimResult(

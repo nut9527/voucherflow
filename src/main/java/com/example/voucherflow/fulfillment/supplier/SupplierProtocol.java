@@ -4,17 +4,14 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
-
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /** 定义供应商请求、结果和回调格式，提供字段摘要与回调签名算法。 */
 public final class SupplierProtocol {
-    private SupplierProtocol() {
-    }
+    private SupplierProtocol() {}
 
-    public record IssueRequest(String requestNo, String productCode, String subjectRef) {
-    }
+    public record IssueRequest(String requestNo, String productCode, String subjectRef) {}
 
     public record Result(
             String requestNo,
@@ -28,20 +25,20 @@ public final class SupplierProtocol {
         }
 
         public void validate() {
-            boolean valid = switch (status) {
-                case "NOT_FOUND" -> resultVersion == null && voucherRef == null;
-                case "ACCEPTED", "REJECTED" ->
-                    resultVersion != null && resultVersion > 0 && voucherRef == null;
-                case "SUCCEEDED" ->
-                    resultVersion != null
-                            && resultVersion > 0
-                            && voucherRef != null
-                            && !voucherRef.isBlank()
-                            && voucherRef.length() <= 128;
-                default -> false;
-            };
-            if (!valid)
-                throw new IllegalArgumentException("Invalid supplier result");
+            boolean valid =
+                    switch (status) {
+                        case "NOT_FOUND" -> resultVersion == null && voucherRef == null;
+                        case "ACCEPTED", "REJECTED" ->
+                                resultVersion != null && resultVersion > 0 && voucherRef == null;
+                        case "SUCCEEDED" ->
+                                resultVersion != null
+                                        && resultVersion > 0
+                                        && voucherRef != null
+                                        && !voucherRef.isBlank()
+                                        && voucherRef.length() <= 128;
+                        default -> false;
+                    };
+            if (!valid) throw new IllegalArgumentException("Invalid supplier result");
         }
     }
 

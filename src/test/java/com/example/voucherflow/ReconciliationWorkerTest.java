@@ -15,7 +15,6 @@ import static org.mockito.Mockito.when;
 
 import com.example.voucherflow.fulfillment.ReceiptEvidence;
 import com.example.voucherflow.fulfillment.SupplierEvidenceService;
-import com.example.voucherflow.outbox.OutboxRecoveryQuery;
 import com.example.voucherflow.reconciliation.DifferenceClassifier;
 import com.example.voucherflow.reconciliation.DifferenceClassifier.Observation;
 import com.example.voucherflow.reconciliation.LocalReconciliationService;
@@ -40,7 +39,6 @@ import tools.jackson.databind.ObjectMapper;
 class ReconciliationWorkerTest {
     private final ReconciliationStore store = mock(ReconciliationStore.class);
     private final SupplierEvidenceService supplier = mock(SupplierEvidenceService.class);
-    private final OutboxRecoveryQuery outbox = mock(OutboxRecoveryQuery.class);
     private final LocalReconciliationService local = mock(LocalReconciliationService.class);
     private final ReconciliationProperties properties = new ReconciliationProperties();
     private final Instant observedAt = Instant.parse("2026-01-01T00:00:00Z");
@@ -54,7 +52,6 @@ class ReconciliationWorkerTest {
         return new ReconciliationWorker(
                 store,
                 supplier,
-                outbox,
                 local,
                 new DifferenceClassifier(),
                 new TransactionTemplate(manager),
@@ -86,8 +83,6 @@ class ReconciliationWorkerTest {
 
         verify(local, times(1)).inspect(2);
         verify(store, times(1)).saveAccounting(first, accounting);
-        verify(outbox).findFailedForOrders(List.of(11L));
-        verify(outbox).findFailedForOrders(List.of(12L));
         verify(store).advance(first, 11, 1, false);
         verify(store).advance(second, 12, 1, true);
     }
@@ -96,7 +91,7 @@ class ReconciliationWorkerTest {
     void expiredLeaseDoesNotScanOrQuerySupplier() {
         var lease = new Lease(1, 2, 0, 11, "expired", null);
         worker().process(lease);
-        verifyNoInteractions(local, supplier, outbox);
+        verifyNoInteractions(local, supplier);
         verify(store, never()).page(any());
         verify(store, never()).advance(any(), anyLong(), anyInt(), anyBoolean());
     }
@@ -118,7 +113,7 @@ class ReconciliationWorkerTest {
 
         verify(supplier, times(10)).observe(anyLong());
         verify(supplier, never()).observe(11);
-        verify(store, never()).insertDiff(any(), any(), any(), anyLong(), any(), anyString());
+        verify(store, never()).insertDiff(any(), any(), any(), anyLong(), anyString());
         verify(store, never()).advance(any(), anyLong(), anyInt(), anyBoolean());
         verifyNoInteractions(local);
     }
@@ -149,7 +144,7 @@ class ReconciliationWorkerTest {
 
         verify(store).advance(first, 2, 2, false);
         verify(supplier, never()).observe(3);
-        verify(store, times(2)).insertDiff(eq(first), any(), any(), anyLong(), any(), anyString());
+        verify(store, times(2)).insertDiff(eq(first), any(), any(), anyLong(), anyString());
 
         worker.process(second);
 
@@ -157,7 +152,7 @@ class ReconciliationWorkerTest {
         verify(supplier, times(1)).observe(1);
         verify(supplier, times(1)).observe(2);
         verify(supplier, times(1)).observe(3);
-        verify(store, times(1)).insertDiff(eq(second), any(), any(), anyLong(), any(), anyString());
+        verify(store, times(1)).insertDiff(eq(second), any(), any(), anyLong(), anyString());
         verifyNoInteractions(local);
     }
 

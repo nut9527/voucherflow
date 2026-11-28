@@ -66,46 +66,65 @@
 | `startAt` | UTC Instant | 必填，领取开始，包含此时刻 |
 | `endAt` | UTC Instant | 必填，领取结束，不包含此时刻 |
 | `redeemEndAt` | UTC Instant | 必填，核销截止，不包含此时刻 |
+| `claimMode` | string | 可选，`DIRECT`（默认）或 `QUEUED`，发布后固定 |
 | `fulfillmentMode` | string | `LOCAL` 或 `SUPPLIER` |
 | `supplierId`、`productCode`、`contractVersion` | string / null | `LOCAL` 必须为空；`SUPPLIER` 必须完整配置 |
 
-窗口满足 `startAt < endAt <= redeemEndAt`。`SUPPLIER` 发布需要启用供应商和消息能力，并匹配服务端登记的供应商与协议。模拟器对应 `supplierId=simulator`、`contractVersion=v1`，商品代码由活动指定。
+窗口满足 `startAt < endAt <= redeemEndAt`。`SUPPLIER` 发布需要启用供应商能力，并匹配服务端登记的供应商与协议。模拟器对应 `supplierId=simulator`、`contractVersion=v1`，商品代码由活动指定。
 
-公开列表支持可选正整数查询参数 `storeId`，按门店筛选后再按游标分页。列表项包含 `id`、`name`、`storeId`、`totalStock`、`status`、`phase`、`startAt`、`endAt`。详情增加 `description`、`redeemEndAt`、`fulfillmentMode`、`redeemableItem`、`usageRules`。发布后门店、商品和规则均冻结。`phase` 为 `NOT_STARTED`、`CLAIMABLE`、`ENDED` 或 `DISABLED`。
+公开列表支持可选正整数查询参数 `storeId`，按门店筛选后再按游标分页。列表项包含 `id`、`name`、`storeId`、`totalStock`、`status`、`phase`、`startAt`、`endAt`。详情增加 `description`、`redeemEndAt`、`claimMode`、`fulfillmentMode`、`redeemableItem`、`usageRules`。发布后门店、商品和规则均冻结。`phase` 为 `NOT_STARTED`、`CLAIMABLE`、`ENDED` 或 `DISABLED`。
 
 管理详情包含 `id`、`name`、`description`、`totalStock`、`availableStock`、`reservedStock`、`issuedStock`、`status`、三个窗口时间、履约模式及配置、`createdBy`、`createdAt`、`updatedAt`。公开接口不返回剩余库存与管理信息。
 
 创建产生 `DRAFT`，草稿仅管理入口可见。只有草稿可以编辑。升级前的草稿须先补全门店、兑换商品和规则才能首次发布。发布变为 `ACTIVE` 并冻结配置。重复发布 `ACTIVE` 活动返回原资源。停用将 `ACTIVE` 变为 `DISABLED`，重复停用返回原资源；停用不删除历史订单、券或流水。
 
-## 领取与订单
+## 领取与查询
 
-| 方法 | 路径 | 权限 | 成功状态 / 返回数据 |
+`POST /api/campaigns/{id}/claim` 由 USER 携带会话和 CSRF token 调用，无请求体。服务端从会话读取用户身份。
+
+| 领取方式 | HTTP | data |
+| --- | --- | --- |
+| DIRECT + LOCAL | 首次完成 201 | `orderId`、`campaignId`、`fulfillmentStatus=FULFILLED`、`voucherId`、`replayed=false` |
+| DIRECT + SUPPLIER | 首次受理 202 | 已预留库存，返回 `orderId`、`campaignId`、`fulfillmentStatus=PENDING`、`voucherId=null`、`replayed=false` |
+| DIRECT 重复领取 | 200 | 同一订单的当前状态，`replayed=true` |
+| QUEUED | 202 | 已收到 Broker 确认，返回 `claimId`、`status=QUEUED`、`ticket` |
+| QUEUED 活动结束或停用，且已有领取结果 | 200 | 返回该用户已持久化的领取结果 |
+
+排队入口按用户与活动确定 `claimId`。收到排队回执后，使用原会话查询，并将 `data.ticket` 放入请求头。尚在排队时可按 `Retry-After` 轮询。
+
+```http
+GET /api/me/claims/{claimId}
+Cookie: SESSION=<session>
+X-Claim-Ticket: <ticket>
+```
+
+| status | 含义 |
+| --- | --- |
+| `QUEUED` | 已受理申请，等待消费者决定。此时尚无订单号或库存承诺。 |
+| `PROCESSING` | 已创建供应商订单并预留库存，可按 `orderId` 查履约详情。 |
+| `FULFILLED` | 券已到账，返回 `orderId` 和 `voucherId`。 |
+| `FAILED` | 供应商明确拒绝，返回 `orderId`，预留库存已释放。 |
+| `REJECTED` | 申请未建单，`reason` 返回业务原因，例如 `OUT_OF_STOCK`、`CAMPAIGN_ENDED`。 |
+
+排队决定以消费者取得库存时的活动状态和时间窗口为准。若排队期间活动结束或停用，申请可进入 `REJECTED`。领取结果写入后，无凭据也可通过 `GET /api/me/claims/by-campaign/{campaignId}` 查本人的结果。发送响应丢失且该查询返回 404 时，客户端可用原会话再次提交同一活动。数据库对用户和活动组合做唯一约束。
+
+## 履约订单
+
+| 方法 | 路径 | 权限 | 返回数据 |
 | --- | --- | --- | --- |
-| POST | `/campaigns/{id}/claim` | USER | LOCAL 首次 201，SUPPLIER 首次 202，重放 200 |
-| GET | `/me/fulfillments` | USER | 200，本人订单分页 |
-| GET | `/me/fulfillments/{id}` | USER | 200，本人订单详情 |
-| GET | `/me/fulfillments/by-campaign/{campaignId}` | USER | 200，本人在该活动的订单 |
-| GET | `/admin/fulfillments/{id}` | ADMIN | 200，订单详情 |
-| GET | `/admin/fulfillments/overdue` | ADMIN | 等待指定时长的未终态供应商订单，支持游标分页 |
-| GET | `/admin/fulfillments/{id}/timeline` | ADMIN | 单笔订单摘要及最近 200 条已提交的履约记录 |
+| GET | `/me/fulfillments` | USER | 本人订单分页 |
+| GET | `/me/fulfillments/{id}` | USER | 本人订单详情 |
+| GET | `/me/fulfillments/by-campaign/{campaignId}` | USER | 本人在该活动的订单 |
+| GET | `/admin/fulfillments/{id}` | ADMIN | 订单详情 |
+| GET | `/admin/fulfillments/overdue` | ADMIN | 未决供应商订单，支持 `ageSeconds`（默认 300）、`campaignId` 和游标分页 |
+| GET | `/admin/claims/{claimId}` | ADMIN | 排队领取的活动、订单、拒绝原因、券与核销回执 |
+| GET | `/admin/fulfillments/{id}/timeline` | ADMIN | 订单摘要与最近 200 条履约记录 |
 
-运营用例：先查 `GET /api/admin/fulfillments/overdue?ageSeconds=300&campaignId=42`。可省略活动编号；默认等待阈值 300 秒，`afterId` 和 `size` 沿用通用分页。每项包含订单状态、任务状态、履约请求的发布状态、从受理起计算的 `waitSeconds` 和已有证据能确认的履约阶段 `lastStep`。订单终态后等待时长固定为受理至完成的秒数。
+订单包含 `orderId`、`campaignId`、`campaignName`、`fulfillmentStatus`、`voucherId`、`expiresAt`、`createdAt`、`completedAt`。供应商订单的 `PENDING` 和 `UNKNOWN` 均表示尚无可核销券。查询他人订单返回 404。
 
-再用订单号读取 `timeline`。返回 `order`、按时间排列的 `entries` 和 `truncated`；超过 200 条时保留最新记录。待发布事件用 `OUTBOX_RECORDED` 标识，本地写回发送回执用 `BROKER_RECEIPT_RECORDED` 标识。消费登记、供应商尝试、已存回执、出券、释放库存和受控修复分别有独立记录。发放尝试先落库再调用 HTTP，只有供应商结果才能证明远端是否发券。
+管理员凭 `claimId` 查询已落库的结果。`status=REJECTED` 时 `reason` 给出拒绝原因，`orderId` 为空。已建单时 `status` 为履约状态，`orderId` 可继续查询履约时间线。出券后返回 `voucherId`，核销后 `redemption` 包含回执编号、门店、操作人和时间。消费者尚未提交结果时返回 404。
 
-摘要的 `nextAction` 指向现有操作。`START_RECONCILIATION` 使用本单的 `campaignId` 创建对账任务。`PREVIEW_REPAIR` 用 `diffId` 获取修复预览，在预览允许的范围内携原版本和命令编号提交修复。`REVIEW_MANUALLY` 表示存在终态冲突、账目不平或迟发等需人工核对的差异。此时用 `diffType` 确认原因，从 `GET /api/admin/reconciliation/runs/{diffRunId}/diffs` 查找对应 `diffId` 的证据，并与订单时间线核对。该差异的修复预览返回空的 `allowedOperations`。`NONE` 表示终态订单当前没有需修复、人工复核或复查的差异。
-
-存在多条差异时，摘要先选可能修复的 `OPEN` 项，其次选人工复核的 `REVIEW_ONLY` 项，再选 `NEEDS_RECHECK` 项。同类优先返回最新一条。
-
-领取不需要请求体，不接受客户端指定用户身份。领取结果字段为 `orderId`、`campaignId`、`fulfillmentStatus`、`voucherId`、`replayed`。`LOCAL` 成功结果为 `FULFILLED`，并返回券 ID。
-
-订单详情及列表项包含 `orderId`、`campaignId`、`campaignName`、`fulfillmentStatus`、`voucherId`、`expiresAt`、`createdAt`、`completedAt`。
-
-`SUPPLIER` 的 202 表示预留与申请已持久化。客户端查询原订单等待 `FULFILLED` 或 `FAILED`；`PENDING` 和 `UNKNOWN` 没有可核销券。查询暂不存在、HTTP 故障或执行预算耗尽均不构成失败发放证据。失败订单保留，原用户不能对同一活动重新申请。
-
-同一用户在同一活动只能产生一单一券。重复请求返回相同的订单和券，`replayed=true`，不再次扣减库存；已有成功订单不受活动售罄、停用或结束影响。
-
-如果领取响应丢失，可通过活动 ID 查询原订单。`RESULT_UNKNOWN` 表示本次请求无法确认提交结果，应查询原单；一次查询 404 仅表示尚未观察到已提交记录。本人接口查询其他用户记录返回 404。
+运营可按 `waitSeconds` 和 `lastStep` 定位停滞阶段，在时间线上查看任务执行、供应商回执、券和修复命令。`nextAction=START_RECONCILIATION` 时按活动创建对账任务，`PREVIEW_REPAIR` 时按 `diffId` 查看可执行操作，`REVIEW_MANUALLY` 时查看对应 `diffRunId` 的差异证据。`NONE` 表示当前无需处理。
 
 ## 券包与核销
 
@@ -133,7 +152,7 @@
 
 ## 通知
 
-`GET /api/me/notifications` 仅 USER 可用，使用通用游标分页。每项包含 `id`、`orderId`、可空 `voucherId`、`channel=IN_APP`、`content` 和 `createdAt`。结果只属于当前用户，发放失败的通知没有券 ID。通知来自业务事件的幂等消费，允许晚于订单终态到达。
+`GET /api/me/notifications` 仅 USER 可用，使用通用游标分页。每项包含 `id`、`orderId`、可空 `voucherId`、`channel=IN_APP`、`content` 和 `createdAt`。结果只属于当前用户，发放失败的通知没有券 ID。通知与订单终态在同一事务提交，每笔订单最多产生一条站内通知。
 
 ## 跨系统对账与修复
 
@@ -162,7 +181,7 @@
 }
 ```
 
-`commandId` 是本次操作意图的 UUID，原请求重试必须保留全部参数。`CONFIRM` 和 `RELEASE` 需要新查单所得、与原订单关联一致的成功或明确拒绝证据。`REQUERY` 只给暂停的未决订单增加一次查询额度，累计最多三次；`REPLAY_OUTBOX` 只重排差异绑定的 FAILED 原事件，每次增加三次投递额度，累计最多六次。重排返回 `NEEDS_RECHECK`，不会直接声称差异已解决。
+`commandId` 是本次操作意图的 UUID，原请求重试必须保留全部参数。`CONFIRM` 和 `RELEASE` 需要新查单所得、与原订单关联一致的成功或明确拒绝证据。`REQUERY` 只给暂停的未决订单增加一次查询额度，累计最多三次。重查返回 `NEEDS_RECHECK`，随后由新证据确认差异状态。
 
 回执包含 `commandId`、`diffId`、`orderId`、`operation`、结果 `revision` 和 `diffState`。相同命令同参数返回原回执；参数变化、旧版本或不允许的状态返回 409。
 
@@ -182,7 +201,8 @@
 | 409 | `SUPPLIER_EVIDENCE_CONFLICT` | 同一供应商回执标识出现不同内容 |
 | 429 | `RATE_LIMITED` | 达到入口额度，按 `Retry-After` 重试 |
 | 503 | `RATE_LIMIT_UNAVAILABLE` | 限流依赖不可用，按 `Retry-After` 重试 |
-| 503 | `SYSTEM_BUSY` | 暂时无法执行，或供应商受理关闭、未决容量达到上限；已有原单仍可重放 |
+| 503 | `SYSTEM_BUSY` | 暂时无法执行或供应商已停止接单 |
+| 503 | `SUPPLIER_CAPACITY` | 供应商活动的预留容量已满 |
 | 503 | `RESULT_UNKNOWN` | 提交结果待确认，按活动查询原单 |
 | 500 | `INTERNAL_ERROR` | 未预期的服务异常，可用 traceId 定位 |
 

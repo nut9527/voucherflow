@@ -1,23 +1,16 @@
 package com.example.voucherflow.reconciliation;
 
+import com.example.voucherflow.fulfillment.SupplierEvidenceService;
+import com.example.voucherflow.reconciliation.DifferenceClassifier.Classification;
+import com.example.voucherflow.reconciliation.DifferenceClassifier.Observation;
 import java.time.Clock;
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
-
-import com.example.voucherflow.fulfillment.SupplierEvidenceService;
-import com.example.voucherflow.outbox.EventRecoveryView;
-import com.example.voucherflow.outbox.OutboxRecoveryQuery;
-import com.example.voucherflow.reconciliation.DifferenceClassifier.Classification;
-import com.example.voucherflow.reconciliation.DifferenceClassifier.Observation;
-
 import tools.jackson.databind.ObjectMapper;
 
 /** 分批对比本地订单与供应商结果，将差异和扫描进度一并持久化。 */
@@ -28,16 +21,10 @@ public class ReconciliationWorker {
     private static final int RENEW_EVERY = 10;
 
     private record Finding(
-            Observation order,
-            Classification classification,
-            long version,
-            String eventId,
-            String evidence) {
-    }
+            Observation order, Classification classification, long version, String evidence) {}
 
     private final ReconciliationStore store;
     private final SupplierEvidenceService supplier;
-    private final OutboxRecoveryQuery outbox;
     private final LocalReconciliationService local;
     private final DifferenceClassifier classifier;
     private final TransactionTemplate tx;
@@ -48,7 +35,6 @@ public class ReconciliationWorker {
     public ReconciliationWorker(
             ReconciliationStore store,
             SupplierEvidenceService supplier,
-            OutboxRecoveryQuery outbox,
             LocalReconciliationService local,
             DifferenceClassifier classifier,
             TransactionTemplate tx,
@@ -57,7 +43,6 @@ public class ReconciliationWorker {
             Clock clock) {
         this.store = store;
         this.supplier = supplier;
-        this.outbox = outbox;
         this.local = local;
         this.classifier = classifier;
         this.tx = tx;
@@ -77,8 +62,7 @@ public class ReconciliationWorker {
 
     /** 事务外查询远程证据，最后在短事务内提交本批差异与进度。 */
     public void process(ReconciliationStore.Lease lease) {
-        if (!store.renew(lease))
-            return;
+        if (!store.renew(lease)) return;
         // 三十秒是按订单检查的批次预算，达到预算后提交已处理部分，不中断正在进行的查单。
         var deadline = clock.instant().plusSeconds(30);
         var accounting = lease.accounting();
@@ -86,17 +70,13 @@ public class ReconciliationWorker {
         if (accounting == null) {
             var stats = local.inspect(lease.campaignId());
             accounting = new ReconciliationStore.Accounting(stats.consistent(), stats.observedAt());
-            if (!store.saveAccounting(lease, accounting))
-                return;
+            if (!store.saveAccounting(lease, accounting)) return;
         }
         var page = store.page(lease);
-        var failedEvents = outbox.findFailedForOrders(page.stream().map(Observation::id).toList()).stream()
-                .collect(Collectors.groupingBy(EventRecoveryView::orderId));
         var findings = new ArrayList<Finding>();
         int processed = 0;
         for (var before : page) {
-            if (processed % RENEW_EVERY == 0 && !store.renew(lease))
-                return;
+            if (processed % RENEW_EVERY == 0 && !store.renew(lease)) return;
             String remote = "LOCAL";
             Long version = null;
             if (before.mode().equals("SUPPLIER")) {
@@ -113,50 +93,38 @@ public class ReconciliationWorker {
                                 after,
                                 result,
                                 version == null ? 0 : version,
-                                null,
                                 json.writeValueAsString(
                                         Map.of(
-                                                "supplierStatus", remote,
-                                                "accountingValid", accounting.valid(),
+                                                "supplierStatus",
+                                                remote,
+                                                "accountingValid",
+                                                accounting.valid(),
                                                 "accountingObservedAt",
                                                 accounting.observedAt().toString(),
-                                                "observedAt", clock.instant().toString()))));
-            }
-            for (var event : failedEvents.getOrDefault(before.id(), List.of())) {
-                findings.add(
-                        new Finding(
-                                after,
-                                new Classification(
-                                        "OUTBOX_PUBLISH_FAILED",
-                                        "OPEN",
-                                        List.of(RepairOperation.REPLAY_OUTBOX)),
-                                0,
-                                event.eventId(),
-                                "{\"publishState\":\"FAILED\"}"));
+                                                "observedAt",
+                                                clock.instant().toString()))));
             }
             processed++;
-            if (!clock.instant().isBefore(deadline))
-                break;
+            if (!clock.instant().isBefore(deadline)) break;
         }
         int count = processed;
         // 预算可能只够处理半页，游标只越过已处理的前缀，未处理订单留给下一份租约。
         long cursor = count == 0 ? lease.cursor() : page.get(count - 1).id();
         // 短页仅在整页处理完后才代表扫描结束，不能把因时间预算提前退出误当作完成。
-        boolean completed = cursor >= lease.upperOrderId()
-                || (count == page.size() && page.size() < properties.getBatchSize());
+        boolean completed =
+                cursor >= lease.upperOrderId()
+                        || (count == page.size() && page.size() < properties.getBatchSize());
         // 差异与游标原子提交，执行中断后可从最后成功的批次继续。
         tx.executeWithoutResult(
                 status -> {
                     // 查询期间产生的发现仍只在内存中；租约已失效就整批丢弃，由接管者从旧游标重扫。
-                    if (!store.owns(lease))
-                        return;
+                    if (!store.owns(lease)) return;
                     for (var finding : findings) {
                         store.insertDiff(
                                 lease,
                                 finding.order(),
                                 finding.classification(),
                                 finding.version(),
-                                finding.eventId(),
                                 finding.evidence());
                     }
                     store.advance(lease, cursor, count, completed);

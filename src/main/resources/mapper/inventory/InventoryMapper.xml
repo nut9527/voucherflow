@@ -2,31 +2,42 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.voucherflow.inventory.mapper.InventoryMapper">
 
-    <!-- 两种发券模式在更新库存时共同校验活动状态、领取窗口与余量。 -->
-    <sql id="claimable">
-        WHERE id=#{campaignId} AND status='ACTIVE' AND start_at&lt;=UTC_TIMESTAMP(3)
-            AND end_at&gt;UTC_TIMESTAMP(3) AND available_stock&gt;0
+    <sql id="openWindow">
+        AND #{campaign.status}='ACTIVE' AND #{campaign.startAt}&lt;=UTC_TIMESTAMP(3)
+        AND #{campaign.endAt}&gt;UTC_TIMESTAMP(3)
     </sql>
     <update id="reserve">
-        UPDATE campaigns SET available_stock=available_stock-1,reserved_stock=reserved_stock+1,updated_at=UTC_TIMESTAMP(3)
-        <include refid="claimable"/>
+        UPDATE campaign_stock_buckets
+        SET available_stock=available_stock-1, reserved_stock=reserved_stock+1
+        WHERE campaign_id=#{campaign.id} AND bucket_no=0 AND available_stock&gt;0
+          AND reserved_stock&lt;#{limit} <include refid="openWindow"/>
     </update>
     <update id="issueLocal">
-        UPDATE campaigns SET available_stock=available_stock-1,issued_stock=issued_stock+1,updated_at=UTC_TIMESTAMP(3)
-        <include refid="claimable"/>
+        UPDATE campaign_stock_buckets
+        SET available_stock=available_stock-1, issued_stock=issued_stock+1
+        WHERE campaign_id=#{campaign.id} AND bucket_no=#{bucket} AND available_stock&gt;0
+          <include refid="openWindow"/>
     </update>
-    <!-- 发放成功后把预留转为已发放，与订单终态和库存流水同事务提交。 -->
+    <select id="remainingBucket" resultType="int">
+        SELECT bucket_no FROM campaign_stock_buckets
+        WHERE campaign_id=#{campaign.id} AND available_stock&gt;0 <include refid="openWindow"/>
+        ORDER BY bucket_no LIMIT 1
+    </select>
     <update id="confirm">
-        UPDATE campaigns SET reserved_stock=reserved_stock-1,issued_stock=issued_stock+1,updated_at=UTC_TIMESTAMP(3)
-        WHERE id=#{campaignId} AND reserved_stock&gt;0
+        UPDATE campaign_stock_buckets b JOIN fulfillment_orders o
+          ON b.campaign_id=o.campaign_id AND b.bucket_no=o.stock_bucket
+        SET b.reserved_stock=b.reserved_stock-1,b.issued_stock=b.issued_stock+1
+        WHERE o.id=#{orderId} AND b.reserved_stock&gt;0
     </update>
-    <!-- 明确发放失败后归还预留，三类库存之和保持不变。 -->
     <update id="release">
-        UPDATE campaigns SET reserved_stock=reserved_stock-1,available_stock=available_stock+1,updated_at=UTC_TIMESTAMP(3)
-        WHERE id=#{campaignId} AND reserved_stock&gt;0
+        UPDATE campaign_stock_buckets b JOIN fulfillment_orders o
+          ON b.campaign_id=o.campaign_id AND b.bucket_no=o.stock_bucket
+        SET b.reserved_stock=b.reserved_stock-1,b.available_stock=b.available_stock+1
+        WHERE o.id=#{orderId} AND b.reserved_stock&gt;0
     </update>
-    <!-- 返回数据库观察时间，供预留失败后的业务原因判断使用。 -->
     <select id="diagnoseAvailability" resultType="com.example.voucherflow.inventory.mapper.InventoryMapper$Availability">
-        SELECT status,start_at,end_at,available_stock,UTC_TIMESTAMP(3) AS observed_at FROM campaigns WHERE id=#{campaignId}
+        SELECT c.status,c.start_at,c.end_at,COALESCE(s.available_stock,0) AS available_stock,
+               COALESCE(s.reserved_stock,0) AS reserved_stock, UTC_TIMESTAMP(3) AS observed_at
+        FROM campaigns c LEFT JOIN campaign_stock_totals s ON s.campaign_id=c.id WHERE c.id=#{campaignId}
     </select>
 </mapper>

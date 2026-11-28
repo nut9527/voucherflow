@@ -4,6 +4,7 @@ import com.example.voucherflow.campaign.CampaignDtos;
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.CampaignStatus;
+import com.example.voucherflow.campaign.model.ClaimMode;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import java.time.Clock;
 import java.time.Instant;
@@ -22,8 +23,10 @@ public record CampaignMetadata(
         FulfillmentMode fulfillmentMode,
         Long storeId,
         String redeemableItem,
-        String usageRules) {
+        String usageRules,
+        ClaimMode claimMode) {
     public CampaignMetadata {
+        if (claimMode == null) claimMode = ClaimMode.DIRECT;
         if (id < 1
                 || name == null
                 || description == null
@@ -53,7 +56,8 @@ public record CampaignMetadata(
                 row.getFulfillmentMode(),
                 row.getStoreId(),
                 row.getRedeemableItem(),
-                row.getUsageRules());
+                row.getUsageRules(),
+                row.getClaimMode());
     }
 
     /** 每次读取重新计算阶段，让缓存中的活动可以随时间进入领取期或结束。 */
@@ -80,6 +84,7 @@ public record CampaignMetadata(
                 fulfillmentMode,
                 Objects.toString(storeId, null),
                 redeemableItem,
-                usageRules);
+                usageRules,
+                claimMode);
     }
 }

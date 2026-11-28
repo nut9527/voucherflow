@@ -76,22 +76,4 @@ class ArchitectureRulesTest {
                 .resideInAPackage("..inventory.mapper..")
                 .check(APPLICATION_CLASSES);
     }
-
-    @Test
-    void outboxDoesNotDependOnBusinessImplementation() {
-        noClasses()
-                .that()
-                .resideInAPackage("com.example.voucherflow.outbox..")
-                .should()
-                .dependOnClassesThat()
-                .resideInAnyPackage(
-                        "..campaign..",
-                        "..issuance..",
-                        "..inventory..",
-                        "..fulfillment..",
-                        "..redemption..",
-                        "..reconciliation..",
-                        "..identity..")
-                .check(APPLICATION_CLASSES);
-    }
 }

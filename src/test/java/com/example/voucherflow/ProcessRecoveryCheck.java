@@ -2,9 +2,7 @@ package com.example.voucherflow;
 
 import static org.assertj.core.api.Assertions.*;
 
-import com.example.voucherflow.support.IsolatedRocketMq;
-import java.net.CookieManager;
-import java.net.CookiePolicy;
+import com.example.voucherflow.support.SessionApi;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -26,12 +24,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.testcontainers.mysql.MySQLContainer;
 import org.testcontainers.utility.DockerImageName;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 使用打包应用、供应商模拟器及隔离依赖容器，验证进程故障后的业务恢复。 */
 class ProcessRecoveryCheck {
-    private String mqEndpoint;
     private static final String SECRET = "process-check-only-secret-at-least-24";
     private static final JsonMapper JSON = JsonMapper.builder().findAndAddModules().build();
     private static final Path PROJECT = Path.of("").toAbsolutePath().normalize();
@@ -40,7 +36,7 @@ class ProcessRecoveryCheck {
 
     @Test
     @Timeout(240)
-    void acknowledgedTaskAndRemoteCommitRecoverAcrossDifferentPids() throws Exception {
+    void acceptedOrderAndRemoteCommitRecoverAcrossDifferentPids() throws Exception {
         String runId = UUID.randomUUID().toString();
         Path evidence = PROJECT.resolve("target/process-check/" + runId);
         Files.createDirectories(evidence);
@@ -55,12 +51,9 @@ class ProcessRecoveryCheck {
         List<ManagedProcess> owned = new ArrayList<>();
         List<Path> probes = new ArrayList<>();
         try (var database = mysql("process_main");
-                var supplierDatabase = mysql("process_supplier");
-                var broker = new IsolatedRocketMq()) {
+                var supplierDatabase = mysql("process_supplier")) {
             database.start();
             supplierDatabase.start();
-            broker.start();
-            mqEndpoint = broker.endpoint();
             int appPort = freePort(), supplierPort = freePort();
             String base = "http://127.0.0.1:" + appPort;
             var supplier =
@@ -95,48 +88,27 @@ class ProcessRecoveryCheck {
                                     .statusCode())
                     .isEqualTo(200);
 
-            String ackRun = runId + "-ack";
-            Path ackProbe = PROJECT.resolve(".local/faults/" + ackRun);
-            assertThat(Files.exists(ackProbe)).isFalse();
-            probes.add(ackProbe);
             var first =
                     app(
                             appJar,
                             appPort,
                             supplierPort,
                             database,
-                            evidence.resolve("after-ack.log"),
+                            evidence.resolve("accepted.log"),
                             false,
-                            true,
-                            "AFTER_FULFILLMENT_ACK",
-                            ackRun);
+                            "",
+                            "");
             owned.add(first);
             first.awaitReady("/actuator/health/readiness");
-            var admin = new Api(base, "admin-demo", "test-only-Admin-123");
-            var user = new Api(base, "user-demo", "test-only-User-123");
+            var admin = new SessionApi(base, "admin-demo", "test-only-Admin-123");
+            var user = new SessionApi(base, "user-demo", "test-only-User-123");
             long campaign = campaign(admin);
             long order =
                     user.call("POST", "/api/campaigns/" + campaign + "/claim", null, 202)
                             .path("orderId")
                             .asLong();
-            await(() -> Files.exists(ackProbe.resolve("reached")));
             assertThat(text(database, "SELECT job_state FROM fulfillment_orders WHERE id=" + order))
                     .isEqualTo("READY");
-            String eventId =
-                    text(
-                            database,
-                            "SELECT id FROM outbox_events WHERE event_type='FulfillmentRequested.v1' AND aggregate_id='"
-                                    + order
-                                    + "'");
-            assertThat(Files.readString(ackProbe.resolve("reached")))
-                    .contains("AFTER_FULFILLMENT_ACK " + eventId + " " + first.pid());
-            assertThat(
-                            number(
-                                    database,
-                                    "SELECT COUNT(*) FROM consumed_events WHERE event_id='"
-                                            + eventId
-                                            + "'"))
-                    .isEqualTo(1);
             assertThat(number(supplierDatabase, "SELECT COUNT(*) FROM supplier_requests")).isZero();
             first.crash();
             var second =
@@ -145,9 +117,8 @@ class ProcessRecoveryCheck {
                             appPort,
                             supplierPort,
                             database,
-                            evidence.resolve("recover-ack.log"),
+                            evidence.resolve("recover-accepted.log"),
                             true,
-                            false,
                             "",
                             "");
             owned.add(second);
@@ -175,7 +146,6 @@ class ProcessRecoveryCheck {
                             database,
                             evidence.resolve("after-remote.log"),
                             true,
-                            true,
                             "AFTER_SUPPLIER_RESULT",
                             remoteRun);
             owned.add(third);
@@ -202,7 +172,7 @@ class ProcessRecoveryCheck {
             assertThat(
                             number(
                                     database,
-                                    "SELECT reserved_stock FROM campaigns WHERE id="
+                                    "SELECT SUM(reserved_stock) FROM campaign_stock_buckets WHERE campaign_id="
                                             + remoteCampaign))
                     .isEqualTo(1);
             assertThat(
@@ -227,7 +197,6 @@ class ProcessRecoveryCheck {
                             database,
                             evidence.resolve("recover-remote.log"),
                             true,
-                            false,
                             "",
                             "");
             owned.add(fourth);
@@ -263,7 +232,7 @@ class ProcessRecoveryCheck {
                     evidence.resolve("result.json"),
                     JSON.writeValueAsString(
                             Map.of(
-                                    "ackRecovery",
+                                    "acceptedOrderRecovery",
                                     true,
                                     "remoteCommitRecovery",
                                     true,
@@ -275,7 +244,7 @@ class ProcessRecoveryCheck {
                                     third.pid(),
                                     "fourthPid",
                                     fourth.pid(),
-                                    "ackOrderId",
+                                    "acceptedOrderId",
                                     order,
                                     "remoteOrderId",
                                     remoteOrder)));
@@ -295,7 +264,7 @@ class ProcessRecoveryCheck {
         }
     }
 
-    private long campaign(Api admin) throws Exception {
+    private long campaign(SessionApi admin) throws Exception {
         var now = Instant.now();
         long storeId =
                 admin.call("POST", "/api/admin/stores", Map.of("name", "恢复验收门店"), 201)
@@ -347,9 +316,17 @@ class ProcessRecoveryCheck {
                                 "SELECT COUNT(*) FROM stock_ledger WHERE entry_type='RELEASE' AND order_id="
                                         + order))
                 .isZero();
-        assertThat(number(local, "SELECT reserved_stock FROM campaigns WHERE id=" + campaign))
+        assertThat(
+                        number(
+                                local,
+                                "SELECT SUM(reserved_stock) FROM campaign_stock_buckets WHERE campaign_id="
+                                        + campaign))
                 .isZero();
-        assertThat(number(local, "SELECT issued_stock FROM campaigns WHERE id=" + campaign))
+        assertThat(
+                        number(
+                                local,
+                                "SELECT SUM(issued_stock) FROM campaign_stock_buckets WHERE campaign_id="
+                                        + campaign))
                 .isEqualTo(1);
         assertThat(
                         number(
@@ -375,7 +352,6 @@ class ProcessRecoveryCheck {
             MySQLContainer db,
             Path log,
             boolean worker,
-            boolean messaging,
             String point,
             String runId)
             throws Exception {
@@ -395,9 +371,6 @@ class ProcessRecoveryCheck {
                         "--voucherflow.fulfillment.api-token=" + SECRET,
                         "--voucherflow.fulfillment.callback-secret=" + SECRET,
                         "--voucherflow.fulfillment.lease-seconds=10",
-                        "--voucherflow.messaging.enabled=" + messaging,
-                        "--voucherflow.messaging.publishing-enabled=true",
-                        "--voucherflow.messaging.endpoints=" + mqEndpoint,
                         "--voucherflow.cache.enabled=false",
                         "--voucherflow.rate-limit.enabled=false",
                         "--voucherflow.demo.probe-point=" + point,
@@ -518,65 +491,6 @@ class ProcessRecoveryCheck {
                     Thread.currentThread().interrupt();
                 }
             }
-        }
-    }
-
-    private static class Api {
-        final HttpClient client =
-                HttpClient.newBuilder()
-                        .cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
-                        .build();
-        final String base;
-        String csrfHeader, csrfToken;
-
-        Api(String base, String user, String password) throws Exception {
-            this.base = base;
-            csrf();
-            var login =
-                    HttpRequest.newBuilder(URI.create(base + "/api/auth/login"))
-                            .header(csrfHeader, csrfToken)
-                            .header("Content-Type", "application/x-www-form-urlencoded")
-                            .POST(
-                                    HttpRequest.BodyPublishers.ofString(
-                                            "username=" + user + "&password=" + password))
-                            .timeout(Duration.ofSeconds(10))
-                            .build();
-            assertThat(client.send(login, HttpResponse.BodyHandlers.ofString()).statusCode())
-                    .isEqualTo(200);
-            csrf();
-        }
-
-        void csrf() throws Exception {
-            var response =
-                    client.send(
-                            HttpRequest.newBuilder(URI.create(base + "/api/auth/csrf"))
-                                    .GET()
-                                    .timeout(Duration.ofSeconds(10))
-                                    .build(),
-                            HttpResponse.BodyHandlers.ofString());
-            var data = JSON.readTree(response.body()).path("data");
-            csrfHeader = data.path("headerName").asString();
-            csrfToken = data.path("token").asString();
-        }
-
-        JsonNode call(String method, String path, Object body, int status) throws Exception {
-            var request =
-                    HttpRequest.newBuilder(URI.create(base + path))
-                            .header(csrfHeader, csrfToken)
-                            .header("Content-Type", "application/json")
-                            .timeout(Duration.ofSeconds(10))
-                            .method(
-                                    method,
-                                    body == null
-                                            ? HttpRequest.BodyPublishers.noBody()
-                                            : HttpRequest.BodyPublishers.ofString(
-                                                    JSON.writeValueAsString(body)))
-                            .build();
-            var response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            assertThat(response.statusCode())
-                    .withFailMessage("%s %s: %s", method, path, response.body())
-                    .isEqualTo(status);
-            return JSON.readTree(response.body()).path("data");
         }
     }
 }

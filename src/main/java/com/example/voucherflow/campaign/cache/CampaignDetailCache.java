@@ -1,12 +1,10 @@
 package com.example.voucherflow.campaign.cache;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
-
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
-
-import io.micrometer.core.instrument.MeterRegistry;
 import tools.jackson.databind.ObjectMapper;
 
 /** 读写 Redis 活动详情缓存，使用短期空值缓存和随机过期抖动分散回源。 */
@@ -52,12 +50,13 @@ public class CampaignDetailCache {
     public void put(long id, Optional<CampaignMetadata> value) {
         try {
             // 不存在的活动短暂缓存；正常条目增加随机抖动，分散集中失效的压力。
-            var ttl = value.isEmpty()
-                    ? config.negativeTtl()
-                    : config.ttl()
-                            .plusMillis(
-                                    ThreadLocalRandom.current()
-                                            .nextLong(config.jitter().toMillis() + 1));
+            var ttl =
+                    value.isEmpty()
+                            ? config.negativeTtl()
+                            : config.ttl()
+                                    .plusMillis(
+                                            ThreadLocalRandom.current()
+                                                    .nextLong(config.jitter().toMillis() + 1));
             redis.opsForValue()
                     .set(key(id), json.writeValueAsString(CampaignCacheEntry.of(value)), ttl);
         } catch (RuntimeException ex) {

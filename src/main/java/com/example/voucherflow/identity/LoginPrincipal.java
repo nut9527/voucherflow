@@ -1,20 +1,17 @@
 package com.example.voucherflow.identity;
 
+import com.example.voucherflow.identity.model.Role;
 import java.io.Serial;
 import java.util.Collection;
 import java.util.List;
-
 import org.springframework.security.core.CredentialsContainer;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
-import com.example.voucherflow.identity.model.Role;
-
 /** 可保存到会话的登录身份；密码摘要仅参与认证，不随身份序列化。 */
 public final class LoginPrincipal implements UserDetails, CredentialsContainer {
-    @Serial
-    private static final long serialVersionUID = 1L;
+    @Serial private static final long serialVersionUID = 1L;
 
     private final long id;
     private final String username;

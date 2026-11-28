@@ -1,22 +1,24 @@
 package com.example.voucherflow.inventory.mapper;
 
+import com.example.voucherflow.campaign.model.CampaignRow;
+import com.example.voucherflow.campaign.model.CampaignStatus;
 import java.time.Instant;
 import java.util.Optional;
-
 import org.apache.ibatis.annotations.Mapper;
-
-import com.example.voucherflow.campaign.model.CampaignStatus;
+import org.apache.ibatis.annotations.Param;
 
 /** 通过条件更新预留、确认或释放库存，并查询预留失败时的活动状态。 */
 @Mapper
 public interface InventoryMapper {
-    int reserve(long campaignId);
+    int reserve(@Param("campaign") CampaignRow campaign, @Param("limit") int limit);
 
-    int issueLocal(long campaignId);
+    int issueLocal(@Param("campaign") CampaignRow campaign, @Param("bucket") int bucket);
 
-    int confirm(long campaignId);
+    Optional<Integer> remainingBucket(@Param("campaign") CampaignRow campaign);
 
-    int release(long campaignId);
+    int confirm(long orderId);
+
+    int release(long orderId);
 
     Optional<Availability> diagnoseAvailability(long campaignId);
 
@@ -25,6 +27,6 @@ public interface InventoryMapper {
             Instant startAt,
             Instant endAt,
             int availableStock,
-            Instant observedAt) {
-    }
+            int reservedStock,
+            Instant observedAt) {}
 }

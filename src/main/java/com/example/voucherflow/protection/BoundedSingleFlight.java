@@ -1,5 +1,7 @@
 package com.example.voucherflow.protection;
 
+import com.example.voucherflow.common.BusinessException;
+import com.example.voucherflow.common.ErrorCode;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -8,9 +10,6 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
-
-import com.example.voucherflow.common.BusinessException;
-import com.example.voucherflow.common.ErrorCode;
 
 /** 合并相同键的并发回源请求，同时限制在途键数量与数据库查询并发数。 */
 public final class BoundedSingleFlight<K, V> {

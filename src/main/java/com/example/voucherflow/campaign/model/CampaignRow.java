@@ -1,6 +1,7 @@
 package com.example.voucherflow.campaign.model;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
@@ -19,13 +20,39 @@ public class CampaignRow {
 
     // 库存守恒：总库存 = 可用库存 + 预留库存 + 已发放库存。
     private int totalStock;
+    private int stockBucketCount;
+
+    public int getStockBucketCount() {
+        return stockBucketCount;
+    }
+
+    public void setStockBucketCount(int stockBucketCount) {
+        this.stockBucketCount = stockBucketCount;
+    }
+
+    @TableField(exist = false)
     private int availableStock;
+
+    @TableField(exist = false)
     private int reservedStock;
+
+    @TableField(exist = false)
     private int issuedStock;
+
     private CampaignStatus status;
     private Instant startAt;
     private Instant endAt;
     private Instant redeemEndAt;
+    private ClaimMode claimMode = ClaimMode.DIRECT;
+
+    public ClaimMode getClaimMode() {
+        return claimMode;
+    }
+
+    public void setClaimMode(ClaimMode claimMode) {
+        this.claimMode = claimMode;
+    }
+
     private FulfillmentMode fulfillmentMode;
     private String supplierId;
     private String productCode;

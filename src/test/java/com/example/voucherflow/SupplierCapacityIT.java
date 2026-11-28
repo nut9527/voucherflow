@@ -2,7 +2,6 @@ package com.example.voucherflow;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 
 import com.example.voucherflow.campaign.CampaignDtos;
@@ -73,14 +72,11 @@ class SupplierCapacityIT extends MySqlIntegrationTest {
     @Autowired HttpSupplierClient client;
     @Autowired FulfillmentFinalizer finalizer;
     @MockitoSpyBean FulfillmentJobService jobs;
-    @MockitoSpyBean com.example.voucherflow.outbox.MessagingProperties messaging;
     @Autowired tools.jackson.databind.ObjectMapper json;
     private final List<Long> created = new ArrayList<>();
 
     @BeforeEach
     void configure() {
-        doReturn(true).when(messaging).enabled();
-        doReturn(true).when(messaging).publishingEnabled();
         properties.setIdempotencySeconds(30);
     }
 
@@ -118,7 +114,7 @@ class SupplierCapacityIT extends MySqlIntegrationTest {
             assertThat(store.find(id).status()).isEqualTo("UNKNOWN");
             assertThat(
                             jdbc.queryForObject(
-                                    "SELECT reserved_stock FROM campaigns WHERE id=?",
+                                    "SELECT reserved_stock FROM campaign_stock_totals WHERE campaign_id=?",
                                     Integer.class,
                                     store.find(id).campaignId()))
                     .isEqualTo(1);
@@ -140,7 +136,7 @@ class SupplierCapacityIT extends MySqlIntegrationTest {
                 () -> !store.now().isBefore(store.find(expired).leaseUntil()),
                 Duration.ofSeconds(12));
         long first = order(), second = order(), callback = order();
-        jdbc.update("UPDATE fulfillment_orders SET job_state='WAITING_EVENT' WHERE id=?", callback);
+        jdbc.update("UPDATE fulfillment_orders SET job_state='PAUSED' WHERE id=?", callback);
         var callbackOrder = store.find(callback);
         long receipt =
                 evidence.record(
@@ -388,7 +384,10 @@ class SupplierCapacityIT extends MySqlIntegrationTest {
                                                                     "v1",
                                                                     testStoreId(),
                                                                     "饮品",
-                                                                    "到店兑换一次"))
+                                                                    "到店兑换一次",
+                                                                    com.example.voucherflow.campaign
+                                                                            .model.ClaimMode
+                                                                            .DIRECT))
                                                     .id());
                             campaigns.publish(id);
                             return id;
@@ -399,7 +398,6 @@ class SupplierCapacityIT extends MySqlIntegrationTest {
         long user = jdbc.queryForObject("SELECT id FROM users WHERE username=?", Long.class, name);
         long id = as(user, Role.USER, () -> Long.parseLong(claims.claim(campaign).orderId()));
         created.add(id);
-        jdbc.update("UPDATE fulfillment_orders SET job_state='READY' WHERE id=?", id);
         return id;
     }
 

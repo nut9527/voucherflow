@@ -3,46 +3,28 @@ package com.example.voucherflow;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 
-import com.example.voucherflow.campaign.mapper.CampaignMapper;
-import com.example.voucherflow.campaign.model.CampaignRow;
-import com.example.voucherflow.fulfillment.FulfillmentEventFactory;
 import com.example.voucherflow.fulfillment.FulfillmentFinalizer;
 import com.example.voucherflow.fulfillment.SupplierReceiptStore;
 import com.example.voucherflow.fulfillment.SupplierStore;
 import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 import com.example.voucherflow.inventory.InventoryService;
 import com.example.voucherflow.issuance.mapper.OrderMapper;
-import com.example.voucherflow.outbox.OutboxEventService;
+import com.example.voucherflow.notification.NotificationService;
 import com.example.voucherflow.redemption.mapper.VoucherMapper;
 import java.time.Instant;
-import java.util.Optional;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 /** 验证履约终态确认对冲突证据、证据版本和过期任务租约的处理。 */
 class FulfillmentFinalizerTest {
-    private final CampaignMapper campaigns = mock(CampaignMapper.class);
     private final OrderMapper orders = mock(OrderMapper.class);
     private final InventoryService inventory = mock(InventoryService.class);
     private final VoucherMapper vouchers = mock(VoucherMapper.class);
-    private final OutboxEventService outbox = mock(OutboxEventService.class);
+    private final NotificationService notifications = mock(NotificationService.class);
     private final SupplierStore supplier = mock(SupplierStore.class);
     private final SupplierReceiptStore receipts = mock(SupplierReceiptStore.class);
     private final FulfillmentFinalizer finalizer =
             new FulfillmentFinalizer(
-                    campaigns,
-                    orders,
-                    inventory,
-                    vouchers,
-                    mock(FulfillmentEventFactory.class),
-                    outbox,
-                    supplier,
-                    receipts);
-
-    @BeforeEach
-    void campaignExists() {
-        when(campaigns.lockById(2)).thenReturn(Optional.of(new CampaignRow()));
-    }
+                    orders, inventory, vouchers, notifications, supplier, receipts);
 
     @Test
     void oppositeTerminalEvidenceConflictsEvenWhenItsVersionIsOlder() {
@@ -57,7 +39,7 @@ class FulfillmentFinalizerTest {
         assertThat(finalizer.applyReceipt(11).disposition()).isEqualTo("CONFLICT");
 
         verify(receipts).setState(11, "CONFLICT");
-        verifyNoInteractions(inventory, orders, vouchers, outbox);
+        verifyNoInteractions(inventory, orders, vouchers, notifications);
     }
 
     @Test
@@ -73,7 +55,7 @@ class FulfillmentFinalizerTest {
         assertThat(finalizer.applyReceipt(11).disposition()).isEqualTo("IGNORED_OLD_VERSION");
 
         verify(receipts).setState(11, "IGNORED");
-        verifyNoInteractions(inventory, orders, vouchers, outbox);
+        verifyNoInteractions(inventory, orders, vouchers, notifications);
     }
 
     @Test
@@ -89,7 +71,7 @@ class FulfillmentFinalizerTest {
         assertThat(finalizer.applyReceipt(11).disposition()).isEqualTo("STALE_EXECUTOR");
 
         verify(receipts).setState(11, "STALE");
-        verifyNoInteractions(inventory, orders, vouchers, outbox);
+        verifyNoInteractions(inventory, orders, vouchers, notifications);
     }
 
     @Test
@@ -104,7 +86,7 @@ class FulfillmentFinalizerTest {
 
         verify(receipts).setState(11, "APPLIED");
         verify(supplier, never()).acceptVersion(anyLong(), anyLong(), anyLong());
-        verifyNoInteractions(inventory, orders, vouchers, outbox);
+        verifyNoInteractions(inventory, orders, vouchers, notifications);
     }
 
     private void fixture(

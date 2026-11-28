@@ -1,16 +1,14 @@
 package com.example.voucherflow.campaign;
 
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-
-import org.springframework.stereotype.Component;
-
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.CampaignStatus;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import org.springframework.stereotype.Component;
 
 /** 集中定义活动参数、发布条件和领取阶段的业务规则。 */
 @Component

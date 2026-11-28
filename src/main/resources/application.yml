@@ -35,13 +35,20 @@ mybatis-plus:
     default-statement-timeout: 5
 
 voucherflow:
+  session-store: ${VF_SESSION_STORE:jdbc}
   cache:
     enabled: ${VF_CACHE_ENABLED:false}
   rate-limit:
     enabled: ${VF_RATE_LIMIT_ENABLED:false}
+    campaign-limit: ${VF_CLAIM_CAMPAIGN_LIMIT:100}
   messaging:
     enabled: ${VF_MESSAGING_ENABLED:false}
-    publishing-enabled: ${VF_MESSAGING_PUBLISHING_ENABLED:false}
+    consumer-enabled: ${VF_CLAIM_CONSUMER_ENABLED:true}
+    consumer-threads: ${VF_CLAIM_CONSUMER_THREADS:4}
+    worker-rate: ${VF_CLAIM_WORKER_RATE:65}
+    service-rate: ${VF_CLAIM_SERVICE_RATE:65}
+    queue-budget: ${VF_CLAIM_QUEUE_BUDGET:40s}
+    ticket-secret: ${VF_CLAIM_TICKET_SECRET:}
     endpoints: ${VF_MQ_ENDPOINTS:127.0.0.1:8081}
   reconciliation:
     batch-size: ${VF_RECONCILIATION_BATCH_SIZE:200}

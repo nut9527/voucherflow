@@ -33,7 +33,7 @@ public final class IsolatedRocketMq implements AutoCloseable {
                         .waitingFor(Wait.forLogMessage(".*Name Server boot success.*\\n", 1));
         String config =
                 "brokerClusterName=VoucherFlowTest\nbrokerName=voucherflow-test\nbrokerId=0\nbrokerIP1=127.0.0.1\n"
-                        + "brokerRole=ASYNC_MASTER\nflushDiskType=SYNC_FLUSH\nautoCreateTopicEnable=false\nautoCreateSubscriptionGroup=false\n";
+                        + "brokerRole=ASYNC_MASTER\nflushDiskType=SYNC_FLUSH\nautoCreateTopicEnable=false\nautoCreateSubscriptionGroup=false\nuseServerSideResetOffset=true\n";
         broker =
                 new GenericContainer<>("apache/rocketmq:5.3.2")
                         .withNetwork(network)
@@ -74,7 +74,7 @@ public final class IsolatedRocketMq implements AutoCloseable {
     }
 
     public void start() {
-        startWithTopics("vf_fulfillment", "vf_notification");
+        startWithTopics("vf_claim_requests");
     }
 
     public void startWithTopics(String... topics) {
@@ -105,19 +105,33 @@ public final class IsolatedRocketMq implements AutoCloseable {
                         "-a",
                         "+message.type=NORMAL");
             }
-            for (String group : new String[] {"vf_fulfillment_worker", "vf_notification_worker"}) {
-                admin(
-                        "updateSubGroup",
-                        "-n",
-                        "namesrv:9876",
-                        "-b",
-                        "127.0.0.1:10911",
-                        "-g",
-                        group,
-                        "-m",
-                        "true",
-                        "-r",
-                        "2");
+            admin(
+                    "updateSubGroup",
+                    "-n",
+                    "namesrv:9876",
+                    "-b",
+                    "127.0.0.1:10911",
+                    "-g",
+                    "vf_claim_workers",
+                    "-m",
+                    "true",
+                    "-r",
+                    "2");
+            if (java.util.Arrays.asList(topics).contains("vf_claim_requests")) {
+                String offsets =
+                        admin(
+                                "resetOffsetByTime",
+                                "-n",
+                                "namesrv:9876",
+                                "-t",
+                                "vf_claim_requests",
+                                "-g",
+                                "vf_claim_workers",
+                                "-s",
+                                "0");
+                if (!offsets.contains("voucherflow-test")) {
+                    throw new IllegalStateException("Claim offsets were not initialized");
+                }
             }
         } catch (RuntimeException ex) {
             close();

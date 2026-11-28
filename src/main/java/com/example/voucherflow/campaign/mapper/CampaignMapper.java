@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.CampaignStatus;
+import com.example.voucherflow.campaign.model.ClaimMode;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import java.time.Instant;
 import java.util.List;
@@ -20,9 +21,11 @@ public interface CampaignMapper extends BaseMapper<CampaignRow> {
 
     int updateDraft(@Param("id") long id, @Param("params") UpdateDraftParams params);
 
-    default Optional<CampaignRow> findById(long id) {
-        return Optional.ofNullable(selectById(id));
-    }
+    Optional<CampaignRow> findById(long id);
+
+    Optional<CampaignRow> shareById(long id);
+
+    int initializeBuckets(long id);
 
     Optional<CampaignRow> lockById(@Param("id") long id);
 
@@ -42,9 +45,7 @@ public interface CampaignMapper extends BaseMapper<CampaignRow> {
         return findPage(afterId, limit, true, storeId);
     }
 
-    default List<CampaignRow> findAdminPage(long afterId, int limit) {
-        return findPage(afterId, limit, false, null);
-    }
+    List<CampaignRow> findAdminPage(@Param("afterId") long afterId, @Param("limit") int limit);
 
     private List<CampaignRow> findPage(long afterId, int limit, boolean publicOnly, Long storeId) {
         return selectList(
@@ -69,5 +70,6 @@ public interface CampaignMapper extends BaseMapper<CampaignRow> {
             String contractVersion,
             long storeId,
             String redeemableItem,
-            String usageRules) {}
+            String usageRules,
+            ClaimMode claimMode) {}
 }

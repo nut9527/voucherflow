@@ -1,0 +1,20 @@
+# Layer over compose.yaml and compose.container.yaml to run consumers with a separate DB pool.
+services:
+  app:
+    environment:
+      VF_SESSION_STORE: redis
+      VF_CLAIM_CONSUMER_ENABLED: "false"
+      VF_CLAIM_CAMPAIGN_LIMIT: "${VF_CLAIM_CAMPAIGN_LIMIT:-1000}"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "${VF_API_DB_CONNECTIONS:-16}"
+  claim-worker:
+    extends:
+      file: deploy/compose.container.yaml
+      service: app
+    build: !reset null
+    ports: !reset []
+    environment:
+      VF_SESSION_STORE: redis
+      VF_CLAIM_CONSUMER_ENABLED: "true"
+      VF_CLAIM_CONSUMER_THREADS: "${VF_CLAIM_CONSUMER_THREADS:-4}"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "${VF_WORKER_DB_CONNECTIONS:-6}"
+      VOUCHERFLOW_FULFILLMENT_WORKERENABLED: "false"

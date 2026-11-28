@@ -1,12 +1,10 @@
 package com.example.voucherflow.fulfillment;
 
+import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 import java.util.List;
-
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.stereotype.Repository;
-
-import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 
 @Repository
 public class SupplierReceiptStore {
@@ -16,11 +14,9 @@ public class SupplierReceiptStore {
             String source,
             String token,
             String applyState,
-            SupplierProtocol.Result result) {
-    }
+            SupplierProtocol.Result result) {}
 
-    record StoredHash(long id, String hash) {
-    }
+    record StoredHash(long id, String hash) {}
 
     private final JdbcClient jdbc;
 
@@ -39,7 +35,7 @@ public class SupplierReceiptStore {
             String applyState) {
         var generated = new GeneratedKeyHolder();
         jdbc.sql(
-                """
+                        """
                         INSERT INTO supplier_receipts(order_id,supplier_id,receipt_key,payload_hash,source,request_no,
                             product_code,subject_ref,status,result_version,voucher_ref,execution_token,apply_state)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -64,7 +60,7 @@ public class SupplierReceiptStore {
 
     StoredHash findByKey(String supplierId, String key) {
         return jdbc.sql(
-                "SELECT id,payload_hash FROM supplier_receipts WHERE supplier_id=? AND receipt_key=?")
+                        "SELECT id,payload_hash FROM supplier_receipts WHERE supplier_id=? AND receipt_key=?")
                 .params(supplierId, key)
                 .query((r, n) -> new StoredHash(r.getLong("id"), r.getString("payload_hash")))
                 .single();
@@ -72,7 +68,7 @@ public class SupplierReceiptStore {
 
     boolean hasConflictingEvidence(long orderId) {
         return jdbc.sql(
-                "SELECT EXISTS(SELECT 1 FROM supplier_receipts WHERE order_id=? AND apply_state='CONFLICT')")
+                        "SELECT EXISTS(SELECT 1 FROM supplier_receipts WHERE order_id=? AND apply_state='CONFLICT')")
                 .param(orderId)
                 .query(Boolean.class)
                 .single();
@@ -90,32 +86,33 @@ public class SupplierReceiptStore {
         return jdbc.sql("SELECT * FROM supplier_receipts WHERE id=?" + (lock ? " FOR UPDATE" : ""))
                 .param(id)
                 .query(
-                        (r, n) -> new Receipt(
-                                r.getLong("id"),
-                                r.getLong("order_id"),
-                                r.getString("source"),
-                                r.getString("execution_token"),
-                                r.getString("apply_state"),
-                                new SupplierProtocol.Result(
-                                        r.getString("request_no"),
-                                        r.getString("product_code"),
-                                        r.getString("subject_ref"),
-                                        r.getString("status"),
-                                        (Long) r.getObject("result_version"),
-                                        r.getString("voucher_ref"))))
+                        (r, n) ->
+                                new Receipt(
+                                        r.getLong("id"),
+                                        r.getLong("order_id"),
+                                        r.getString("source"),
+                                        r.getString("execution_token"),
+                                        r.getString("apply_state"),
+                                        new SupplierProtocol.Result(
+                                                r.getString("request_no"),
+                                                r.getString("product_code"),
+                                                r.getString("subject_ref"),
+                                                r.getString("status"),
+                                                (Long) r.getObject("result_version"),
+                                                r.getString("voucher_ref"))))
                 .single();
     }
 
     public void setState(long id, String state) {
         jdbc.sql(
-                "UPDATE supplier_receipts SET apply_state=?,applied_at=UTC_TIMESTAMP(3) WHERE id=?")
+                        "UPDATE supplier_receipts SET apply_state=?,applied_at=UTC_TIMESTAMP(3) WHERE id=?")
                 .params(state, id)
                 .update();
     }
 
     public List<Long> pending(int limit) {
         return jdbc.sql(
-                """
+                        """
                         SELECT id FROM supplier_receipts WHERE apply_state='PENDING' AND next_apply_at<=UTC_TIMESTAMP(3)
                         ORDER BY next_apply_at,id LIMIT ?
                         """)
@@ -126,7 +123,7 @@ public class SupplierReceiptStore {
 
     public void defer(long id) {
         jdbc.sql(
-                """
+                        """
                         UPDATE supplier_receipts SET next_apply_at=TIMESTAMPADD(SECOND,30,UTC_TIMESTAMP(3))
                         WHERE id=? AND apply_state='PENDING'
                         """)

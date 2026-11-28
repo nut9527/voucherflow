@@ -3,6 +3,7 @@ package com.example.voucherflow.issuance;
 import com.example.voucherflow.common.ApiResponse;
 import com.example.voucherflow.common.PageQuery;
 import com.example.voucherflow.common.PageResult;
+import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -11,7 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** 供管理员筛选超时履约订单，查看单笔订单的详情与时间线。 */
 @RestController
-@RequestMapping("/api/admin/fulfillments")
+@RequestMapping("/api/admin")
 public class AdminFulfillmentController {
     private final FulfillmentQueryService service;
     private final FulfillmentOperationsQuery operations;
@@ -22,7 +23,12 @@ public class AdminFulfillmentController {
         this.operations = operations;
     }
 
-    @GetMapping("/overdue")
+    @GetMapping("/claims/{claimId}")
+    public ApiResponse<FulfillmentOperationsQuery.ClaimTrace> claim(@PathVariable UUID claimId) {
+        return ApiResponse.ok(operations.claim(claimId));
+    }
+
+    @GetMapping("/fulfillments/overdue")
     public ApiResponse<PageResult<FulfillmentOperationsQuery.Summary>> overdue(
             @RequestParam(required = false) Long campaignId,
             @RequestParam(defaultValue = "300") long ageSeconds,
@@ -32,12 +38,12 @@ public class AdminFulfillmentController {
                 operations.overdue(campaignId, ageSeconds, new PageQuery(afterId, size)));
     }
 
-    @GetMapping("/{id}/timeline")
+    @GetMapping("/fulfillments/{id}/timeline")
     public ApiResponse<FulfillmentOperationsQuery.Timeline> timeline(@PathVariable long id) {
         return ApiResponse.ok(operations.timeline(id));
     }
 
-    @GetMapping("/{id}")
+    @GetMapping("/fulfillments/{id}")
     public ApiResponse<FulfillmentDtos.OrderDetail> detail(@PathVariable long id) {
         return ApiResponse.ok(service.adminDetail(id));
     }

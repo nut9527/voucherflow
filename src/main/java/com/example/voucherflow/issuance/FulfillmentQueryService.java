@@ -1,7 +1,5 @@
 package com.example.voucherflow.issuance;
 
-import org.springframework.stereotype.Service;
-
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.common.PageQuery;
@@ -9,6 +7,7 @@ import com.example.voucherflow.common.PageResult;
 import com.example.voucherflow.identity.CurrentUser;
 import com.example.voucherflow.issuance.mapper.OrderMapper;
 import com.example.voucherflow.issuance.model.OrderView;
+import org.springframework.stereotype.Service;
 
 /** 查询履约订单视图，普通用户查询限定归属，管理员查询校验角色。 */
 @Service
@@ -34,11 +33,12 @@ public class FulfillmentQueryService {
     }
 
     public PageResult<FulfillmentDtos.OrderDetail> ownedPage(PageQuery page) {
-        var rows = orders
-                .findOwnedPage(currentUser.requireUserId(), page.afterId(), page.size() + 1)
-                .stream()
-                .map(this::detail)
-                .toList();
+        var rows =
+                orders
+                        .findOwnedPage(currentUser.requireUserId(), page.afterId(), page.size() + 1)
+                        .stream()
+                        .map(this::detail)
+                        .toList();
         return PageResult.of(rows, page.size(), FulfillmentDtos.OrderDetail::orderId);
     }
 

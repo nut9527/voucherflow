@@ -1,10 +1,13 @@
 package com.example.voucherflow.protection;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
 
 import com.example.voucherflow.campaign.cache.CacheProperties;
 import com.example.voucherflow.campaign.cache.CampaignCacheEntry;
 import com.example.voucherflow.campaign.cache.CampaignDetailCache;
+import com.example.voucherflow.queue.ClaimQueueBudget;
+import com.example.voucherflow.queue.ClaimQueueProperties;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.Optional;
@@ -87,6 +90,62 @@ class RedisProtectionIT {
         } finally {
             redis.delete(key);
         }
+    }
+
+    @Test
+    void lateBrokerReceiptCannotConfirmANewerReservation() {
+        var config =
+                new ClaimQueueProperties(
+                        false,
+                        false,
+                        "",
+                        false,
+                        "",
+                        "",
+                        "",
+                        1,
+                        1,
+                        1,
+                        Duration.ofSeconds(1),
+                        Duration.ofSeconds(1));
+        var budget = new ClaimQueueBudget(redis, config, new SimpleMeterRegistry());
+        UUID id = UUID.randomUUID();
+        String first = budget.reserve(id).orElseThrow();
+        budget.completed(id);
+
+        String retry = budget.reserve(id).orElseThrow();
+        assertThat(retry).isNotEqualTo(first);
+        budget.confirmed(id, first);
+        assertThat(budget.reserve(id)).contains(retry);
+
+        // The retry exits before sending. Only its short sending lease may consume capacity.
+        UUID next = UUID.randomUUID();
+        assertThatThrownBy(() -> budget.reserve(next))
+                .isInstanceOfSatisfying(
+                        AdmissionException.class, ex -> assertThat(ex.status()).isEqualTo(429));
+        await().atMost(Duration.ofSeconds(8))
+                .ignoreException(AdmissionException.class)
+                .untilAsserted(() -> assertThat(budget.reserve(next)).isPresent());
+        budget.confirmed(next, budget.reserve(next).orElseThrow());
+        assertThat(budget.reserve(next)).isEmpty();
+        budget.completed(next);
+    }
+
+    @Test
+    void userRejectionsPreserveTheSharedCampaignQuota() {
+        var limiter = new RedisRateLimiter(redis, new SimpleMeterRegistry());
+        var config =
+                new RateLimitProperties(
+                        true, 1, 2, 5, Duration.ofSeconds(30), Duration.ofMinutes(1));
+        limiter.acquireClaim(10, 42, config);
+        assertThatThrownBy(() -> limiter.acquireClaim(10, 42, config))
+                .isInstanceOfSatisfying(
+                        AdmissionException.class, ex -> assertThat(ex.status()).isEqualTo(429));
+        limiter.acquireClaim(11, 42, config);
+        assertThatThrownBy(() -> limiter.acquireClaim(12, 42, config))
+                .isInstanceOfSatisfying(
+                        AdmissionException.class, ex -> assertThat(ex.status()).isEqualTo(429));
+        limiter.acquireClaim(12, 43, config);
     }
 
     @Test

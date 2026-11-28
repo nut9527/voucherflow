@@ -7,13 +7,13 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 
 if ($Suite -eq 'Recovery') {
     foreach ($module in @('.', 'supplier-simulator')) {
-        $exitCode = Invoke-ProjectMaven -MavenArguments @('-f', (Join-Path $module 'pom.xml'), '-DskipTests', 'package')
+        $exitCode = Invoke-ProjectMaven -MavenArguments @('-f', (Join-Path $module 'pom.xml'), '-DskipTests', 'clean', 'package')
         if ($exitCode -ne 0) { exit $exitCode }
     }
 }
 if ($Suite -ne 'Core') {
     $tests = switch ($Suite) {
-        'Messaging' { @('RocketMqBrokerCheck', 'OutboxBrokerFailureCheck') }
+        'Messaging' { @('QueuedClaimBrokerCheck') }
         'Recovery' { @('ProcessRecoveryCheck', 'CrossProcessCheck') }
         'Repair' { @('SupplierWorkflowIT#repairOverHttpUsesFreshEvidenceAndReplaysOriginalCommand') }
     }

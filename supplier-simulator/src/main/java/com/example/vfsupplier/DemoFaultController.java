@@ -13,8 +13,7 @@ public class DemoFaultController {
         this.faults = faults;
     }
 
-    public record Settings(boolean dropNextResponse, boolean pauseCallbacks) {
-    }
+    public record Settings(boolean dropNextResponse, boolean pauseCallbacks) {}
 
     @PutMapping("/supplier/faults")
     public Settings configure(@RequestBody Settings settings) {

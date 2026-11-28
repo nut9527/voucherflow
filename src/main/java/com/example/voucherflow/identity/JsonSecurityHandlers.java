@@ -1,8 +1,11 @@
 package com.example.voucherflow.identity;
 
+import com.example.voucherflow.common.ApiResponse;
+import com.example.voucherflow.common.ErrorCode;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
@@ -13,22 +16,16 @@ import org.springframework.security.web.authentication.AuthenticationSuccessHand
 import org.springframework.security.web.authentication.logout.LogoutSuccessHandler;
 import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.stereotype.Component;
-
-import com.example.voucherflow.common.ApiResponse;
-import com.example.voucherflow.common.ErrorCode;
-
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import tools.jackson.databind.ObjectMapper;
 
 /** 将登录、退出、未认证和权限拒绝统一输出为 JSON 响应。 */
 @Component
 public class JsonSecurityHandlers
         implements AuthenticationSuccessHandler,
-        AuthenticationFailureHandler,
-        AuthenticationEntryPoint,
-        AccessDeniedHandler,
-        LogoutSuccessHandler {
+                AuthenticationFailureHandler,
+                AuthenticationEntryPoint,
+                AccessDeniedHandler,
+                LogoutSuccessHandler {
     private final ObjectMapper json;
     private final CurrentUser currentUser;
 

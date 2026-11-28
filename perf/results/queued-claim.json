@@ -1,0 +1,3354 @@
+{
+  "measuredAtDate": "2026-11-28",
+  "settings": {
+    "burstRatePerSecond": 200,
+    "burstSeconds": 10,
+    "mixedSeconds": 60,
+    "maxInflight": 256,
+    "roundsPerScenario": 3,
+    "broker": "apache/rocketmq:5.3.2, SYNC_FLUSH",
+    "redis": "redis:7.4.2-alpine",
+    "mysql": "MySQL 8.4",
+    "apiPool": 16,
+    "consumerThreads": 4,
+    "campaignRequestLimitPerSecond": 1000
+  },
+  "embedded": {
+    "warmupClaims": 0,
+    "consumerDatabasePool": "shared with API",
+    "rounds": [
+      {
+        "scenario": "burst",
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 12836,
+        "drainMs": 10662,
+        "issuedPerSecondIncludingDrain": 96.79605072113058,
+        "flows": {
+          "queued": {
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 862
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1655,
+        "maxObservedOldestAgeMs": 13705,
+        "peakAcceptedPerSecond": 262,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 1752,
+        "decisions": 1752,
+        "issued": 1752,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 7984,
+        "drainMs": 6264,
+        "issuedPerSecondIncludingDrain": 107.72257747171668,
+        "flows": {
+          "queued": {
+            "valid": 1752,
+            "planned": 2000,
+            "outcomes": {
+              "NOT_SENT": 248,
+              "OK": 1752
+            },
+            "successfulP95Ms": 2170
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1099,
+        "maxObservedOldestAgeMs": 8760,
+        "peakAcceptedPerSecond": 388,
+        "distinctAccepted": 1752
+      },
+      {
+        "scenario": "burst",
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 6600,
+        "drainMs": 5250,
+        "issuedPerSecondIncludingDrain": 131.14754098360655,
+        "flows": {
+          "queued": {
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 60
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 819,
+        "maxObservedOldestAgeMs": 7499,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "soldout",
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 322,
+        "drainMs": 1360,
+        "issuedPerSecondIncludingDrain": 15.723270440251572,
+        "flows": {
+          "queued": {
+            "valid": 1000,
+            "planned": 1000,
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 70
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 286,
+        "maxObservedOldestAgeMs": 2428,
+        "peakAcceptedPerSecond": 204,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 424,
+        "drainMs": 2302,
+        "issuedPerSecondIncludingDrain": 13.694878115584771,
+        "flows": {
+          "queued": {
+            "valid": 1000,
+            "planned": 1000,
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 63
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 392,
+        "maxObservedOldestAgeMs": 3374,
+        "peakAcceptedPerSecond": 213,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 310,
+        "drainMs": 1382,
+        "issuedPerSecondIncludingDrain": 15.669069257286116,
+        "flows": {
+          "queued": {
+            "valid": 1000,
+            "planned": 1000,
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 57
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 285,
+        "maxObservedOldestAgeMs": 3452,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "mixed",
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 1830,
+        "decisions": 1830,
+        "issued": 1830,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 8267,
+        "drainMs": 6739,
+        "issuedPerSecondIncludingDrain": 109.32552721190035,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 584,
+        "supplierVouchersMatched": true,
+        "redemptions": 591,
+        "flows": {
+          "direct": {
+            "valid": 1776,
+            "planned": 1800,
+            "outcomes": {
+              "NOT_SENT": 24,
+              "OK": 1776
+            },
+            "successfulP95Ms": 65
+          },
+          "read": {
+            "valid": 1183,
+            "planned": 1200,
+            "outcomes": {
+              "NOT_SENT": 17,
+              "OK": 1183
+            },
+            "successfulP95Ms": 29
+          },
+          "redeem": {
+            "valid": 591,
+            "planned": 600,
+            "outcomes": {
+              "NOT_SENT": 9,
+              "OK": 591
+            },
+            "successfulP95Ms": 45
+          },
+          "supplier": {
+            "valid": 118,
+            "planned": 120,
+            "outcomes": {
+              "NOT_SENT": 2,
+              "OK": 118
+            },
+            "successfulP95Ms": 71
+          },
+          "queued": {
+            "valid": 1830,
+            "planned": 2000,
+            "outcomes": {
+              "NOT_SENT": 170,
+              "OK": 1830
+            },
+            "successfulP95Ms": 1555
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1084,
+        "maxObservedOldestAgeMs": 8984,
+        "peakAcceptedPerSecond": 299,
+        "distinctAccepted": 1830
+      },
+      {
+        "scenario": "mixed",
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 1993,
+        "decisions": 1993,
+        "issued": 1993,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 7754,
+        "drainMs": 6514,
+        "issuedPerSecondIncludingDrain": 120.68547898752574,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 567,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "valid": 1800,
+            "planned": 1800,
+            "outcomes": {
+              "OK": 1800
+            },
+            "successfulP95Ms": 61
+          },
+          "read": {
+            "valid": 1200,
+            "planned": 1200,
+            "outcomes": {
+              "OK": 1200
+            },
+            "successfulP95Ms": 28
+          },
+          "redeem": {
+            "valid": 600,
+            "planned": 600,
+            "outcomes": {
+              "OK": 600
+            },
+            "successfulP95Ms": 42
+          },
+          "supplier": {
+            "valid": 120,
+            "planned": 120,
+            "outcomes": {
+              "OK": 120
+            },
+            "successfulP95Ms": 64
+          },
+          "queued": {
+            "valid": 1993,
+            "planned": 2000,
+            "outcomes": {
+              "503_SYSTEM_BUSY": 7,
+              "OK": 1993
+            },
+            "successfulP95Ms": 532
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1004,
+        "maxObservedOldestAgeMs": 8228,
+        "peakAcceptedPerSecond": 329,
+        "distinctAccepted": 1993
+      },
+      {
+        "scenario": "mixed",
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 6009,
+        "drainMs": 4633,
+        "issuedPerSecondIncludingDrain": 136.67737306088978,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 564,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "valid": 1800,
+            "planned": 1800,
+            "outcomes": {
+              "OK": 1800
+            },
+            "successfulP95Ms": 61
+          },
+          "read": {
+            "valid": 1200,
+            "planned": 1200,
+            "outcomes": {
+              "OK": 1200
+            },
+            "successfulP95Ms": 29
+          },
+          "redeem": {
+            "valid": 600,
+            "planned": 600,
+            "outcomes": {
+              "OK": 600
+            },
+            "successfulP95Ms": 45
+          },
+          "supplier": {
+            "valid": 120,
+            "planned": 120,
+            "outcomes": {
+              "OK": 120
+            },
+            "successfulP95Ms": 65
+          },
+          "queued": {
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 50
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 798,
+        "maxObservedOldestAgeMs": 6842,
+        "peakAcceptedPerSecond": 217,
+        "distinctAccepted": 2000
+      }
+    ]
+  },
+  "splitJdbc": {
+    "warmupClaims": 200,
+    "workerPool": 6,
+    "sessionStore": "jdbc",
+    "rounds": [
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "meanBrokerAckMs": 5.98149075,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 9218,
+        "drainMs": 8041,
+        "issuedPerSecondIncludingDrain": 110.85859985588382,
+        "flows": {
+          "queued": {
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 85,
+            "dispatchP95Ms": 11,
+            "valid": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1213,
+        "maxObservedOldestAgeMs": 10517,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "meanBrokerAckMs": 4.1702467,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 6585,
+        "drainMs": 5117,
+        "issuedPerSecondIncludingDrain": 132.30138254944765,
+        "flows": {
+          "queued": {
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 53,
+            "dispatchP95Ms": 14,
+            "valid": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 882,
+        "maxObservedOldestAgeMs": 7303,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "meanBrokerAckMs": 5.45730475,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 6916,
+        "drainMs": 6044,
+        "issuedPerSecondIncludingDrain": 124.65719272001995,
+        "flows": {
+          "queued": {
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 59,
+            "dispatchP95Ms": 15,
+            "valid": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 942,
+        "maxObservedOldestAgeMs": 8410,
+        "peakAcceptedPerSecond": 211,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "meanBrokerAckMs": 3.575346400000002,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 368,
+        "drainMs": 2457,
+        "issuedPerSecondIncludingDrain": 13.41021858656296,
+        "flows": {
+          "queued": {
+            "planned": 1000,
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 41,
+            "dispatchP95Ms": 1,
+            "valid": 1000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 436,
+        "maxObservedOldestAgeMs": 3723,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "meanBrokerAckMs": 3.1070852000000015,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 300,
+        "drainMs": 1608,
+        "issuedPerSecondIncludingDrain": 15.13317191283293,
+        "flows": {
+          "queued": {
+            "planned": 1000,
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 48,
+            "dispatchP95Ms": 15,
+            "valid": 1000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 311,
+        "maxObservedOldestAgeMs": 3360,
+        "peakAcceptedPerSecond": 201,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "meanBrokerAckMs": 2.8326164999999963,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 285,
+        "drainMs": 1593,
+        "issuedPerSecondIncludingDrain": 15.167602002123465,
+        "flows": {
+          "queued": {
+            "planned": 1000,
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 42,
+            "dispatchP95Ms": 15,
+            "valid": 1000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 304,
+        "maxObservedOldestAgeMs": 2608,
+        "peakAcceptedPerSecond": 201,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "meanBrokerAckMs": 207.96470661417322,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 625,
+        "decisions": 635,
+        "issued": 635,
+        "soldOut": 0,
+        "pendingOrUnknown": null,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 11024,
+        "drainMs": null,
+        "issuedPerSecondIncludingDrain": 45.4675640842045,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 864,
+        "supplierVouchersMatched": true,
+        "redemptions": 524,
+        "flows": {
+          "direct": {
+            "planned": 1800,
+            "outcomes": {
+              "500_INTERNAL_ERROR": 3,
+              "NOT_SENT": 212,
+              "OK": 1585
+            },
+            "successfulP95Ms": 73,
+            "dispatchP95Ms": 16,
+            "valid": 1585
+          },
+          "read": {
+            "planned": 1200,
+            "outcomes": {
+              "NOT_SENT": 144,
+              "OK": 1056
+            },
+            "successfulP95Ms": 37,
+            "dispatchP95Ms": 15,
+            "valid": 1056
+          },
+          "redeem": {
+            "planned": 600,
+            "outcomes": {
+              "403_FORBIDDEN": 2,
+              "NOT_SENT": 75,
+              "OK": 523
+            },
+            "successfulP95Ms": 50,
+            "dispatchP95Ms": 15,
+            "valid": 523
+          },
+          "supplier": {
+            "planned": 120,
+            "outcomes": {
+              "NOT_SENT": 14,
+              "OK": 106
+            },
+            "successfulP95Ms": 151,
+            "dispatchP95Ms": 15,
+            "valid": 106
+          },
+          "queued": {
+            "planned": 2000,
+            "outcomes": {
+              "403_FORBIDDEN": 10,
+              "500_INTERNAL_ERROR": 8,
+              "IOException": 2,
+              "NOT_SENT": 1355,
+              "OK": 625
+            },
+            "successfulP95Ms": 7212,
+            "dispatchP95Ms": 15,
+            "valid": 625
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 416,
+        "maxObservedOldestAgeMs": 10913,
+        "peakAcceptedPerSecond": 193,
+        "distinctAccepted": 625,
+        "decidedWithoutReceipt": 10,
+        "observation": "The JDBC comparison counted only transport failures and RESULT_UNKNOWN as ambiguous. Some decisions outlived an HTTP 403/500. The unresolved count for this round cannot be reconstructed from aggregates."
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "meanBrokerAckMs": 3.5651496000000042,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 8023,
+        "drainMs": 6372,
+        "issuedPerSecondIncludingDrain": 122.1597849987784,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 576,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "planned": 1800,
+            "outcomes": {
+              "OK": 1800
+            },
+            "successfulP95Ms": 73,
+            "dispatchP95Ms": 15,
+            "valid": 1800
+          },
+          "read": {
+            "planned": 1200,
+            "outcomes": {
+              "OK": 1200
+            },
+            "successfulP95Ms": 34,
+            "dispatchP95Ms": 15,
+            "valid": 1200
+          },
+          "redeem": {
+            "planned": 600,
+            "outcomes": {
+              "OK": 600
+            },
+            "successfulP95Ms": 56,
+            "dispatchP95Ms": 15,
+            "valid": 600
+          },
+          "supplier": {
+            "planned": 120,
+            "outcomes": {
+              "OK": 120
+            },
+            "successfulP95Ms": 66,
+            "dispatchP95Ms": 15,
+            "valid": 120
+          },
+          "queued": {
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 69,
+            "dispatchP95Ms": 15,
+            "valid": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 874,
+        "maxObservedOldestAgeMs": 8583,
+        "peakAcceptedPerSecond": 204,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "meanBrokerAckMs": 10.139386249999996,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 12787,
+        "drainMs": 12502,
+        "issuedPerSecondIncludingDrain": 88.88098835659052,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 583,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "planned": 1800,
+            "outcomes": {
+              "OK": 1800
+            },
+            "successfulP95Ms": 102,
+            "dispatchP95Ms": 16,
+            "valid": 1800
+          },
+          "read": {
+            "planned": 1200,
+            "outcomes": {
+              "OK": 1200
+            },
+            "successfulP95Ms": 53,
+            "dispatchP95Ms": 15,
+            "valid": 1200
+          },
+          "redeem": {
+            "planned": 600,
+            "outcomes": {
+              "OK": 600
+            },
+            "successfulP95Ms": 93,
+            "dispatchP95Ms": 16,
+            "valid": 600
+          },
+          "supplier": {
+            "planned": 120,
+            "outcomes": {
+              "OK": 120
+            },
+            "successfulP95Ms": 79,
+            "dispatchP95Ms": 15,
+            "valid": 120
+          },
+          "queued": {
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 119,
+            "dispatchP95Ms": 15,
+            "valid": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1275,
+        "maxObservedOldestAgeMs": 13517,
+        "peakAcceptedPerSecond": 216,
+        "distinctAccepted": 2000
+      }
+    ]
+  },
+  "splitRedis": {
+    "warmupClaims": 200,
+    "workerPool": 6,
+    "sessionStore": "redis",
+    "rounds": [
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 10.25559565,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 11944,
+        "drainMs": 11679,
+        "issuedPerSecondIncludingDrain": 92.25517782185526,
+        "flows": {
+          "queued": {
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 147,
+            "outcomes": {
+              "OK": 2000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1248,
+        "maxObservedOldestAgeMs": 12532,
+        "peakAcceptedPerSecond": 217,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 8.157599349999998,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 10191,
+        "drainMs": 10196,
+        "issuedPerSecondIncludingDrain": 99.02951079421668,
+        "flows": {
+          "queued": {
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 56,
+            "outcomes": {
+              "OK": 2000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1160,
+        "maxObservedOldestAgeMs": 10667,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 7.1762834,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 10136,
+        "drainMs": 10684,
+        "issuedPerSecondIncludingDrain": 96.69309611293754,
+        "flows": {
+          "queued": {
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 52,
+            "outcomes": {
+              "OK": 2000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1132,
+        "maxObservedOldestAgeMs": 12243,
+        "peakAcceptedPerSecond": 206,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 6.031372899999995,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 815,
+        "drainMs": 5628,
+        "issuedPerSecondIncludingDrain": 9.40910801656003,
+        "flows": {
+          "queued": {
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 47,
+            "outcomes": {
+              "OK": 1000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 592,
+        "maxObservedOldestAgeMs": 6672,
+        "peakAcceptedPerSecond": 201,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 6.953906000000003,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 483,
+        "drainMs": 5674,
+        "issuedPerSecondIncludingDrain": 9.36855911560802,
+        "flows": {
+          "queued": {
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 52,
+            "outcomes": {
+              "OK": 1000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 560,
+        "maxObservedOldestAgeMs": 7305,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 6.28090890000001,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 709,
+        "drainMs": 6292,
+        "issuedPerSecondIncludingDrain": 8.855827134254339,
+        "flows": {
+          "queued": {
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 46,
+            "outcomes": {
+              "OK": 1000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 623,
+        "maxObservedOldestAgeMs": 8135,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 9.124783799999998,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 13235,
+        "drainMs": 11753,
+        "issuedPerSecondIncludingDrain": 91.94134142417138,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 600,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "planned": 1800,
+            "valid": 1800,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 65,
+            "outcomes": {
+              "OK": 1800
+            }
+          },
+          "read": {
+            "planned": 1200,
+            "valid": 1200,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 21,
+            "outcomes": {
+              "OK": 1200
+            }
+          },
+          "redeem": {
+            "planned": 600,
+            "valid": 600,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 48,
+            "outcomes": {
+              "OK": 600
+            }
+          },
+          "supplier": {
+            "planned": 120,
+            "valid": 120,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 60,
+            "outcomes": {
+              "OK": 120
+            }
+          },
+          "queued": {
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 80,
+            "outcomes": {
+              "OK": 2000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1201,
+        "maxObservedOldestAgeMs": 15227,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 6.29632445,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 9834,
+        "drainMs": 10018,
+        "issuedPerSecondIncludingDrain": 99.91008092716555,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 585,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "planned": 1800,
+            "valid": 1800,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 57,
+            "outcomes": {
+              "OK": 1800
+            }
+          },
+          "read": {
+            "planned": 1200,
+            "valid": 1200,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 20,
+            "outcomes": {
+              "OK": 1200
+            }
+          },
+          "redeem": {
+            "planned": 600,
+            "valid": 600,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 43,
+            "outcomes": {
+              "OK": 600
+            }
+          },
+          "supplier": {
+            "planned": 120,
+            "valid": 120,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 80,
+            "outcomes": {
+              "OK": 120
+            }
+          },
+          "queued": {
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 43,
+            "outcomes": {
+              "OK": 2000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1060,
+        "maxObservedOldestAgeMs": 10645,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 8.003646549999997,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 14708,
+        "drainMs": 14367,
+        "issuedPerSecondIncludingDrain": 82.0782205441786,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 880,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "planned": 1800,
+            "valid": 1800,
+            "dispatchP95Ms": 16,
+            "successfulP95Ms": 241,
+            "outcomes": {
+              "OK": 1800
+            }
+          },
+          "read": {
+            "planned": 1200,
+            "valid": 1200,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 23,
+            "outcomes": {
+              "OK": 1200
+            }
+          },
+          "redeem": {
+            "planned": 600,
+            "valid": 600,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 141,
+            "outcomes": {
+              "OK": 600
+            }
+          },
+          "supplier": {
+            "planned": 120,
+            "valid": 120,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 225,
+            "outcomes": {
+              "OK": 120
+            }
+          },
+          "queued": {
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 50,
+            "outcomes": {
+              "OK": 2000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1126,
+        "maxObservedOldestAgeMs": 15423,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      }
+    ]
+  },
+  "host": {
+    "processor": "Intel Core i7-14650HX",
+    "physicalCores": 16,
+    "logicalProcessors": 24,
+    "dockerServerVersion": "29.9.2",
+    "dockerVcpus": 24,
+    "dockerMemoryBytes": 16613683200,
+    "jdk": "21.0.12+7-LTS-205"
+  },
+  "afterBucketFallback": {
+    "appJarSha256": "B77EF585721A5B6E6AADAB234B21F4288B00880E08CCD4A7A7034EDCFFD784B9",
+    "warmupClaims": 200,
+    "workerPool": 6,
+    "sessionStore": "redis",
+    "rounds": [
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 5.6097627,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 9655,
+        "drainMs": 7622,
+        "issuedPerSecondIncludingDrain": 113.49449551696743,
+        "flows": {
+          "queued": {
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 376,
+            "dispatchP95Ms": 14
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1104,
+        "maxObservedOldestAgeMs": 11044,
+        "peakAcceptedPerSecond": 235,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 4.412213099999999,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 8351,
+        "drainMs": 8169,
+        "issuedPerSecondIncludingDrain": 110.07760471132148,
+        "flows": {
+          "queued": {
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 93,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 966,
+        "maxObservedOldestAgeMs": 10144,
+        "peakAcceptedPerSecond": 205,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 8.0800296,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 11547,
+        "drainMs": 10923,
+        "issuedPerSecondIncludingDrain": 95.5885867227453,
+        "flows": {
+          "queued": {
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 1006,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1279,
+        "maxObservedOldestAgeMs": 13098,
+        "peakAcceptedPerSecond": 223,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 6.6615541999999985,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 641,
+        "drainMs": 3450,
+        "issuedPerSecondIncludingDrain": 11.834319526627219,
+        "flows": {
+          "queued": {
+            "valid": 1000,
+            "planned": 1000,
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 393,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 508,
+        "maxObservedOldestAgeMs": 5439,
+        "peakAcceptedPerSecond": 224,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 4.859840200000006,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 463,
+        "drainMs": 2751,
+        "issuedPerSecondIncludingDrain": 12.901561088891755,
+        "flows": {
+          "queued": {
+            "valid": 1000,
+            "planned": 1000,
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 278,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 411,
+        "maxObservedOldestAgeMs": 4387,
+        "peakAcceptedPerSecond": 248,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 4.972908399999993,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 527,
+        "drainMs": 1887,
+        "issuedPerSecondIncludingDrain": 14.520110352838682,
+        "flows": {
+          "queued": {
+            "valid": 1000,
+            "planned": 1000,
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 312,
+            "dispatchP95Ms": 14
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 375,
+        "maxObservedOldestAgeMs": 3305,
+        "peakAcceptedPerSecond": 260,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 9.468799950000001,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 12692,
+        "drainMs": 12241,
+        "issuedPerSecondIncludingDrain": 89.92401420799425,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 1093,
+        "supplierVouchersMatched": true,
+        "redemptions": 577,
+        "flows": {
+          "direct": {
+            "valid": 1719,
+            "planned": 1800,
+            "outcomes": {
+              "500_INTERNAL_ERROR": 81,
+              "OK": 1719
+            },
+            "successfulP95Ms": 420,
+            "dispatchP95Ms": 15
+          },
+          "read": {
+            "valid": 1150,
+            "planned": 1200,
+            "outcomes": {
+              "500_INTERNAL_ERROR": 50,
+              "OK": 1150
+            },
+            "successfulP95Ms": 110,
+            "dispatchP95Ms": 15
+          },
+          "redeem": {
+            "valid": 577,
+            "planned": 600,
+            "outcomes": {
+              "500_INTERNAL_ERROR": 23,
+              "OK": 577
+            },
+            "successfulP95Ms": 298,
+            "dispatchP95Ms": 15
+          },
+          "supplier": {
+            "valid": 115,
+            "planned": 120,
+            "outcomes": {
+              "500_INTERNAL_ERROR": 5,
+              "OK": 115
+            },
+            "successfulP95Ms": 400,
+            "dispatchP95Ms": 14
+          },
+          "queued": {
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 631,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1208,
+        "maxObservedOldestAgeMs": 13604,
+        "peakAcceptedPerSecond": 274,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 14.2810527,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 17085,
+        "drainMs": 16758,
+        "issuedPerSecondIncludingDrain": 74.74400179385604,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 700,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "valid": 1800,
+            "planned": 1800,
+            "outcomes": {
+              "OK": 1800
+            },
+            "successfulP95Ms": 201,
+            "dispatchP95Ms": 15
+          },
+          "read": {
+            "valid": 1200,
+            "planned": 1200,
+            "outcomes": {
+              "OK": 1200
+            },
+            "successfulP95Ms": 46,
+            "dispatchP95Ms": 15
+          },
+          "redeem": {
+            "valid": 600,
+            "planned": 600,
+            "outcomes": {
+              "OK": 600
+            },
+            "successfulP95Ms": 142,
+            "dispatchP95Ms": 15
+          },
+          "supplier": {
+            "valid": 120,
+            "planned": 120,
+            "outcomes": {
+              "OK": 120
+            },
+            "successfulP95Ms": 138,
+            "dispatchP95Ms": 15
+          },
+          "queued": {
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 478,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1515,
+        "maxObservedOldestAgeMs": 18211,
+        "peakAcceptedPerSecond": 252,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 8.939917350000004,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 15841,
+        "drainMs": 14548,
+        "issuedPerSecondIncludingDrain": 81.47303242626691,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 600,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "valid": 1800,
+            "planned": 1800,
+            "outcomes": {
+              "OK": 1800
+            },
+            "successfulP95Ms": 88,
+            "dispatchP95Ms": 15
+          },
+          "read": {
+            "valid": 1200,
+            "planned": 1200,
+            "outcomes": {
+              "OK": 1200
+            },
+            "successfulP95Ms": 23,
+            "dispatchP95Ms": 15
+          },
+          "redeem": {
+            "valid": 600,
+            "planned": 600,
+            "outcomes": {
+              "OK": 600
+            },
+            "successfulP95Ms": 59,
+            "dispatchP95Ms": 15
+          },
+          "supplier": {
+            "valid": 120,
+            "planned": 120,
+            "outcomes": {
+              "OK": 120
+            },
+            "successfulP95Ms": 73,
+            "dispatchP95Ms": 15
+          },
+          "queued": {
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 305,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1376,
+        "maxObservedOldestAgeMs": 17420,
+        "peakAcceptedPerSecond": 242,
+        "distinctAccepted": 2000
+      }
+    ]
+  },
+  "beforeWorkerPacing": {
+    "appJarSha256": "0A445616D2343A14B9E049837E43494B95E4380F1E158F044B34150E33E40AA4",
+    "warmupClaims": 200,
+    "workerPool": 6,
+    "sessionStore": "redis",
+    "rounds": [
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 4.3978278,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 7540,
+        "drainMs": 5316,
+        "issuedPerSecondIncludingDrain": 130.58239749281796,
+        "flows": {
+          "queued": {
+            "successfulP95Ms": 38,
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 11
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 866,
+        "maxObservedOldestAgeMs": 8795,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.4338093499999998,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 4799,
+        "drainMs": 4123,
+        "issuedPerSecondIncludingDrain": 141.61297174821215,
+        "flows": {
+          "queued": {
+            "successfulP95Ms": 36,
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 13
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 690,
+        "maxObservedOldestAgeMs": 5111,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.393805400000001,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 6095,
+        "drainMs": 5224,
+        "issuedPerSecondIncludingDrain": 131.37151865475565,
+        "flows": {
+          "queued": {
+            "successfulP95Ms": 38,
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 14
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 660,
+        "maxObservedOldestAgeMs": 6956,
+        "peakAcceptedPerSecond": 201,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.2520676999999996,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 241,
+        "drainMs": 597,
+        "issuedPerSecondIncludingDrain": 17.866714311238162,
+        "flows": {
+          "queued": {
+            "successfulP95Ms": 38,
+            "outcomes": {
+              "OK": 1000
+            },
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 1
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 155,
+        "maxObservedOldestAgeMs": 2037,
+        "peakAcceptedPerSecond": 204,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.938967099999998,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 232,
+        "drainMs": 322,
+        "issuedPerSecondIncludingDrain": 18.789928598271327,
+        "flows": {
+          "queued": {
+            "successfulP95Ms": 43,
+            "outcomes": {
+              "OK": 1000
+            },
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 96,
+        "maxObservedOldestAgeMs": 1314,
+        "peakAcceptedPerSecond": 201,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.773920299999998,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 249,
+        "drainMs": 225,
+        "issuedPerSecondIncludingDrain": 19.138755980861244,
+        "flows": {
+          "queued": {
+            "successfulP95Ms": 36,
+            "outcomes": {
+              "OK": 1000
+            },
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 57,
+        "maxObservedOldestAgeMs": 799,
+        "peakAcceptedPerSecond": 201,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.870661500000002,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 6117,
+        "drainMs": 5395,
+        "issuedPerSecondIncludingDrain": 129.91230919129586,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 565,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "successfulP95Ms": 48,
+            "outcomes": {
+              "OK": 1800
+            },
+            "planned": 1800,
+            "valid": 1800,
+            "dispatchP95Ms": 15
+          },
+          "read": {
+            "successfulP95Ms": 21,
+            "outcomes": {
+              "OK": 1200
+            },
+            "planned": 1200,
+            "valid": 1200,
+            "dispatchP95Ms": 15
+          },
+          "redeem": {
+            "successfulP95Ms": 35,
+            "outcomes": {
+              "OK": 600
+            },
+            "planned": 600,
+            "valid": 600,
+            "dispatchP95Ms": 15
+          },
+          "supplier": {
+            "successfulP95Ms": 45,
+            "outcomes": {
+              "OK": 120
+            },
+            "planned": 120,
+            "valid": 120,
+            "dispatchP95Ms": 15
+          },
+          "queued": {
+            "successfulP95Ms": 38,
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 14
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 590,
+        "maxObservedOldestAgeMs": 7514,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 90.6202669039146,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 1967,
+        "decisions": 1967,
+        "issued": 1967,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 19918,
+        "drainMs": 17514,
+        "issuedPerSecondIncludingDrain": 71.49087737151996,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 11050,
+        "supplierVouchersMatched": true,
+        "redemptions": 577,
+        "flows": {
+          "direct": {
+            "successfulP95Ms": 2819,
+            "outcomes": {
+              "500_INTERNAL_ERROR": 68,
+              "NOT_SENT": 10,
+              "OK": 1722
+            },
+            "planned": 1800,
+            "valid": 1722,
+            "dispatchP95Ms": 15
+          },
+          "read": {
+            "successfulP95Ms": 2392,
+            "outcomes": {
+              "500_INTERNAL_ERROR": 45,
+              "NOT_SENT": 6,
+              "OK": 1149
+            },
+            "planned": 1200,
+            "valid": 1149,
+            "dispatchP95Ms": 15
+          },
+          "redeem": {
+            "successfulP95Ms": 2732,
+            "outcomes": {
+              "500_INTERNAL_ERROR": 20,
+              "NOT_SENT": 3,
+              "OK": 577
+            },
+            "planned": 600,
+            "valid": 577,
+            "dispatchP95Ms": 15
+          },
+          "supplier": {
+            "successfulP95Ms": 2666,
+            "outcomes": {
+              "500_INTERNAL_ERROR": 5,
+              "NOT_SENT": 1,
+              "OK": 114
+            },
+            "planned": 120,
+            "valid": 114,
+            "dispatchP95Ms": 15
+          },
+          "queued": {
+            "successfulP95Ms": 1064,
+            "outcomes": {
+              "NOT_SENT": 33,
+              "OK": 1967
+            },
+            "planned": 2000,
+            "valid": 1967,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 937,
+        "maxObservedOldestAgeMs": 20960,
+        "peakAcceptedPerSecond": 201,
+        "distinctAccepted": 1967
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.0794287500000066,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 5341,
+        "drainMs": 4347,
+        "issuedPerSecondIncludingDrain": 139.4019655677145,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 580,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "successfulP95Ms": 117,
+            "outcomes": {
+              "OK": 1800
+            },
+            "planned": 1800,
+            "valid": 1800,
+            "dispatchP95Ms": 15
+          },
+          "read": {
+            "successfulP95Ms": 21,
+            "outcomes": {
+              "OK": 1200
+            },
+            "planned": 1200,
+            "valid": 1200,
+            "dispatchP95Ms": 15
+          },
+          "redeem": {
+            "successfulP95Ms": 75,
+            "outcomes": {
+              "OK": 600
+            },
+            "planned": 600,
+            "valid": 600,
+            "dispatchP95Ms": 15
+          },
+          "supplier": {
+            "successfulP95Ms": 64,
+            "outcomes": {
+              "OK": 120
+            },
+            "planned": 120,
+            "valid": 120,
+            "dispatchP95Ms": 15
+          },
+          "queued": {
+            "successfulP95Ms": 42,
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 686,
+        "maxObservedOldestAgeMs": 6295,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 2000
+      }
+    ]
+  },
+  "paced": {
+    "workerJarSha256": "4B188A973437B26062CFABA049E4079C9C38B1C83285BC9F49CA45676FE1A4DB",
+    "warmupClaims": 200,
+    "workerPool": 6,
+    "consumerRatePerSecond": 65,
+    "sessionStore": "redis",
+    "independentlyRestartedRounds": [
+      "mixed/3"
+    ],
+    "rounds": [
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.96789375,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 66,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 22804,
+        "drainMs": 22856,
+        "issuedPerSecondIncludingDrain": 60.871682493304114,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 41,
+            "dispatchP95Ms": 13,
+            "valid": 2000,
+            "planned": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1364,
+        "maxObservedOldestAgeMs": 23708,
+        "peakAcceptedPerSecond": 212,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.8148511,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 65,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 21293,
+        "drainMs": 21370,
+        "issuedPerSecondIncludingDrain": 63.755180108383804,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 31,
+            "dispatchP95Ms": 14,
+            "valid": 2000,
+            "planned": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1359,
+        "maxObservedOldestAgeMs": 22789,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.46955105,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 65,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 21105,
+        "drainMs": 21267,
+        "issuedPerSecondIncludingDrain": 63.96520292960629,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 31,
+            "dispatchP95Ms": 14,
+            "valid": 2000,
+            "planned": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1360,
+        "maxObservedOldestAgeMs": 21752,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.431800800000001,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "peakDecisionsCommittedPerSecond": 66,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 985,
+        "drainMs": 10604,
+        "issuedPerSecondIncludingDrain": 6.40861317610869,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 33,
+            "dispatchP95Ms": 14,
+            "valid": 1000,
+            "planned": 1000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 678,
+        "maxObservedOldestAgeMs": 12182,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.4735120999999998,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "peakDecisionsCommittedPerSecond": 65,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 1066,
+        "drainMs": 12568,
+        "issuedPerSecondIncludingDrain": 5.692167577413479,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 50,
+            "dispatchP95Ms": 15,
+            "valid": 1000,
+            "planned": 1000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 678,
+        "maxObservedOldestAgeMs": 13348,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.1148551000000007,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "peakDecisionsCommittedPerSecond": 67,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 992,
+        "drainMs": 10672,
+        "issuedPerSecondIncludingDrain": 6.380806533945891,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 1000
+            },
+            "successfulP95Ms": 32,
+            "dispatchP95Ms": 16,
+            "valid": 1000,
+            "planned": 1000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 679,
+        "maxObservedOldestAgeMs": 11485,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.2835832999999983,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 67,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 23227,
+        "drainMs": 23114,
+        "issuedPerSecondIncludingDrain": 60.3974149906384,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 571,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "outcomes": {
+              "OK": 1800
+            },
+            "successfulP95Ms": 40,
+            "dispatchP95Ms": 15,
+            "valid": 1800,
+            "planned": 1800
+          },
+          "read": {
+            "outcomes": {
+              "OK": 1200
+            },
+            "successfulP95Ms": 20,
+            "dispatchP95Ms": 14,
+            "valid": 1200,
+            "planned": 1200
+          },
+          "redeem": {
+            "outcomes": {
+              "OK": 600
+            },
+            "successfulP95Ms": 32,
+            "dispatchP95Ms": 15,
+            "valid": 600,
+            "planned": 600
+          },
+          "supplier": {
+            "outcomes": {
+              "OK": 120
+            },
+            "successfulP95Ms": 35,
+            "dispatchP95Ms": 14,
+            "valid": 120,
+            "planned": 120
+          },
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 31,
+            "dispatchP95Ms": 14,
+            "valid": 2000,
+            "planned": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1358,
+        "maxObservedOldestAgeMs": 24869,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.5691756999999997,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 67,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 22238,
+        "drainMs": 22949,
+        "issuedPerSecondIncludingDrain": 60.69986949528059,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 550,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "outcomes": {
+              "OK": 1800
+            },
+            "successfulP95Ms": 49,
+            "dispatchP95Ms": 14,
+            "valid": 1800,
+            "planned": 1800
+          },
+          "read": {
+            "outcomes": {
+              "OK": 1200
+            },
+            "successfulP95Ms": 20,
+            "dispatchP95Ms": 14,
+            "valid": 1200,
+            "planned": 1200
+          },
+          "redeem": {
+            "outcomes": {
+              "OK": 600
+            },
+            "successfulP95Ms": 34,
+            "dispatchP95Ms": 14,
+            "valid": 600,
+            "planned": 600
+          },
+          "supplier": {
+            "outcomes": {
+              "OK": 120
+            },
+            "successfulP95Ms": 48,
+            "dispatchP95Ms": 13,
+            "valid": 120,
+            "planned": 120
+          },
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "successfulP95Ms": 41,
+            "dispatchP95Ms": 14,
+            "valid": 2000,
+            "planned": 2000
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1450,
+        "maxObservedOldestAgeMs": 23120,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 6.3540724,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 59,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 26602,
+        "drainMs": 27296,
+        "issuedPerSecondIncludingDrain": 53.625053625053624,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 570,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "successfulP95Ms": 79,
+            "dispatchP95Ms": 14,
+            "valid": 1800,
+            "planned": 1800,
+            "outcomes": {
+              "OK": 1800
+            }
+          },
+          "read": {
+            "successfulP95Ms": 25,
+            "dispatchP95Ms": 14,
+            "valid": 1200,
+            "planned": 1200,
+            "outcomes": {
+              "OK": 1200
+            }
+          },
+          "redeem": {
+            "successfulP95Ms": 54,
+            "dispatchP95Ms": 14,
+            "valid": 600,
+            "planned": 600,
+            "outcomes": {
+              "OK": 600
+            }
+          },
+          "supplier": {
+            "successfulP95Ms": 68,
+            "dispatchP95Ms": 14,
+            "valid": 120,
+            "planned": 120,
+            "outcomes": {
+              "OK": 120
+            }
+          },
+          "queued": {
+            "successfulP95Ms": 111,
+            "dispatchP95Ms": 14,
+            "valid": 2000,
+            "planned": 2000,
+            "outcomes": {
+              "OK": 2000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1461,
+        "maxObservedOldestAgeMs": 28523,
+        "peakAcceptedPerSecond": 214,
+        "distinctAccepted": 2000
+      }
+    ]
+  },
+  "finalBuild": {
+    "appJarSha256": "BB74D14463253F8640F71C2679274BA982B0CD42E96901C3F04BC6EFB5B9E1C9",
+    "warmupClaims": 200,
+    "workerPool": 6,
+    "consumerRatePerSecond": 65,
+    "sessionStore": "redis",
+    "rounds": [
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 4.731207,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 56,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 28541,
+        "drainMs": 28999,
+        "issuedPerSecondIncludingDrain": 51.28336624016001,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 636
+          }
+        },
+        "consistent": true,
+        "targetMet": false,
+        "peakTrackedPending": 1433,
+        "maxObservedOldestAgeMs": 29473,
+        "peakAcceptedPerSecond": 218,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.875820899999999,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 56,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 26578,
+        "drainMs": 27219,
+        "issuedPerSecondIncludingDrain": 53.73599505628845,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 82
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1463,
+        "maxObservedOldestAgeMs": 28269,
+        "peakAcceptedPerSecond": 210,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "burst",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.4658462,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 57,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 27085,
+        "drainMs": 27347,
+        "issuedPerSecondIncludingDrain": 53.55182477842933,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 63
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1464,
+        "maxObservedOldestAgeMs": 29275,
+        "peakAcceptedPerSecond": 203,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.080573700000001,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "peakDecisionsCommittedPerSecond": 57,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 1244,
+        "drainMs": 13666,
+        "issuedPerSecondIncludingDrain": 5.357334190506804,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 1000
+            },
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 48
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 731,
+        "maxObservedOldestAgeMs": 14291,
+        "peakAcceptedPerSecond": 205,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.5548439,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "peakDecisionsCommittedPerSecond": 57,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 1146,
+        "drainMs": 13547,
+        "issuedPerSecondIncludingDrain": 5.3917075537822825,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 1000
+            },
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 40
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 728,
+        "maxObservedOldestAgeMs": 14123,
+        "peakAcceptedPerSecond": 201,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "soldout",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.1797813000000024,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "peakDecisionsCommittedPerSecond": 55,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 1129,
+        "drainMs": 13775,
+        "issuedPerSecondIncludingDrain": 5.326231691078562,
+        "flows": {
+          "queued": {
+            "outcomes": {
+              "OK": 1000
+            },
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 47
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 719,
+        "maxObservedOldestAgeMs": 14095,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 1000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 13.063419349999997,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 56,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 26637,
+        "drainMs": 28033,
+        "issuedPerSecondIncludingDrain": 52.585912234112484,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 567,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "outcomes": {
+              "OK": 1800
+            },
+            "planned": 1800,
+            "valid": 1800,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 88
+          },
+          "read": {
+            "outcomes": {
+              "OK": 1200
+            },
+            "planned": 1200,
+            "valid": 1200,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 21
+          },
+          "redeem": {
+            "outcomes": {
+              "OK": 600
+            },
+            "planned": 600,
+            "valid": 600,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 68
+          },
+          "supplier": {
+            "outcomes": {
+              "OK": 120
+            },
+            "planned": 120,
+            "valid": 120,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 78
+          },
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 113
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1473,
+        "maxObservedOldestAgeMs": 28413,
+        "peakAcceptedPerSecond": 206,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.8872021000000023,
+        "round": 2,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 55,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 27400,
+        "drainMs": 27629,
+        "issuedPerSecondIncludingDrain": 53.150495628371736,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 547,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "outcomes": {
+              "OK": 1800
+            },
+            "planned": 1800,
+            "valid": 1800,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 47
+          },
+          "read": {
+            "outcomes": {
+              "OK": 1200
+            },
+            "planned": 1200,
+            "valid": 1200,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 21
+          },
+          "redeem": {
+            "outcomes": {
+              "OK": 600
+            },
+            "planned": 600,
+            "valid": 600,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 32
+          },
+          "supplier": {
+            "outcomes": {
+              "OK": 120
+            },
+            "planned": 120,
+            "valid": 120,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 43
+          },
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 80
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1464,
+        "maxObservedOldestAgeMs": 28940,
+        "peakAcceptedPerSecond": 211,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "mixed",
+        "worker": "separate-jvm",
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.460485800000002,
+        "round": 3,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 60,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 56,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 26772,
+        "drainMs": 27315,
+        "issuedPerSecondIncludingDrain": 53.59774889454643,
+        "missingOrMismatchedBusinessFacts": 0,
+        "supplierRequestToVoucherP95Ms": 547,
+        "supplierVouchersMatched": true,
+        "redemptions": 600,
+        "flows": {
+          "direct": {
+            "outcomes": {
+              "OK": 1800
+            },
+            "planned": 1800,
+            "valid": 1800,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 44
+          },
+          "read": {
+            "outcomes": {
+              "OK": 1200
+            },
+            "planned": 1200,
+            "valid": 1200,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 21
+          },
+          "redeem": {
+            "outcomes": {
+              "OK": 600
+            },
+            "planned": 600,
+            "valid": 600,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 31
+          },
+          "supplier": {
+            "outcomes": {
+              "OK": 120
+            },
+            "planned": 120,
+            "valid": 120,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 43
+          },
+          "queued": {
+            "outcomes": {
+              "OK": 2000
+            },
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 48
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1457,
+        "maxObservedOldestAgeMs": 28148,
+        "peakAcceptedPerSecond": 205,
+        "distinctAccepted": 2000
+      }
+    ]
+  }
+}

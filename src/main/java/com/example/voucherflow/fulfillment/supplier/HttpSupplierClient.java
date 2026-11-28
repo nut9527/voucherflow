@@ -1,16 +1,13 @@
 package com.example.voucherflow.fulfillment.supplier;
 
+import com.example.voucherflow.fulfillment.FulfillmentProperties;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-
-import com.example.voucherflow.fulfillment.FulfillmentProperties;
-
 import tools.jackson.databind.ObjectMapper;
 
 /** 封装供应商发放与查单 HTTP 协议，将通信失败归类为结果不可用。 */
@@ -45,9 +42,10 @@ public class HttpSupplierClient implements AutoCloseable {
         if (TransactionSynchronizationManager.isActualTransactionActive())
             throw new IllegalStateException("Supplier HTTP inside transaction");
         try {
-            var builder = HttpRequest.newBuilder()
-                    .timeout(Duration.ofSeconds(5))
-                    .header("Authorization", "Bearer " + properties.getApiToken());
+            var builder =
+                    HttpRequest.newBuilder()
+                            .timeout(Duration.ofSeconds(5))
+                            .header("Authorization", "Bearer " + properties.getApiToken());
             if ("ISSUE".equals(action)) {
                 builder.uri(URI.create(properties.getBaseUrl() + "/supplier/fulfillments"))
                         .header("Content-Type", "application/json")
@@ -56,10 +54,10 @@ public class HttpSupplierClient implements AutoCloseable {
                                         json.writeValueAsString(request)));
             } else {
                 builder.uri(
-                        URI.create(
-                                properties.getBaseUrl()
-                                        + "/supplier/fulfillments/"
-                                        + request.requestNo()))
+                                URI.create(
+                                        properties.getBaseUrl()
+                                                + "/supplier/fulfillments/"
+                                                + request.requestNo()))
                         .GET();
             }
             var pending = client.sendAsync(builder.build(), ignored -> new BoundedBody());
@@ -108,7 +106,8 @@ public class HttpSupplierClient implements AutoCloseable {
 
     /** 流式累计响应体大小，在读取过程中限制报文占用。 */
     private static class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final HttpResponse.BodySubscriber<byte[]> delegate = HttpResponse.BodySubscribers.ofByteArray();
+        private final HttpResponse.BodySubscriber<byte[]> delegate =
+                HttpResponse.BodySubscribers.ofByteArray();
         private java.util.concurrent.Flow.Subscription subscription;
         private int size;
 
@@ -122,13 +121,11 @@ public class HttpSupplierClient implements AutoCloseable {
         }
 
         public void onNext(java.util.List<java.nio.ByteBuffer> buffers) {
-            for (var buffer : buffers)
-                size += buffer.remaining();
+            for (var buffer : buffers) size += buffer.remaining();
             if (size > 16384) {
                 subscription.cancel();
                 delegate.onError(new java.io.IOException("Supplier response too large"));
-            } else
-                delegate.onNext(buffers);
+            } else delegate.onNext(buffers);
         }
 
         public void onError(Throwable error) {

@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -24,7 +25,6 @@ public class FulfillmentOperationsQuery {
             String campaignId,
             String status,
             String jobState,
-            String publishState,
             long waitSeconds,
             String lastStep,
             String nextAction,
@@ -36,18 +36,26 @@ public class FulfillmentOperationsQuery {
 
     public record Timeline(Summary order, List<Entry> entries, boolean truncated) {}
 
-    // Broker 回执表明消息已发布，消费记录表明履约任务已登记，二者对应不同的进度。
+    public record ClaimTrace(
+            String claimId,
+            String campaignId,
+            String orderId,
+            String status,
+            String reason,
+            String voucherId,
+            Redemption redemption) {}
+
+    public record Redemption(String id, String storeId, String operatorId, Instant createdAt) {}
+
     private static final String SUMMARY =
             """
-            SELECT o.id,o.campaign_id,o.status,o.job_state,e.state AS publish_state,
+            SELECT o.id,o.campaign_id,o.status,o.job_state,
                    TIMESTAMPDIFF(SECOND,o.created_at,COALESCE(o.completed_at,UTC_TIMESTAMP(3))) AS wait_seconds,
                    CASE WHEN v.id IS NOT NULL THEN 'VOUCHER_ISSUED'
                         WHEN o.status='FAILED' THEN 'RESERVATION_RELEASED'
                         WHEN EXISTS(SELECT 1 FROM supplier_receipts r WHERE r.order_id=o.id) THEN 'SUPPLIER_RECEIPT_RECORDED'
                         WHEN o.attempt_count>0 THEN 'ATTEMPT_REGISTERED'
-                        WHEN c.event_id IS NOT NULL THEN 'TASK_REGISTERED'
-                        WHEN e.state='SENT' THEN 'BROKER_RECEIPT_RECORDED'
-                        WHEN e.id IS NOT NULL THEN 'OUTBOX_RECORDED'
+                        WHEN o.job_state='READY' THEN 'TASK_REGISTERED'
                         ELSE 'ORDER_ACCEPTED' END AS last_step,
                    d.id AS diff_id,d.diff_type,d.run_id AS diff_run_id,
                    CASE WHEN d.state='REVIEW_ONLY' THEN 'REVIEW_MANUALLY'
@@ -55,8 +63,6 @@ public class FulfillmentOperationsQuery {
                         WHEN o.status IN ('FULFILLED','FAILED') THEN 'NONE'
                         ELSE 'START_RECONCILIATION' END AS next_action
             FROM fulfillment_orders o
-            LEFT JOIN outbox_events e ON e.order_id=o.id AND e.event_type='FulfillmentRequested.v1'
-            LEFT JOIN consumed_events c ON c.event_id=e.id AND c.consumer_name='vf_fulfillment_worker'
             LEFT JOIN user_vouchers v ON v.order_id=o.id
             LEFT JOIN LATERAL (
                 SELECT id,diff_type,run_id,state FROM reconciliation_diffs
@@ -70,11 +76,6 @@ public class FulfillmentOperationsQuery {
             SELECT * FROM (
               SELECT created_at AS at_time,10 AS seq,'ORDER_ACCEPTED' AS step,CAST(id AS CHAR) AS ref,fulfillment_mode AS detail
                 FROM fulfillment_orders WHERE id=:id
-              UNION ALL SELECT created_at,20,'OUTBOX_RECORDED',id,event_type FROM outbox_events WHERE order_id=:id
-              UNION ALL SELECT sent_at,30,'BROKER_RECEIPT_RECORDED',id,event_type FROM outbox_events
-                WHERE order_id=:id AND sent_at IS NOT NULL
-              UNION ALL SELECT c.consumed_at,40,'CONSUMER_COMMITTED',e.id,c.consumer_name FROM outbox_events e
-                JOIN consumed_events c ON c.event_id=e.id WHERE e.order_id=:id
               UNION ALL SELECT started_at,50,'ATTEMPT_REGISTERED',id,action FROM fulfillment_attempts WHERE order_id=:id
               UNION ALL SELECT finished_at,60,'ATTEMPT_FINISHED',id,outcome FROM fulfillment_attempts
                 WHERE order_id=:id AND finished_at IS NOT NULL
@@ -93,6 +94,46 @@ public class FulfillmentOperationsQuery {
     public FulfillmentOperationsQuery(JdbcClient jdbc, CurrentUser user) {
         this.jdbc = jdbc;
         this.user = user;
+    }
+
+    public ClaimTrace claim(UUID id) {
+        user.requireAdminId();
+        return jdbc.sql(
+                        """
+                SELECT c.campaign_id,c.order_id,COALESCE(o.status,'REJECTED') AS status,
+                       COALESCE(c.rejection,IF(o.status='FAILED',s.status,NULL)) AS reason,
+                       v.id AS voucher_id,r.id AS receipt_id,r.store_id,r.operator_id,r.created_at
+                FROM claim_results c
+                LEFT JOIN fulfillment_orders o ON o.id=c.order_id
+                LEFT JOIN supplier_receipts s ON s.id=o.last_accepted_receipt_id
+                LEFT JOIN user_vouchers v ON v.order_id=o.id
+                LEFT JOIN redemption_records r ON r.voucher_id=v.id
+                WHERE c.claim_id=:id
+                """)
+                .param("id", id.toString())
+                .query(
+                        (r, n) -> {
+                            String receiptId = r.getString("receipt_id");
+                            Redemption receipt =
+                                    receiptId == null
+                                            ? null
+                                            : new Redemption(
+                                                    receiptId,
+                                                    r.getString("store_id"),
+                                                    r.getString("operator_id"),
+                                                    r.getObject("created_at", LocalDateTime.class)
+                                                            .toInstant(ZoneOffset.UTC));
+                            return new ClaimTrace(
+                                    id.toString(),
+                                    r.getString("campaign_id"),
+                                    r.getString("order_id"),
+                                    r.getString("status"),
+                                    r.getString("reason"),
+                                    r.getString("voucher_id"),
+                                    receipt);
+                        })
+                .optional()
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     }
 
     public PageResult<Summary> overdue(Long campaignId, long ageSeconds, PageQuery page) {
@@ -155,7 +196,6 @@ public class FulfillmentOperationsQuery {
                 r.getString("campaign_id"),
                 r.getString("status"),
                 r.getString("job_state"),
-                r.getString("publish_state"),
                 r.getLong("wait_seconds"),
                 r.getString("last_step"),
                 r.getString("next_action"),

@@ -11,7 +11,6 @@ import com.example.voucherflow.common.PageQuery;
 import com.example.voucherflow.common.PageResult;
 import com.example.voucherflow.fulfillment.FulfillmentProperties;
 import com.example.voucherflow.identity.CurrentUser;
-import com.example.voucherflow.outbox.MessagingProperties;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -22,6 +21,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** 管理活动草稿、发布与停用，在事务提交后使详情缓存失效。 */
 @Service
 public class CampaignService {
+    @org.springframework.beans.factory.annotation.Value("${voucherflow.inventory.local-buckets:8}")
+    private int localBuckets = 8;
+
     private final CampaignMapper mapper;
     private final CampaignPolicy policy;
     private final CurrentUser currentUser;
@@ -30,7 +32,6 @@ public class CampaignService {
     private final CampaignReadService reads;
     private final CampaignCacheInvalidator invalidator;
     private final FulfillmentProperties fulfillment;
-    private final MessagingProperties messaging;
 
     public CampaignService(
             CampaignMapper mapper,
@@ -40,8 +41,7 @@ public class CampaignService {
             TransactionTemplate transaction,
             CampaignReadService reads,
             CampaignCacheInvalidator invalidator,
-            FulfillmentProperties fulfillment,
-            MessagingProperties messaging) {
+            FulfillmentProperties fulfillment) {
         this.mapper = mapper;
         this.policy = policy;
         this.currentUser = currentUser;
@@ -50,7 +50,6 @@ public class CampaignService {
         this.reads = reads;
         this.invalidator = invalidator;
         this.fulfillment = fulfillment;
-        this.messaging = messaging;
     }
 
     public CampaignDtos.Created create(CampaignDtos.DraftRequest request) {
@@ -62,6 +61,8 @@ public class CampaignService {
         row.setStoreId(request.storeId());
         row.setRedeemableItem(request.redeemableItem().strip());
         row.setUsageRules(request.usageRules().strip());
+        row.setClaimMode(request.claimMode());
+        row.setStockBucketCount(localBuckets);
         row.setTotalStock(request.totalStock());
         row.setAvailableStock(request.totalStock());
         row.setStatus(CampaignStatus.DRAFT);
@@ -100,7 +101,8 @@ public class CampaignService {
                         request.contractVersion(),
                         request.storeId(),
                         request.redeemableItem().strip(),
-                        request.usageRules().strip());
+                        request.usageRules().strip(),
+                        request.claimMode());
         return transaction.execute(
                 status -> {
                     CampaignRow row = lock(id);
@@ -119,13 +121,9 @@ public class CampaignService {
                 status -> {
                     CampaignRow row = lock(id);
                     if (row.getStatus() == CampaignStatus.ACTIVE) {
-                        return toAdminDetail(row);
+                        return toAdminDetail(find(id));
                     }
-                    policy.validatePublish(
-                            row,
-                            fulfillment.isEnabled()
-                                    && messaging.enabled()
-                                    && messaging.publishingEnabled());
+                    policy.validatePublish(row, fulfillment.isEnabled());
                     if (row.getFulfillmentMode() == FulfillmentMode.SUPPLIER
                             && (!fulfillment.getSupplierId().equals(row.getSupplierId())
                                     || !fulfillment
@@ -133,6 +131,7 @@ public class CampaignService {
                                             .equals(row.getContractVersion()))) {
                         throw new BusinessException(ErrorCode.INVALID_CAMPAIGN_STATE, "供应商协议未配置");
                     }
+                    mapper.initializeBuckets(id);
                     requireOne(mapper.publishDraft(id));
                     invalidator.evictAfterCommit(id);
                     return toAdminDetail(find(id));
@@ -146,7 +145,7 @@ public class CampaignService {
                 status -> {
                     CampaignRow row = lock(id);
                     if (row.getStatus() == CampaignStatus.DISABLED) {
-                        return toAdminDetail(row);
+                        return toAdminDetail(find(id));
                     }
                     requireStatus(row, CampaignStatus.ACTIVE);
                     requireOne(mapper.disableActive(id));
@@ -246,6 +245,7 @@ public class CampaignService {
                 row.getUpdatedAt(),
                 Objects.toString(row.getStoreId(), null),
                 row.getRedeemableItem(),
-                row.getUsageRules());
+                row.getUsageRules(),
+                row.getClaimMode());
     }
 }

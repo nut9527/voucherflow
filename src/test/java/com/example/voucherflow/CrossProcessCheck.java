@@ -2,7 +2,6 @@ package com.example.voucherflow;
 
 import static org.assertj.core.api.Assertions.*;
 
-import com.example.voucherflow.support.IsolatedRocketMq;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.ServerSocket;
@@ -28,7 +27,7 @@ import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** 启动两个打包应用进程，验证会话共享、数据库约束与消息消费组协作。 */
+/** 启动两个打包应用进程，验证会话共享、数据库约束与通知原子提交。 */
 class CrossProcessCheck {
     private static final Path PROJECT = Path.of("").toAbsolutePath().normalize();
     private static final JsonMapper JSON = JsonMapper.builder().findAndAddModules().build();
@@ -44,18 +43,15 @@ class CrossProcessCheck {
                         PROJECT.resolve("target/voucherflow.jar"),
                         evidence.resolve("application.jar"));
         try (var db =
-                        new MySQLContainer(
-                                        "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902")
-                                .withDatabaseName("cross_process")
-                                .withUsername("cross_test")
-                                .withPassword("cross-only-password")
-                                .withCommand("--default-time-zone=+00:00");
-                var broker = new IsolatedRocketMq()) {
+                new MySQLContainer(
+                                "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902")
+                        .withDatabaseName("cross_process")
+                        .withUsername("cross_test")
+                        .withPassword("cross-only-password")
+                        .withCommand("--default-time-zone=+00:00")) {
             db.start();
-            broker.start();
-            try (var first = launch(jar, db, broker.endpoint(), evidence.resolve("first.log"));
-                    var second =
-                            launch(jar, db, broker.endpoint(), evidence.resolve("second.log"))) {
+            try (var first = launch(jar, db, evidence.resolve("first.log"));
+                    var second = launch(jar, db, evidence.resolve("second.log"))) {
                 first.awaitReady();
                 second.awaitReady();
                 assertThat(first.process.pid()).isNotEqualTo(second.process.pid());
@@ -206,18 +202,11 @@ class CrossProcessCheck {
                 assertThat(
                                 number(
                                         db,
-                                        "SELECT COUNT(*) FROM campaigns WHERE id="
+                                        "SELECT COUNT(*) FROM (SELECT SUM(available_stock) a,SUM(reserved_stock) r,SUM(issued_stock) i FROM campaign_stock_buckets WHERE campaign_id="
                                                 + stockCampaign
-                                                + " AND available_stock=0 AND reserved_stock=0 AND issued_stock=7"))
+                                                + " ) stock WHERE a=0 AND r=0 AND i=7"))
                         .isEqualTo(1);
-                await(
-                        () -> number(db, "SELECT COUNT(*) FROM notifications") == 8,
-                        Duration.ofSeconds(35));
-                assertThat(
-                                number(
-                                        db,
-                                        "SELECT COUNT(*) FROM consumed_events WHERE consumer_name='vf_notification_worker'"))
-                        .isEqualTo(8);
+                assertThat(number(db, "SELECT COUNT(*) FROM notifications")).isEqualTo(8);
                 assertThat(
                                 admin.get(
                                                 second.base(),
@@ -318,7 +307,7 @@ class CrossProcessCheck {
         Response call(int index) throws Exception;
     }
 
-    private Managed launch(Path jar, MySQLContainer db, String mq, Path log) throws Exception {
+    private Managed launch(Path jar, MySQLContainer db, Path log) throws Exception {
         int port = freePort();
         var command =
                 List.of(
@@ -340,12 +329,7 @@ class CrossProcessCheck {
                         "--voucherflow.demo-users.user-password=" + PASSWORD,
                         "--voucherflow.cache.enabled=false",
                         "--voucherflow.rate-limit.enabled=false",
-                        "--voucherflow.fulfillment.enabled=false",
-                        "--voucherflow.messaging.enabled=true",
-                        "--voucherflow.messaging.publishing-enabled=true",
-                        "--voucherflow.messaging.endpoints=" + mq,
-                        "--voucherflow.messaging.consumer-threads=1",
-                        "--voucherflow.messaging.send-threads=1");
+                        "--voucherflow.fulfillment.enabled=false");
         var builder =
                 new ProcessBuilder(command)
                         .directory(PROJECT.toFile())
