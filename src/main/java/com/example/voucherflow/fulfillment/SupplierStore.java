@@ -1,13 +1,11 @@
 package com.example.voucherflow.fulfillment;
 
+import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
-
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
-
-import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 
 /** 读取供应商履约订单，并记录供应商版本和订单终态。 */
 @Repository
@@ -49,9 +47,10 @@ public class SupplierStore {
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {
-        var timestamp = rs.getTimestamp(
-                column,
-                java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")));
+        var timestamp =
+                rs.getTimestamp(
+                        column,
+                        java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")));
         return timestamp == null ? null : timestamp.toInstant();
     }
 
@@ -80,12 +79,15 @@ public class SupplierStore {
     }
 
     public Order find(long id) {
-        return jdbc.queryForObject("SELECT * FROM fulfillment_orders WHERE id=?", SupplierStore::order, id);
+        return jdbc.queryForObject(
+                "SELECT * FROM fulfillment_orders WHERE id=?", SupplierStore::order, id);
     }
 
     public Order byRequest(String requestNo) {
         return jdbc.queryForObject(
-                "SELECT * FROM fulfillment_orders WHERE request_no=?", SupplierStore::order, requestNo);
+                "SELECT * FROM fulfillment_orders WHERE request_no=?",
+                SupplierStore::order,
+                requestNo);
     }
 
     public Order lock(long id) {
@@ -97,10 +99,34 @@ public class SupplierStore {
         return jdbc.queryForObject("SELECT UTC_TIMESTAMP(3)", (r, n) -> instant(r, 1));
     }
 
+    // 任务领取后仍可能收到回调，登记尝试和实际发放前都要核对供应商幂等期限、券有效期和已有回执。
+    static final String ISSUE_WINDOW_AND_EVIDENCE =
+            """
+            o.idempotency_deadline_at>UTC_TIMESTAMP(3) AND o.expires_at>UTC_TIMESTAMP(3)
+            AND o.last_result_version IS NULL
+            AND NOT EXISTS(SELECT 1 FROM supplier_receipts r WHERE r.order_id=o.id
+                           AND (r.status<>'NOT_FOUND' OR r.apply_state='CONFLICT'))
+            """;
+
+    public boolean issueWindowOpen(long orderId, String token) {
+        return Boolean.TRUE.equals(
+                jdbc.queryForObject(
+                        """
+                SELECT EXISTS(SELECT 1 FROM fulfillment_orders o
+                              WHERE o.id=? AND o.job_state='RUNNING' AND o.execution_token=?
+                                AND o.lease_until>UTC_TIMESTAMP(3) AND
+                """
+                                + ISSUE_WINDOW_AND_EVIDENCE
+                                + ")",
+                        Boolean.class,
+                        orderId,
+                        token));
+    }
+
     private static Instant instant(ResultSet r, int column) throws SQLException {
         return r.getTimestamp(
-                column,
-                java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")))
+                        column,
+                        java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")))
                 .toInstant();
     }
 

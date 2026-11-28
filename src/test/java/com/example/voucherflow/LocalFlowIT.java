@@ -16,6 +16,7 @@ import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.common.PageQuery;
 import com.example.voucherflow.identity.LoginPrincipal;
+import com.example.voucherflow.identity.StoreAdministration;
 import com.example.voucherflow.identity.model.Role;
 import com.example.voucherflow.inventory.mapper.LedgerMapper;
 import com.example.voucherflow.issuance.ClaimService;
@@ -48,6 +49,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.CannotAcquireLockException;
@@ -63,6 +65,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
     @Autowired ClaimService claims;
     @Autowired CampaignService campaigns;
     @Autowired RedemptionService redemptions;
+    @Autowired StoreAdministration stores;
     @Autowired FulfillmentQueryService orders;
     @Autowired VoucherQueryService vouchers;
     @Autowired LocalReconciliationService reconciliation;
@@ -75,6 +78,86 @@ class LocalFlowIT extends MySqlIntegrationTest {
     @AfterEach
     void clearIdentity() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    void onlyAssignedClerksCanRedeemAndReplayStoreVoucher() throws Exception {
+        long campaign = campaign(1);
+        long store = testStoreId();
+        long otherStore = as(admin(), Role.ADMIN, () -> Long.parseLong(stores.createStore("另一门店")));
+        long[] clerks = {clerk(store), clerk(store)};
+        long outsider = clerk(otherStore);
+        long owner = user();
+        long voucher =
+                Long.parseLong(as(owner, Role.USER, () -> claims.claim(campaign)).voucherId());
+        var detail = as(owner, Role.USER, () -> vouchers.ownedDetail(voucher));
+        assertThat(detail.storeId()).isEqualTo(Long.toString(store));
+        assertThat(detail.storeName()).isEqualTo("测试门店");
+        assertThat(detail.redeemableItem()).isEqualTo("饮品");
+        assertThat(detail.usageRules()).isEqualTo("到店兑换一次");
+        String code = detail.redemptionCode();
+        assertThat(code).matches("[0-9a-f]{32}");
+        assertThat(as(admin(), Role.ADMIN, () -> vouchers.adminDetail(voucher)).redemptionCode())
+                .isNull();
+        assertCode(
+                () -> as(admin(), Role.ADMIN, () -> redemptions.redeem(voucher)),
+                ErrorCode.FORBIDDEN);
+        assertCode(
+                () -> as(outsider, Role.CLERK, () -> redemptions.redeemByCode(code)),
+                ErrorCode.FORBIDDEN);
+        assertThat(as(owner, Role.USER, () -> vouchers.ownedDetail(voucher)).status())
+                .isEqualTo("UNUSED");
+        var results =
+                compete(
+                        2,
+                        index ->
+                                as(
+                                        clerks[index],
+                                        Role.CLERK,
+                                        () -> redemptions.redeemByCode(code)));
+        assertThat(results)
+                .extracting(VoucherDtos.RedemptionReceipt::id)
+                .containsOnly(results.getFirst().id());
+        assertThat(results)
+                .extracting(VoucherDtos.RedemptionReceipt::replayed)
+                .containsExactlyInAnyOrder(false, true);
+        assertThat(results)
+                .extracting(VoucherDtos.RedemptionReceipt::operatorId)
+                .containsOnly(results.getFirst().operatorId());
+        assertThat(results.getFirst().storeId()).isEqualTo(detail.storeId());
+        assertThat(
+                        count(
+                                "SELECT COUNT(*) FROM redemption_records WHERE voucher_id=? AND store_id=?",
+                                voucher,
+                                store))
+                .isEqualTo(1);
+        assertThat(as(owner, Role.USER, () -> vouchers.ownedDetail(voucher)).status())
+                .isEqualTo("USED");
+        assertCode(
+                () -> as(outsider, Role.CLERK, () -> redemptions.redeemByCode(code)),
+                ErrorCode.FORBIDDEN);
+        assertCode(
+                () -> as(admin(), Role.ADMIN, () -> redemptions.redeem(voucher)),
+                ErrorCode.FORBIDDEN);
+        assertCode(
+                () -> as(clerks[0], Role.CLERK, () -> redemptions.redeemByCode("0".repeat(32))),
+                ErrorCode.NOT_FOUND);
+        assertThat(campaigns.publicPage(new PageQuery(0, 100), store).items())
+                .extracting(CampaignDtos.Summary::id)
+                .containsExactly(Long.toString(campaign));
+        assertThat(campaigns.publicPage(new PageQuery(0, 100), otherStore).items()).isEmpty();
+    }
+
+    private long clerk(long storeId) {
+        return as(
+                admin(),
+                Role.ADMIN,
+                () ->
+                        Long.parseLong(
+                                stores.createClerk(
+                                        storeId,
+                                        "clerk-" + UUID.randomUUID(),
+                                        "unused-" + UUID.randomUUID())));
     }
 
     @Test
@@ -144,16 +227,17 @@ class LocalFlowIT extends MySqlIntegrationTest {
                 .isTrue();
     }
 
-    @Test
-    void hundredUsersCompeteForTwentyWithoutOverselling() throws Exception {
-        long campaign = campaign(20);
+    @ParameterizedTest
+    @CsvSource({"100,20", "1000,100"})
+    void distinctUsersCompeteForLimitedStock(int customers, int stock) throws Exception {
+        long campaign = campaign(stock);
         var users = new ArrayList<Long>();
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < customers; i++) {
             users.add(user());
         }
         var results =
                 compete(
-                        100,
+                        customers,
                         index -> {
                             try {
                                 as(users.get(index), Role.USER, () -> claims.claim(campaign));
@@ -163,11 +247,19 @@ class LocalFlowIT extends MySqlIntegrationTest {
                                 return false;
                             }
                         });
-        assertThat(results.stream().filter(Boolean::booleanValue)).hasSize(20);
+        assertThat(results.stream().filter(Boolean::booleanValue)).hasSize(stock);
+        long winner = users.get(results.indexOf(true));
+        var replay = as(winner, Role.USER, () -> claims.claim(campaign));
+        assertThat(replay.replayed()).isTrue();
+        assertThat(as(winner, Role.USER, () -> orders.ownedByCampaign(campaign)).orderId())
+                .isEqualTo(replay.orderId());
         var stats = as(admin(), Role.ADMIN, () -> reconciliation.checkCampaign(campaign));
         assertThat(stats.consistent()).isTrue();
-        assertThat(stats.issuedStock()).isEqualTo(20);
+        assertThat(stats.issuedStock()).isEqualTo(stock);
         assertThat(stats.availableStock()).isZero();
+        assertThat(stats.voucherCount()).isEqualTo(stock);
+        assertThat(stats.reserveCount()).isEqualTo(stock);
+        assertThat(stats.confirmCount()).isEqualTo(stock);
     }
 
     @ParameterizedTest
@@ -235,7 +327,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
 
     @Test
     void repeatAndConcurrentRedemptionPreserveFirstReceipt() throws Exception {
-        long campaign = campaign(1), user = user(), admin = admin();
+        long campaign = legacyCampaign(), user = user(), admin = admin();
         long voucher =
                 Long.parseLong(as(user, Role.USER, () -> claims.claim(campaign)).voucherId());
         List<VoucherDtos.RedemptionReceipt> receipts =
@@ -261,7 +353,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
 
     @Test
     void receiptFailureRollsBackVoucherUsage() {
-        long campaign = campaign(1), user = user();
+        long campaign = legacyCampaign(), user = user();
         long voucher =
                 Long.parseLong(as(user, Role.USER, () -> claims.claim(campaign)).voucherId());
         doThrow(new IllegalStateException("receipt failed"))
@@ -285,7 +377,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
 
     @Test
     void expiredUnusedVoucherCannotBeRedeemedAndDoesNotRestoreStock() {
-        long campaign = campaign(1), user = user();
+        long campaign = legacyCampaign(), user = user();
         long voucher =
                 Long.parseLong(as(user, Role.USER, () -> claims.claim(campaign)).voucherId());
         jdbc.update(
@@ -301,7 +393,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
 
     @Test
     void ownedQueriesRejectOtherUsersAndUserCannotRedeem() {
-        long campaign = campaign(1), owner = user(), other = user();
+        long campaign = legacyCampaign(), owner = user(), other = user();
         var claim = as(owner, Role.USER, () -> claims.claim(campaign));
         long order = Long.parseLong(claim.orderId()), voucher = Long.parseLong(claim.voucherId());
         assertCode(
@@ -430,7 +522,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
 
     @Test
     void redeemWaitingForVoucherLockUsesTimeAfterTheLock() throws Exception {
-        long campaign = campaign(1), user = user(), admin = admin();
+        long campaign = legacyCampaign(), user = user(), admin = admin();
         long voucher =
                 Long.parseLong(as(user, Role.USER, () -> claims.claim(campaign)).voucherId());
         jdbc.update(
@@ -511,6 +603,15 @@ class LocalFlowIT extends MySqlIntegrationTest {
         }
     }
 
+    // 模拟升级前已经发布的通用活动，验证旧券仍可由管理员核销。
+    private long legacyCampaign() {
+        long id = campaign(1);
+        jdbc.update(
+                "UPDATE campaigns SET store_id=NULL,redeemable_item=NULL,usage_rules=NULL WHERE id=?",
+                id);
+        return id;
+    }
+
     private long campaign(int stock) {
         return as(
                 admin(),
@@ -529,7 +630,10 @@ class LocalFlowIT extends MySqlIntegrationTest {
                                             FulfillmentMode.LOCAL,
                                             null,
                                             null,
-                                            null));
+                                            null,
+                                            testStoreId(),
+                                            "饮品",
+                                            "到店兑换一次"));
                     long id = Long.parseLong(created.id());
                     campaigns.publish(id);
                     return id;
@@ -575,6 +679,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
 
     private <T> List<T> compete(int count, java.util.function.IntFunction<T> action)
             throws Exception {
+        // 开闸后最多 16 个任务同时执行，其余任务排队，用于检验持续竞争下的库存和回执。
         var start = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(16)) {
             var tasks = new ArrayList<Future<T>>();

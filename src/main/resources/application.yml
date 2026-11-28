@@ -27,7 +27,7 @@ spring:
       connect-timeout: 300ms
       timeout: 300ms
 
-mybatis:
+mybatis-plus:
   mapper-locations: classpath:mapper/**/*.xml
   type-handlers-package: com.example.voucherflow.infrastructure
   configuration:

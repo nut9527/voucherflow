@@ -89,6 +89,12 @@ class MigrationUpgradeIT {
                     assertThat(rows.getLong(1)).isEqualTo(1);
                 }
                 try (var rows =
+                        sql.executeQuery("SELECT store_id,redemption_code FROM user_vouchers")) {
+                    assertThat(rows.next()).isTrue();
+                    assertThat(rows.getObject(1)).isNull();
+                    assertThat(rows.getObject(2)).isNull();
+                }
+                try (var rows =
                         sql.executeQuery(
                                 "SELECT accounting_valid,accounting_observed_at FROM reconciliation_runs")) {
                     assertThat(rows.next()).isTrue();

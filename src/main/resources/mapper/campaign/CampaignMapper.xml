@@ -6,6 +6,9 @@
         <id column="id" property="id"/>
         <result column="name" property="name"/>
         <result column="description" property="description"/>
+        <result column="store_id" property="storeId"/>
+        <result column="redeemable_item" property="redeemableItem"/>
+        <result column="usage_rules" property="usageRules"/>
         <result column="total_stock" property="totalStock"/>
         <result column="available_stock" property="availableStock"/>
         <result column="reserved_stock" property="reservedStock"/>
@@ -27,10 +30,10 @@
         INSERT INTO campaigns
             (name,description,total_stock,available_stock,reserved_stock,issued_stock,status,
              start_at,end_at,redeem_end_at,fulfillment_mode,supplier_id,product_code,contract_version,
-             created_by,created_at,updated_at)
+             store_id,redeemable_item,usage_rules,created_by,created_at,updated_at)
         VALUES (#{name},#{description},#{totalStock},#{totalStock},0,0,'DRAFT',
                 #{startAt},#{endAt},#{redeemEndAt},#{fulfillmentMode},#{supplierId},#{productCode},
-                #{contractVersion},#{createdBy},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+                #{contractVersion},#{storeId},#{redeemableItem},#{usageRules},#{createdBy},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
     </insert>
     <!-- 仅草稿可重设总库存，此时全部库存仍为可用库存。 -->
     <update id="updateDraft">
@@ -40,27 +43,16 @@
             start_at=#{params.startAt},end_at=#{params.endAt},redeem_end_at=#{params.redeemEndAt},
             fulfillment_mode=#{params.fulfillmentMode},supplier_id=#{params.supplierId},
             product_code=#{params.productCode},contract_version=#{params.contractVersion},
+            store_id=#{params.storeId},redeemable_item=#{params.redeemableItem},usage_rules=#{params.usageRules},
             updated_at=UTC_TIMESTAMP(3)
         WHERE id=#{id} AND status='DRAFT'
     </update>
-    <select id="findById" resultMap="campaign">
-        SELECT * FROM campaigns WHERE id=#{id}
+    <select id="storeExists" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM stores WHERE id=#{storeId})
     </select>
     <!-- 行锁将同一活动的管理操作与库存变化串行化，锁在调用方事务结束时释放。 -->
     <select id="lockById" resultMap="campaign">
         SELECT * FROM campaigns WHERE id=#{id} FOR UPDATE
-    </select>
-    <!-- 公开查询隐藏草稿，已停用或已结束的活动仍可展示。 -->
-    <select id="findPublicById" resultMap="campaign">
-        SELECT * FROM campaigns WHERE id=#{id} AND status != 'DRAFT'
-    </select>
-    <!-- 以活动编号作游标，服务层多取一条判断是否存在下一页。 -->
-    <select id="findPublicPage" resultMap="campaign">
-        SELECT * FROM campaigns WHERE id &gt; #{afterId} AND status != 'DRAFT'
-        ORDER BY id ASC LIMIT #{limit}
-    </select>
-    <select id="findAdminPage" resultMap="campaign">
-        SELECT * FROM campaigns WHERE id &gt; #{afterId} ORDER BY id ASC LIMIT #{limit}
     </select>
     <update id="publishDraft">
         UPDATE campaigns SET status='ACTIVE',updated_at=UTC_TIMESTAMP(3)

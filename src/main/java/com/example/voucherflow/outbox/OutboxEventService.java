@@ -1,9 +1,11 @@
 package com.example.voucherflow.outbox;
 
-import com.example.voucherflow.outbox.mapper.OutboxMapper;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+
+import com.example.voucherflow.outbox.mapper.OutboxMapper;
+
 import tools.jackson.databind.ObjectMapper;
 
 /** 将领域事件写入调用方事务，使业务变更与待发布事件一起提交。 */

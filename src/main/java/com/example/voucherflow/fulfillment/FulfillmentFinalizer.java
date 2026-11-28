@@ -1,13 +1,6 @@
 package com.example.voucherflow.fulfillment;
 
-import java.util.Objects;
-
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
-
 import com.example.voucherflow.campaign.mapper.CampaignMapper;
-import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.inventory.InventoryService;
@@ -17,6 +10,10 @@ import com.example.voucherflow.issuance.model.OrderRow;
 import com.example.voucherflow.outbox.OutboxEventService;
 import com.example.voucherflow.redemption.mapper.VoucherMapper;
 import com.example.voucherflow.redemption.model.VoucherRow;
+import java.util.Objects;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 统一确认履约终态，在同一事务中更新订单、库存流水、券和待发布事件。 */
 @Service
@@ -49,24 +46,12 @@ public class FulfillmentFinalizer {
         this.receipts = receipts;
     }
 
-    /** 本地发放复用领取事务，重复确认返回已生成的券。 */
+    /** 领取事务已锁定活动并插入订单，直接使用本次插入取得的订单号。 */
     @Transactional(propagation = Propagation.MANDATORY)
-    public FinalizationResult confirmLocalInCurrentTransaction(long campaignId, long orderId) {
-        campaigns.lockById(campaignId).orElseThrow();
-        var order = orders.lockById(orderId).orElseThrow();
-        if (order.getCampaignId() != campaignId
-                || order.getFulfillmentMode() != FulfillmentMode.LOCAL) {
-            throw new IllegalStateException("Order is not a local fulfillment for this campaign");
-        }
-        if (order.getStatus() == FulfillmentStatus.FULFILLED) {
-            long voucherId = vouchers.findByOrderId(orderId).orElseThrow().getId();
-            return new FinalizationResult(orderId, order.getStatus(), voucherId, true);
-        }
-        if (order.getStatus().isTerminal()) {
-            throw new IllegalStateException("Cannot confirm a failed order");
-        }
-        var voucher = confirm(order, null);
-        return new FinalizationResult(orderId, FulfillmentStatus.FULFILLED, voucher.getId(), false);
+    public FinalizationResult issueLocalVoucherInCurrentTransaction(OrderRow order) {
+        var voucher = issueVoucher(order, null);
+        return new FinalizationResult(
+                order.getId(), FulfillmentStatus.FULFILLED, voucher.getId(), false);
     }
 
     /** 修复命令在自身事务中应用专属查询证据，并核对请求携带的订单版本。 */
@@ -113,7 +98,7 @@ public class FulfillmentFinalizer {
             case APPLY -> applyAccepted(order, receipt, commandId);
             case STALE_EXECUTOR -> recordVerdict(order, receipt, "STALE", "STALE_EXECUTOR");
             case IGNORED_OLD_VERSION ->
-                recordVerdict(order, receipt, "IGNORED", "IGNORED_OLD_VERSION");
+                    recordVerdict(order, receipt, "IGNORED", "IGNORED_OLD_VERSION");
             case CONFLICT -> recordVerdict(order, receipt, "CONFLICT", "CONFLICT");
             case REPLAY -> recordVerdict(order, receipt, "APPLIED", "REPLAY");
         };
@@ -157,9 +142,10 @@ public class FulfillmentFinalizer {
         }
         // 已完成订单只接受与本地终态一致的重放，避免再次确认或释放库存。
         if (order.terminal()) {
-            boolean matches = "FULFILLED".equals(order.status()) && "SUCCEEDED".equals(result.status())
-                    || "FAILED".equals(order.status())
-                            && "REJECTED".equals(result.status());
+            boolean matches =
+                    "FULFILLED".equals(order.status()) && "SUCCEEDED".equals(result.status())
+                            || "FAILED".equals(order.status())
+                                    && "REJECTED".equals(result.status());
             return matches ? Verdict.REPLAY : Verdict.CONFLICT;
         }
         return Verdict.APPLY;
@@ -180,15 +166,15 @@ public class FulfillmentFinalizer {
         if (result.resultVersion() != null) {
             supplier.acceptVersion(order.id(), receipt.id(), result.resultVersion());
         }
-        // 处理中或未查到记录仅更新证据，不确认或释放已经预留的库存。
-        // 未查到记录不等于明确拒绝，供应商仍可能已受理或正在处理，提前释放会使库存与实际发放脱节。
+        // 供应商仍可能完成发放，收到处理中或查无记录的回执时保留预留库存。
         if (!result.terminal()) {
             receipts.setState(receipt.id(), "APPLIED");
             return new EvidenceApplyResult("PROGRESS", supplier.find(order.id()).revision());
         }
         var row = orders.lockById(order.id()).orElseThrow();
         if ("SUCCEEDED".equals(result.status())) {
-            confirm(row, result.voucherRef());
+            inventory.confirmInCurrentTransaction(row.getCampaignId(), row.getId());
+            issueVoucher(row, result.voucherRef());
             supplier.markLateFulfillment(order.id());
         } else {
             inventory.releaseInCurrentTransaction(order.campaignId(), order.id());
@@ -200,9 +186,7 @@ public class FulfillmentFinalizer {
         return new EvidenceApplyResult("APPLIED", supplier.find(order.id()).revision());
     }
 
-    /** 库存确认、订单终态、券和发券事件由同一事务提交。 */
-    private VoucherRow confirm(OrderRow order, String supplierVoucherRef) {
-        inventory.confirmInCurrentTransaction(order.getCampaignId(), order.getId());
+    private VoucherRow issueVoucher(OrderRow order, String supplierVoucherRef) {
         if (orders.markFulfilled(order.getId()) != 1) {
             throw new IllegalStateException("Order confirmation failed");
         }

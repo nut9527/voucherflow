@@ -1,10 +1,14 @@
 package com.example.voucherflow.outbox;
 
-import jakarta.validation.constraints.*;
 import java.time.Duration;
+
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.validation.annotation.Validated;
+
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
 
 /** 消息连接与执行配置，集中定义发布开关、租约、重试和消费并发参数。 */
 @Validated

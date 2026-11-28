@@ -385,7 +385,10 @@ class SupplierCapacityIT extends MySqlIntegrationTest {
                                                                     FulfillmentMode.SUPPLIER,
                                                                     "simulator",
                                                                     "course",
-                                                                    "v1"))
+                                                                    "v1",
+                                                                    testStoreId(),
+                                                                    "饮品",
+                                                                    "到店兑换一次"))
                                                     .id());
                             campaigns.publish(id);
                             return id;

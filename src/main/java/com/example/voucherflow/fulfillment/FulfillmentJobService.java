@@ -1,14 +1,16 @@
 package com.example.voucherflow.fulfillment;
 
-import com.example.voucherflow.common.BusinessException;
-import com.example.voucherflow.common.ErrorCode;
-import com.example.voucherflow.outbox.DomainEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+
+import com.example.voucherflow.common.BusinessException;
+import com.example.voucherflow.common.ErrorCode;
+import com.example.voucherflow.outbox.DomainEvent;
 
 @Service
 public class FulfillmentJobService {
@@ -21,7 +23,8 @@ public class FulfillmentJobService {
             String attemptId,
             String token,
             String action,
-            boolean manual) {}
+            boolean manual) {
+    }
 
     public FulfillmentJobService(
             SupplierStore store, FulfillmentJobStore jobs, FulfillmentProperties properties) {
@@ -46,23 +49,29 @@ public class FulfillmentJobService {
         jobs.register(id);
     }
 
+    /** 在订单锁内确定本次发放或查单，记录尝试并取得租约。执行器在事务提交后调用供应商。 */
     @Transactional
     public List<Execution> claim(int slots) {
         List<Execution> claimed = new ArrayList<>();
         for (var order : jobs.lockDue(slots)) {
             boolean manual = order.manualCredits() > 0;
             var now = store.now();
-            boolean exhausted =
-                    order.attemptCount() >= properties.getMaxAttempts()
-                            || !now.isBefore(
-                                    order.createdAt()
-                                            .plusSeconds(properties.getMaxElapsedSeconds()));
+            boolean exhausted = order.attemptCount() >= properties.getMaxAttempts()
+                    || !now.isBefore(
+                            order.createdAt()
+                                    .plusSeconds(properties.getMaxElapsedSeconds()));
+            String action = manual ? "QUERY" : order.nextAction();
             if (exhausted && !manual) {
-                jobs.pause(order.id());
-                continue;
+                if (order.attemptCount() >= properties.getMaxAttempts()
+                        || !jobs.canStartIssue(order.id(), false)) {
+                    jobs.pause(order.id());
+                    continue;
+                }
+                // 排队时间也计入自动执行预算，仍符合发放条件的未尝试订单可补做首次发放。
+                action = "ISSUE";
+            } else if ("ISSUE".equals(action) && !jobs.canStartIssue(order.id(), true)) {
+                action = "QUERY";
             }
-            String action =
-                    manual || !now.isBefore(order.deadline()) ? "QUERY" : order.nextAction();
             String token = UUID.randomUUID().toString();
             String attemptId = UUID.randomUUID().toString();
             jobs.startAttempt(order.id(), attemptId, token, action, manual);
@@ -75,11 +84,11 @@ public class FulfillmentJobService {
     public void finish(Execution execution, String outcome) {
         jobs.finishAttempt(execution.attemptId(), outcome);
         var order = store.lock(execution.order().id());
-        boolean canIssue =
-                !execution.manual()
-                        && "NOT_FOUND".equals(outcome)
-                        && order.lastVersion() == null
-                        && store.now().isBefore(order.deadline());
+        // 自动查单返回查无记录时，下次领取仍须重新判断发放资格。人工查单不授权重新发放。
+        boolean canIssue = !execution.manual()
+                && "NOT_FOUND".equals(outcome)
+                && order.lastVersion() == null
+                && store.now().isBefore(order.deadline());
         int delaySeconds = 1 << Math.min(order.attemptCount(), 5);
         jobs.reschedule(order.id(), execution.token(), canIssue ? "ISSUE" : "QUERY", delaySeconds);
     }

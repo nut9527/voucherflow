@@ -1,7 +1,9 @@
 package com.example.voucherflow.outbox;
 
-import java.util.concurrent.*;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,34 +30,59 @@ public class OutboxDispatcher {
 
     /** 按空闲发送额度领取事件，已提交到线程池的任务自行归还额度。 */
     public void tick() {
+        dispatch(false);
+    }
+
+    /** 满批时随发送槽释放继续领取，领取不足一批时交回定时轮询。 */
+    public void drain() {
+        dispatch(true);
+    }
+
+    private void dispatch(boolean refill) {
         if (stopping || !ticking.compareAndSet(false, true)) {
             return;
         }
-        // held 只记录尚未交给发送任务的额度；提交成功后，额度由 publish 的 finally 归还。
-        int held = 0;
         try {
-            while (slots.tryAcquire()) {
-                held++;
+            int available = slots.drainPermits();
+            while (available > 0) {
+                boolean fullBatch = dispatchBatch(available);
+                if (!refill || !fullBatch || stopping) {
+                    return;
+                }
+                // 等一个发送任务结算后，再一起领取此刻所有空闲槽，避免轮询满载的线程池。
+                slots.acquire();
+                available = 1 + slots.drainPermits();
             }
-            if (held == 0) {
-                return;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch (RuntimeException ex) {
+            log.warn("Outbox dispatch failed: {}", ex.getClass().getSimpleName());
+        } finally {
+            ticking.set(false);
+        }
+    }
+
+    private boolean dispatchBatch(int capacity) {
+        // 调度线程只归还尚未交给发送任务的额度，任务提交成功后由发送线程归还。
+        int held = capacity;
+        try {
+            if (stopping) {
+                return false;
             }
-            var events = leases.claim(held);
-            slots.release(held - events.size());
+            var events = leases.claim(capacity);
+            slots.release(capacity - events.size());
             held = events.size();
             for (var event : events) {
                 if (stopping) {
-                    break;
+                    return false;
                 }
                 executor.execute(() -> publish(event));
                 held--;
             }
-        } catch (RuntimeException ex) {
-            log.warn("Outbox dispatch failed: {}", ex.getClass().getSimpleName());
+            return events.size() == capacity;
         } finally {
             // 提交被拒绝或停机时仅归还本地额度，已领取的数据库租约交给过期扫描恢复。
             slots.release(held);
-            ticking.set(false);
         }
     }
 
@@ -86,5 +113,7 @@ public class OutboxDispatcher {
 
     public void stop() {
         stopping = true;
+        // 唤醒可能正在等发送槽的调度线程。dispatchBatch 会检查停机状态。
+        slots.release();
     }
 }

@@ -24,7 +24,19 @@ class CampaignPolicyTest {
     void rejectsEmptyClaimWindow() {
         assertInvalid(
                 new CampaignDtos.DraftRequest(
-                        "活动", "", 10, start, start, end, FulfillmentMode.LOCAL, null, null, null));
+                        "活动",
+                        "",
+                        10,
+                        start,
+                        start,
+                        end,
+                        FulfillmentMode.LOCAL,
+                        null,
+                        null,
+                        null,
+                        1L,
+                        "饮品",
+                        "到店兑换一次"));
     }
 
     @Test
@@ -40,14 +52,29 @@ class CampaignPolicyTest {
                         FulfillmentMode.LOCAL,
                         null,
                         null,
-                        null));
+                        null,
+                        1L,
+                        "饮品",
+                        "到店兑换一次"));
     }
 
     @Test
     void acceptsEqualClaimAndRedemptionDeadlines() {
         policy.validateDraft(
                 new CampaignDtos.DraftRequest(
-                        "活动", "", 10, start, end, end, FulfillmentMode.LOCAL, null, null, null));
+                        "活动",
+                        "",
+                        10,
+                        start,
+                        end,
+                        end,
+                        FulfillmentMode.LOCAL,
+                        null,
+                        null,
+                        null,
+                        1L,
+                        "饮品",
+                        "到店兑换一次"));
     }
 
     @Test
@@ -63,7 +90,10 @@ class CampaignPolicyTest {
                         FulfillmentMode.LOCAL,
                         null,
                         null,
-                        null));
+                        null,
+                        1L,
+                        "饮品",
+                        "到店兑换一次"));
     }
 
     @Test
@@ -79,7 +109,10 @@ class CampaignPolicyTest {
                         FulfillmentMode.LOCAL,
                         "supplier",
                         null,
-                        null));
+                        null,
+                        1L,
+                        "饮品",
+                        "到店兑换一次"));
     }
 
     @Test
@@ -95,7 +128,10 @@ class CampaignPolicyTest {
                         FulfillmentMode.SUPPLIER,
                         "supplier",
                         "product",
-                        null));
+                        null,
+                        1L,
+                        "饮品",
+                        "到店兑换一次"));
     }
 
     @Test
@@ -132,6 +168,9 @@ class CampaignPolicyTest {
         row.setRedeemEndAt(end);
         row.setStatus(CampaignStatus.ACTIVE);
         row.setFulfillmentMode(FulfillmentMode.LOCAL);
+        row.setStoreId(1L);
+        row.setRedeemableItem("饮品");
+        row.setUsageRules("到店兑换一次");
         return row;
     }
 

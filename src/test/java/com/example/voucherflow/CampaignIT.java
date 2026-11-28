@@ -85,11 +85,26 @@ class CampaignIT extends MySqlIntegrationTest {
     }
 
     @Test
+    void migratedDraftRequiresStoreTermsBeforeFirstPublication() {
+        long id = Long.parseLong(campaigns.create(draft()).id());
+        jdbc.update(
+                "UPDATE campaigns SET store_id=NULL,redeemable_item=NULL,usage_rules=NULL WHERE id=?",
+                id);
+        assertThatThrownBy(() -> campaigns.publish(id))
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
+                        ex -> assertThat(ex.code()).isEqualTo(ErrorCode.INVALID_CAMPAIGN_STATE));
+        campaigns.update(id, draft());
+        assertThat(campaigns.publish(id).storeId()).isEqualTo(Long.toString(testStoreId()));
+    }
+
+    @Test
     void cursorUsesLastReturnedIdWithoutSkippingRows() {
         campaigns.publish(Long.parseLong(campaigns.create(draft()).id()));
         campaigns.publish(Long.parseLong(campaigns.create(draft()).id()));
-        var first = campaigns.publicPage(new PageQuery(0, 1));
-        var second = campaigns.publicPage(new PageQuery(Long.parseLong(first.nextCursor()), 1));
+        var first = campaigns.publicPage(new PageQuery(0, 1), null);
+        var second =
+                campaigns.publicPage(new PageQuery(Long.parseLong(first.nextCursor()), 1), null);
         List<Long> expected =
                 jdbc.queryForList(
                         "SELECT id FROM campaigns WHERE status!='DRAFT' ORDER BY id LIMIT 2",
@@ -242,7 +257,10 @@ class CampaignIT extends MySqlIntegrationTest {
                 FulfillmentMode.LOCAL,
                 null,
                 null,
-                null);
+                null,
+                testStoreId(),
+                "饮品",
+                "到店兑换一次");
     }
 
     private CampaignDtos.DraftRequest edit(String name, int stock) {
@@ -257,7 +275,10 @@ class CampaignIT extends MySqlIntegrationTest {
                 draft.fulfillmentMode(),
                 null,
                 null,
-                null);
+                null,
+                testStoreId(),
+                "饮品",
+                "到店兑换一次");
     }
 
     private HttpClient client() {

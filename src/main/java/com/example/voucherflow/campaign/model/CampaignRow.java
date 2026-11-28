@@ -1,12 +1,22 @@
 package com.example.voucherflow.campaign.model;
 
+import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableId;
+import com.baomidou.mybatisplus.annotation.TableName;
 import java.time.Instant;
 
 /** 活动持久化模型，保存活动规则以及可用、预留、已发放库存。 */
+@TableName("campaigns")
 public class CampaignRow {
+    @TableId(type = IdType.AUTO)
     private Long id;
+
     private String name;
     private String description;
+    private Long storeId;
+    private String redeemableItem;
+    private String usageRules;
+
     // 库存守恒：总库存 = 可用库存 + 预留库存 + 已发放库存。
     private int totalStock;
     private int availableStock;
@@ -23,6 +33,30 @@ public class CampaignRow {
     private long createdBy;
     private Instant createdAt;
     private Instant updatedAt;
+
+    public Long getStoreId() {
+        return storeId;
+    }
+
+    public void setStoreId(Long storeId) {
+        this.storeId = storeId;
+    }
+
+    public String getRedeemableItem() {
+        return redeemableItem;
+    }
+
+    public void setRedeemableItem(String redeemableItem) {
+        this.redeemableItem = redeemableItem;
+    }
+
+    public String getUsageRules() {
+        return usageRules;
+    }
+
+    public void setUsageRules(String usageRules) {
+        this.usageRules = usageRules;
+    }
 
     public Long getId() {
         return id;

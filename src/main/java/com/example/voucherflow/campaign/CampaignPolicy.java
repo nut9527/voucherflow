@@ -1,19 +1,24 @@
 package com.example.voucherflow.campaign;
 
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+
+import org.springframework.stereotype.Component;
+
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.CampaignStatus;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import org.springframework.stereotype.Component;
 
 /** 集中定义活动参数、发布条件和领取阶段的业务规则。 */
 @Component
 public class CampaignPolicy {
     public void validateDraft(CampaignDtos.DraftRequest request) {
+        if (!validStoreTerms(request.storeId(), request.redeemableItem(), request.usageRules())) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请指定门店、兑换商品和使用规则");
+        }
         validateFields(
                 request.name(),
                 request.description(),
@@ -30,6 +35,10 @@ public class CampaignPolicy {
     public void validatePublish(CampaignRow row, boolean supplierEnabled) {
         if (row.getStatus() != CampaignStatus.DRAFT) {
             throw new BusinessException(ErrorCode.INVALID_CAMPAIGN_STATE);
+        }
+        // 历史草稿可能缺少门店和兑换条款，首次发布前必须补齐。
+        if (!validStoreTerms(row.getStoreId(), row.getRedeemableItem(), row.getUsageRules())) {
+            throw new BusinessException(ErrorCode.INVALID_CAMPAIGN_STATE, "请先为草稿补充门店、兑换商品和使用规则");
         }
         validateFields(
                 row.getName(),
@@ -97,6 +106,10 @@ public class CampaignPolicy {
                         || !validText(contract, 64))) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "供应商履约需要完整的供应商、商品和协议版本");
         }
+    }
+
+    private boolean validStoreTerms(Long storeId, String item, String rules) {
+        return storeId != null && storeId > 0 && validText(item, 128) && validText(rules, 1000);
     }
 
     private boolean validText(String value, int limit) {

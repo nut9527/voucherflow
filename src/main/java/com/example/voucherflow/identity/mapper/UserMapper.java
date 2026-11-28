@@ -1,14 +1,16 @@
 package com.example.voucherflow.identity.mapper;
 
+import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.example.voucherflow.identity.model.UserRow;
 import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
-import org.apache.ibatis.annotations.Param;
 
-/** 按账号查询或新增用户，具体 SQL 定义在同名 XML 映射中。 */
+/** 按规范化账号查询用户，新增用户时回填数据库生成的主键。 */
 @Mapper
-public interface UserMapper {
-    Optional<UserRow> findByUsername(@Param("username") String username);
-
-    void insert(UserRow user);
+public interface UserMapper extends BaseMapper<UserRow> {
+    default Optional<UserRow> findByUsername(String username) {
+        var query = Wrappers.<UserRow>lambdaQuery().eq(UserRow::getUsername, username);
+        return Optional.ofNullable(selectOne(query));
+    }
 }

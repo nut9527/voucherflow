@@ -50,6 +50,8 @@ docker compose --env-file .env -f compose.yaml -f deploy/compose.container.yaml 
 
 ## 对账与修复
 
+有顾客反馈未到账时，运营可用 `GET /api/admin/fulfillments/{id}/timeline` 按订单查看发布、消费、供应商尝试、回执和出券时间。批量查积压用 `GET /api/admin/fulfillments/overdue?ageSeconds=300`，可加 `campaignId` 缩小范围，按 `nextAction` 进入对账、修复预览或人工核查。[运营接口](api.md)
+
 先核对活动本地账本，再创建持久对账任务。扫描冻结订单 ID 上界，按批记录差异；持续业务期间需要复扫，最终核对前停止新增申请并等待在途事务结束。
 
 修复先调用 `repair-preview`，再提交 `expectedRevision`、固定 `commandId` 和原因。版本冲突需重新取证；重复命令返回原审计回执。矛盾回执与终态冲突进入 `REVIEW_ONLY`，不覆盖已有事实。
@@ -82,3 +84,5 @@ Flyway 已应用迁移不可修改。业务证据与消息数据不随停机清�
 死信导出不移动消费位点。单个归档为 1–1000 条；重放校验摘要、协议、消费组和七天窗口，保留原 eventId。超窗事件先对账。
 
 性能入口为 `measure-detail.ps1`、`measure-claim.ps1`，结果位于 `.local/perf`。详情采样记录缓存回源增量；领取采样保留响应丢失、结果未知及未启动输入，随后补查订单和账本。`collect-diagnostics.ps1` 收集健康探针、容器资源及指定 JVM 的诊断信息。
+
+本地抢券对照实验记录 HTTP、MySQL 事务和库存流水。供应商实验用 k6 固定速率进单，由独立观察器跟踪终态和故障恢复。两者的计时终点分别是领取响应与平台出券。[本地抢券复现](../perf/local-claim.md) · [供应商故障与压测](../perf/supplier-load.md)

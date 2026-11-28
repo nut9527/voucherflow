@@ -9,11 +9,57 @@ public class VoucherRow {
     private long campaignId;
     private long userId;
     private String campaignName;
+    private Long storeId;
+    private String storeName;
+    private String redemptionCode;
+    private String redeemableItem;
+    private String usageRules;
+
     private VoucherStatus status;
     private Instant issuedAt;
     private Instant expiresAt;
     private Instant usedAt;
     private String supplierVoucherRef;
+
+    public Long getStoreId() {
+        return storeId;
+    }
+
+    public void setStoreId(Long storeId) {
+        this.storeId = storeId;
+    }
+
+    public String getStoreName() {
+        return storeName;
+    }
+
+    public void setStoreName(String storeName) {
+        this.storeName = storeName;
+    }
+
+    public String getRedemptionCode() {
+        return redemptionCode;
+    }
+
+    public void setRedemptionCode(String redemptionCode) {
+        this.redemptionCode = redemptionCode;
+    }
+
+    public String getRedeemableItem() {
+        return redeemableItem;
+    }
+
+    public void setRedeemableItem(String redeemableItem) {
+        this.redeemableItem = redeemableItem;
+    }
+
+    public String getUsageRules() {
+        return usageRules;
+    }
+
+    public void setUsageRules(String usageRules) {
+        this.usageRules = usageRules;
+    }
 
     public Long getId() {
         return id;

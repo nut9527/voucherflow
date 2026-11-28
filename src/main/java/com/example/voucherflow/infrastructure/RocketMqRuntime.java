@@ -1,10 +1,5 @@
 package com.example.voucherflow.infrastructure;
 
-import com.example.voucherflow.outbox.MessagingProperties;
-import com.example.voucherflow.outbox.OutboxDispatcher;
-import com.example.voucherflow.outbox.OutboxLeaseService;
-import com.example.voucherflow.outbox.RocketMqConsumerLoop;
-import com.example.voucherflow.outbox.RocketMqEventSender;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
@@ -13,11 +8,18 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+
 import org.apache.rocketmq.client.apis.consumer.SimpleConsumer;
 import org.apache.rocketmq.client.apis.message.MessageView;
 import org.apache.rocketmq.client.apis.producer.Producer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import com.example.voucherflow.outbox.MessagingProperties;
+import com.example.voucherflow.outbox.OutboxDispatcher;
+import com.example.voucherflow.outbox.OutboxLeaseService;
+import com.example.voucherflow.outbox.RocketMqConsumerLoop;
+import com.example.voucherflow.outbox.RocketMqEventSender;
 
 /** 管理消息连接、发送与消费调度、过期租约回收以及客户端停机流程。 */
 public class RocketMqRuntime implements AutoCloseable {
@@ -28,9 +30,8 @@ public class RocketMqRuntime implements AutoCloseable {
     private final Consumer<MessageView> fulfillmentHandler;
     private final Consumer<MessageView> notificationHandler;
     private final com.example.voucherflow.common.ExecutionProbe probe;
-    private final ScheduledExecutorService scheduler =
-            Executors.newScheduledThreadPool(
-                    5, Thread.ofPlatform().name("message-maintenance-", 0).factory());
+    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(
+            5, Thread.ofPlatform().name("message-maintenance-", 0).factory());
     private final List<ExecutorService> pools;
     private final Object lifecycle = new Object();
     private volatile Session session;
@@ -49,11 +50,10 @@ public class RocketMqRuntime implements AutoCloseable {
         this.fulfillmentHandler = fulfillmentHandler;
         this.notificationHandler = notificationHandler;
         this.probe = probe;
-        pools =
-                List.of(
-                        pool(properties.sendThreads(), "outbox-send-"),
-                        pool(properties.consumerThreads(), "fulfillment-consume-"),
-                        pool(properties.consumerThreads(), "notification-consume-"));
+        pools = List.of(
+                pool(properties.sendThreads(), "outbox-send-"),
+                pool(properties.consumerThreads(), "fulfillment-consume-"),
+                pool(properties.consumerThreads(), "notification-consume-"));
     }
 
     // 发送、履约消费与通知消费分别使用有界线程池，隔离各自的处理容量。
@@ -106,7 +106,7 @@ public class RocketMqRuntime implements AutoCloseable {
                 () -> {
                     var current = session;
                     if (properties.publishingEnabled() && current != null && ready()) {
-                        current.dispatcher().tick();
+                        current.dispatcher().drain();
                     }
                 },
                 1,
@@ -121,26 +121,23 @@ public class RocketMqRuntime implements AutoCloseable {
         }
         try {
             var clients = factory.connect();
-            var fulfillment =
-                    new RocketMqConsumerLoop(
-                            "vf_fulfillment_worker",
-                            clients.fulfillment(),
-                            fulfillmentHandler,
-                            pools.get(1),
-                            properties.consumerThreads(),
-                            properties.invisibleDuration(),
-                            probe);
-            var notifications =
-                    new RocketMqConsumerLoop(
-                            "vf_notification_worker",
-                            clients.notifications(),
-                            notificationHandler,
-                            pools.get(2),
-                            properties.consumerThreads(),
-                            properties.invisibleDuration());
-            var dispatcher =
-                    new OutboxDispatcher(
-                            leases, clients.sender(), pools.getFirst(), properties.sendThreads());
+            var fulfillment = new RocketMqConsumerLoop(
+                    "vf_fulfillment_worker",
+                    clients.fulfillment(),
+                    fulfillmentHandler,
+                    pools.get(1),
+                    properties.consumerThreads(),
+                    properties.invisibleDuration(),
+                    probe);
+            var notifications = new RocketMqConsumerLoop(
+                    "vf_notification_worker",
+                    clients.notifications(),
+                    notificationHandler,
+                    pools.get(2),
+                    properties.consumerThreads(),
+                    properties.invisibleDuration());
+            var dispatcher = new OutboxDispatcher(
+                    leases, clients.sender(), pools.getFirst(), properties.sendThreads());
             synchronized (lifecycle) {
                 if (!stopping) {
                     session = new Session(clients, fulfillment, notifications, dispatcher);
@@ -219,11 +216,13 @@ public class RocketMqRuntime implements AutoCloseable {
             Producer producer,
             SimpleConsumer fulfillment,
             SimpleConsumer notifications,
-            RocketMqEventSender sender) {}
+            RocketMqEventSender sender) {
+    }
 
     private record Session(
             Clients clients,
             RocketMqConsumerLoop fulfillment,
             RocketMqConsumerLoop notifications,
-            OutboxDispatcher dispatcher) {}
+            OutboxDispatcher dispatcher) {
+    }
 }

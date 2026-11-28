@@ -7,8 +7,10 @@ import java.util.HexFormat;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+
 import org.apache.rocketmq.client.apis.message.MessageView;
 import org.springframework.stereotype.Component;
+
 import tools.jackson.databind.ObjectMapper;
 
 /** 解析并校验事件信封，统一消息路由和消费去重所用的内容摘要。 */
@@ -50,8 +52,7 @@ public class EventCodec {
         if (!tree.isObject() || tree.size() != 8) {
             throw new IllegalArgumentException("Invalid event envelope");
         }
-        for (String field :
-                Set.of("eventId", "eventType", "aggregateType", "aggregateId", "occurredAt")) {
+        for (String field : Set.of("eventId", "eventType", "aggregateType", "aggregateId", "occurredAt")) {
             if (!tree.path(field).isString()) {
                 throw new IllegalArgumentException("Invalid event field type");
             }
@@ -100,13 +101,12 @@ public class EventCodec {
         UUID.fromString(event.eventId());
         route(event.eventType());
         var data = event.data();
-        var expected =
-                switch (event.eventType()) {
-                    case "VoucherIssued.v1" -> Set.of("userId", "orderId", "voucherId");
-                    case "FulfillmentRequested.v1" -> Set.of("userId", "orderId", "campaignId");
-                    case "FulfillmentFailed.v1" -> Set.of("userId", "orderId");
-                    default -> throw new IllegalArgumentException("Unsupported event type");
-                };
+        var expected = switch (event.eventType()) {
+            case "VoucherIssued.v1" -> Set.of("userId", "orderId", "voucherId");
+            case "FulfillmentRequested.v1" -> Set.of("userId", "orderId", "campaignId");
+            case "FulfillmentFailed.v1" -> Set.of("userId", "orderId");
+            default -> throw new IllegalArgumentException("Unsupported event type");
+        };
         if (!data.keySet().equals(expected)) {
             throw new IllegalArgumentException("Invalid event data");
         }
@@ -132,12 +132,13 @@ public class EventCodec {
     public static Route route(String type) {
         return switch (type) {
             case "FulfillmentRequested.v1" ->
-                    new Route(FULFILLMENT_TOPIC, "FulfillmentRequestedV1");
+                new Route(FULFILLMENT_TOPIC, "FulfillmentRequestedV1");
             case "VoucherIssued.v1" -> new Route(NOTIFICATION_TOPIC, "VoucherIssuedV1");
             case "FulfillmentFailed.v1" -> new Route(NOTIFICATION_TOPIC, "FulfillmentFailedV1");
             default -> throw new IllegalArgumentException("Unsupported event type");
         };
     }
 
-    public record Route(String topic, String tag) {}
+    public record Route(String topic, String tag) {
+    }
 }

@@ -1,20 +1,40 @@
 package com.example.voucherflow.issuance;
 
+import com.example.voucherflow.common.ApiResponse;
+import com.example.voucherflow.common.PageQuery;
+import com.example.voucherflow.common.PageResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import com.example.voucherflow.common.ApiResponse;
-
-/** 提供管理员按订单查询履约详情的接口。 */
+/** 供管理员筛选超时履约订单，查看单笔订单的详情与时间线。 */
 @RestController
 @RequestMapping("/api/admin/fulfillments")
 public class AdminFulfillmentController {
     private final FulfillmentQueryService service;
+    private final FulfillmentOperationsQuery operations;
 
-    public AdminFulfillmentController(FulfillmentQueryService service) {
+    public AdminFulfillmentController(
+            FulfillmentQueryService service, FulfillmentOperationsQuery operations) {
         this.service = service;
+        this.operations = operations;
+    }
+
+    @GetMapping("/overdue")
+    public ApiResponse<PageResult<FulfillmentOperationsQuery.Summary>> overdue(
+            @RequestParam(required = false) Long campaignId,
+            @RequestParam(defaultValue = "300") long ageSeconds,
+            @RequestParam(defaultValue = "0") long afterId,
+            @RequestParam(defaultValue = "20") int size) {
+        return ApiResponse.ok(
+                operations.overdue(campaignId, ageSeconds, new PageQuery(afterId, size)));
+    }
+
+    @GetMapping("/{id}/timeline")
+    public ApiResponse<FulfillmentOperationsQuery.Timeline> timeline(@PathVariable long id) {
+        return ApiResponse.ok(operations.timeline(id));
     }
 
     @GetMapping("/{id}")

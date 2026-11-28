@@ -2,11 +2,18 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.voucherflow.inventory.mapper.InventoryMapper">
 
-    <!-- 在一次更新中校验活动状态、领取窗口与余量，原子地把可用库存转为预留。 -->
-    <update id="reserve">
-        UPDATE campaigns SET available_stock=available_stock-1,reserved_stock=reserved_stock+1,updated_at=UTC_TIMESTAMP(3)
+    <!-- 两种发券模式在更新库存时共同校验活动状态、领取窗口与余量。 -->
+    <sql id="claimable">
         WHERE id=#{campaignId} AND status='ACTIVE' AND start_at&lt;=UTC_TIMESTAMP(3)
             AND end_at&gt;UTC_TIMESTAMP(3) AND available_stock&gt;0
+    </sql>
+    <update id="reserve">
+        UPDATE campaigns SET available_stock=available_stock-1,reserved_stock=reserved_stock+1,updated_at=UTC_TIMESTAMP(3)
+        <include refid="claimable"/>
+    </update>
+    <update id="issueLocal">
+        UPDATE campaigns SET available_stock=available_stock-1,issued_stock=issued_stock+1,updated_at=UTC_TIMESTAMP(3)
+        <include refid="claimable"/>
     </update>
     <!-- 发放成功后把预留转为已发放，与订单终态和库存流水同事务提交。 -->
     <update id="confirm">

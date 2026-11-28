@@ -1,7 +1,8 @@
 package com.example.voucherflow.protection;
 
-import com.example.voucherflow.identity.CurrentUser;
 import org.springframework.stereotype.Service;
+
+import com.example.voucherflow.identity.CurrentUser;
 
 /** 在领取业务执行前，依次检查用户在当前活动的请求额度与活动总额度。 */
 @Service

@@ -2,6 +2,7 @@ package com.example.voucherflow.reconciliation;
 
 import java.time.Instant;
 import java.util.List;
+
 import org.springframework.stereotype.Component;
 
 /** 根据查单前后版本、本地账目和供应商状态判定差异及允许的修复操作。 */
@@ -22,7 +23,8 @@ public class DifferenceClassifier {
         }
     }
 
-    public record Classification(String type, String state, List<RepairOperation> operations) {}
+    public record Classification(String type, String state, List<RepairOperation> operations) {
+    }
 
     /** 返回差异与允许动作；结果为空表示本次观察未发现差异。 */
     public Classification classify(
@@ -31,8 +33,10 @@ public class DifferenceClassifier {
         if (before.revision() != after.revision())
             return result("AWAITING_CONFIRMATION", "NEEDS_RECHECK");
         // 账目不平或终态证据矛盾时标记 REVIEW_ONLY，不授予单笔确认、释放等修复动作。
-        if (!accountingValid) return result("LOCAL_ACCOUNTING_BROKEN", "REVIEW_ONLY");
-        if (remote.equals("CONFLICT")) return result("TERMINAL_CONFLICT", "REVIEW_ONLY");
+        if (!accountingValid)
+            return result("LOCAL_ACCOUNTING_BROKEN", "REVIEW_ONLY");
+        if (remote.equals("CONFLICT"))
+            return result("TERMINAL_CONFLICT", "REVIEW_ONLY");
         if ((remote.equals("SUCCEEDED") && after.status().equals("FAILED"))
                 || (remote.equals("REJECTED") && after.status().equals("FULFILLED"))) {
             return result("TERMINAL_CONFLICT", "REVIEW_ONLY");
@@ -53,7 +57,8 @@ public class DifferenceClassifier {
                 && !remote.equals("SUCCEEDED")
                 && !remote.equals("REJECTED"))
             return result("AWAITING_CONFIRMATION", "NEEDS_RECHECK");
-        if (after.terminal()) return null;
+        if (after.terminal())
+            return null;
         // OPEN 表示当前存在可执行动作；这里仅补一次查单机会。其余未决订单保持 OBSERVING。
         if (after.jobState().equals("PAUSED") && after.manualQueryGrantedTotal() < 3)
             return result("AWAITING_CONFIRMATION", "OPEN", RepairOperation.REQUERY);

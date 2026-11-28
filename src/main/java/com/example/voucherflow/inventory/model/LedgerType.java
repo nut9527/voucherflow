@@ -5,6 +5,7 @@ public enum LedgerType {
     RESERVE(-1, 1, 0),
     CONFIRM(0, -1, 1),
     RELEASE(1, -1, 0);
+
     private final int deltaAvailable;
     private final int deltaReserved;
     private final int deltaIssued;

@@ -1,15 +1,5 @@
 package com.example.voucherflow.issuance;
 
-import java.util.UUID;
-
-import org.springframework.dao.DataAccessException;
-import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.dao.DuplicateKeyException;
-import org.springframework.dao.PessimisticLockingFailureException;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.TransactionSystemException;
-import org.springframework.transaction.support.TransactionTemplate;
-
 import com.example.voucherflow.campaign.mapper.CampaignMapper;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
@@ -28,8 +18,16 @@ import com.example.voucherflow.issuance.model.OrderRow;
 import com.example.voucherflow.issuance.model.OrderView;
 import com.example.voucherflow.outbox.MessagingProperties;
 import com.example.voucherflow.outbox.OutboxEventService;
+import java.util.UUID;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.support.TransactionTemplate;
 
-/** 编排领取、库存预留和履约启动，同一活动下同一用户始终复用已有订单。 */
+/** 同一用户重复领取同一活动时返回原单。本地券在领取事务中签发，供应商订单先预留库存。 */
 @Service
 public class ClaimService {
     private final CurrentUser currentUser;
@@ -84,7 +82,9 @@ public class ClaimService {
                 return orders.findByCampaignAndUser(campaignId, userId)
                         .map(this::replay)
                         .orElseThrow(
-                                () -> new BusinessException(inventory.reservationFailure(campaignId)));
+                                () ->
+                                        new BusinessException(
+                                                inventory.reservationFailure(campaignId)));
             } catch (DataAccessResourceFailureException | TransactionSystemException ex) {
                 // 连接或提交失败时事务可能已经落库，先回查而不直接判为领取失败。
                 return replayUnknown(campaignId, userId);
@@ -106,9 +106,10 @@ public class ClaimService {
 
     private FulfillmentDtos.ClaimResult create(long campaignId, long userId) {
         // 活动行锁串行化库存变更，取得锁后再次检查并发请求是否已经创建订单。
-        var campaign = campaigns
-                .lockById(campaignId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        var campaign =
+                campaigns
+                        .lockById(campaignId)
+                        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         var existing = orders.findByCampaignAndUser(campaignId, userId);
         if (existing.isPresent()) {
             return replay(existing.get());
@@ -125,7 +126,12 @@ public class ClaimService {
                                 .equals(campaign.getContractVersion()))) {
             throw new BusinessException(ErrorCode.SYSTEM_BUSY);
         }
-        inventory.reserveInCurrentTransaction(campaignId);
+        boolean local = campaign.getFulfillmentMode() == FulfillmentMode.LOCAL;
+        if (local) {
+            inventory.issueLocalInCurrentTransaction(campaignId);
+        } else {
+            inventory.reserveInCurrentTransaction(campaignId);
+        }
         var order = new OrderRow();
         order.setRequestNo(UUID.randomUUID().toString());
         order.setCampaignId(campaignId);
@@ -144,8 +150,8 @@ public class ClaimService {
                     supplier.now().plusSeconds(fulfillment.getIdempotencySeconds() - 10));
         }
         orders.insert(order);
-        inventory.appendReserveInCurrentTransaction(campaignId, order.getId());
-        if (campaign.getFulfillmentMode() == FulfillmentMode.SUPPLIER) {
+        if (!local) {
+            inventory.appendReserveInCurrentTransaction(campaignId, order.getId());
             // 订单、预留流水与履约请求事件共同提交，后续由消息链路登记持久任务。
             outbox.appendInCurrentTransaction(events.fulfillmentRequested(order, supplier.now()));
             return new FulfillmentDtos.ClaimResult(
@@ -155,8 +161,9 @@ public class ClaimService {
                     null,
                     false);
         }
-        // 本地模式在领取事务中直接确认库存并生成券。
-        var result = finalizer.confirmLocalInCurrentTransaction(campaignId, order.getId());
+        // 券、订单终态和发券事件随领取事务一起提交。
+        inventory.recordLocalIssueInCurrentTransaction(campaignId, order.getId());
+        var result = finalizer.issueLocalVoucherInCurrentTransaction(order);
         return new FulfillmentDtos.ClaimResult(
                 Long.toString(result.orderId()),
                 Long.toString(campaignId),

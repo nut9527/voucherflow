@@ -2,15 +2,23 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.voucherflow.redemption.mapper.VoucherMapper">
 
-    <sql id="view">SELECT v.*,c.name AS campaign_name FROM user_vouchers v JOIN campaigns c ON c.id=v.campaign_id</sql>
-    <!-- 券随订单履约成功创建，供应商模式额外保存外部券引用。 -->
+    <sql id="view">
+        SELECT v.*,c.name AS campaign_name,c.redeemable_item,c.usage_rules,s.name AS store_name
+        FROM user_vouchers v JOIN campaigns c ON c.id=v.campaign_id LEFT JOIN stores s ON s.id=v.store_id
+    </sql>
+    <!-- 门店券签发时继承活动门店并生成独立随机码，未绑定门店的历史活动继续签发通用券。 -->
     <insert id="insert" useGeneratedKeys="true" keyProperty="id">
-        INSERT INTO user_vouchers(order_id,campaign_id,user_id,status,issued_at,expires_at,supplier_voucher_ref)
-        VALUES(#{orderId},#{campaignId},#{userId},'UNUSED',UTC_TIMESTAMP(3),#{expiresAt},#{supplierVoucherRef})
+        INSERT INTO user_vouchers(order_id,campaign_id,user_id,status,issued_at,expires_at,supplier_voucher_ref,store_id,redemption_code)
+        SELECT #{orderId},id,#{userId},'UNUSED',UTC_TIMESTAMP(3),#{expiresAt},#{supplierVoucherRef},store_id,
+               IF(store_id IS NULL,NULL,LOWER(HEX(RANDOM_BYTES(16))))
+        FROM campaigns WHERE id=#{campaignId}
     </insert>
     <!-- 核销前取得券行锁，让并发请求按顺序读取并更新同一张券。 -->
     <select id="lockById" resultType="com.example.voucherflow.redemption.model.VoucherRow">
         SELECT * FROM user_vouchers WHERE id=#{id} FOR UPDATE
+    </select>
+    <select id="lockByCode" resultType="com.example.voucherflow.redemption.model.VoucherRow">
+        SELECT * FROM user_vouchers WHERE redemption_code=#{code} FOR UPDATE
     </select>
     <select id="findById" resultType="com.example.voucherflow.redemption.model.VoucherRow">
         <include refid="view"/> WHERE v.id=#{id}

@@ -14,4 +14,18 @@ import org.springframework.test.context.ActiveProfiles;
 public abstract class MySqlIntegrationTest {
     @LocalServerPort protected int port;
     @Autowired protected JdbcTemplate jdbc;
+    private Long storeId;
+
+    protected long testStoreId() {
+        if (storeId == null) {
+            storeId =
+                    new org.springframework.jdbc.core.simple.SimpleJdbcInsert(jdbc)
+                            .withTableName("stores")
+                            .usingColumns("name")
+                            .usingGeneratedKeyColumns("id")
+                            .executeAndReturnKey(java.util.Map.of("name", "测试门店"))
+                            .longValue();
+        }
+        return storeId;
+    }
 }

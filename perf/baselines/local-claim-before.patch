@@ -1,0 +1,139 @@
+diff --git a/src/main/java/com/example/voucherflow/issuance/ClaimService.java b/src/main/java/com/example/voucherflow/issuance/ClaimService.java
+--- a/src/main/java/com/example/voucherflow/issuance/ClaimService.java
++++ b/src/main/java/com/example/voucherflow/issuance/ClaimService.java
+@@ -126,12 +126,7 @@
+                                 .equals(campaign.getContractVersion()))) {
+             throw new BusinessException(ErrorCode.SYSTEM_BUSY);
+         }
+-        boolean local = campaign.getFulfillmentMode() == FulfillmentMode.LOCAL;
+-        if (local) {
+-            inventory.issueLocalInCurrentTransaction(campaignId);
+-        } else {
+-            inventory.reserveInCurrentTransaction(campaignId);
+-        }
++        inventory.reserveInCurrentTransaction(campaignId);
+         var order = new OrderRow();
+         order.setRequestNo(UUID.randomUUID().toString());
+         order.setCampaignId(campaignId);
+@@ -150,8 +145,8 @@
+                     supplier.now().plusSeconds(fulfillment.getIdempotencySeconds() - 10));
+         }
+         orders.insert(order);
+-        if (!local) {
+-            inventory.appendReserveInCurrentTransaction(campaignId, order.getId());
++        inventory.appendReserveInCurrentTransaction(campaignId, order.getId());
++        if (campaign.getFulfillmentMode() == FulfillmentMode.SUPPLIER) {
+             // 订单、预留流水与履约请求事件共同提交，后续由消息链路登记持久任务。
+             outbox.appendInCurrentTransaction(events.fulfillmentRequested(order, supplier.now()));
+             return new FulfillmentDtos.ClaimResult(
+@@ -162,8 +157,7 @@
+                     false);
+         }
+         // 券、订单终态和发券事件随领取事务一起提交。
+-        inventory.recordLocalIssueInCurrentTransaction(campaignId, order.getId());
+-        var result = finalizer.issueLocalVoucherInCurrentTransaction(order);
++        var result = finalizer.confirmLocalInCurrentTransaction(campaignId, order.getId());
+         return new FulfillmentDtos.ClaimResult(
+                 Long.toString(result.orderId()),
+                 Long.toString(campaignId),
+diff --git a/src/main/java/com/example/voucherflow/fulfillment/FulfillmentFinalizer.java b/src/main/java/com/example/voucherflow/fulfillment/FulfillmentFinalizer.java
+--- a/src/main/java/com/example/voucherflow/fulfillment/FulfillmentFinalizer.java
++++ b/src/main/java/com/example/voucherflow/fulfillment/FulfillmentFinalizer.java
+@@ -1,6 +1,7 @@
+ package com.example.voucherflow.fulfillment;
+ 
+ import com.example.voucherflow.campaign.mapper.CampaignMapper;
++import com.example.voucherflow.campaign.model.FulfillmentMode;
+ import com.example.voucherflow.common.BusinessException;
+ import com.example.voucherflow.common.ErrorCode;
+ import com.example.voucherflow.inventory.InventoryService;
+@@ -46,12 +47,25 @@
+         this.receipts = receipts;
+     }
+ 
+-    /** 领取事务已锁定活动并插入订单，直接使用本次插入取得的订单号。 */
++    /** 本地发放复用领取事务，重复确认返回已生成的券。 */
+     @Transactional(propagation = Propagation.MANDATORY)
+-    public FinalizationResult issueLocalVoucherInCurrentTransaction(OrderRow order) {
++    public FinalizationResult confirmLocalInCurrentTransaction(long campaignId, long orderId) {
++        campaigns.lockById(campaignId).orElseThrow();
++        var order = orders.lockById(orderId).orElseThrow();
++        if (order.getCampaignId() != campaignId
++                || order.getFulfillmentMode() != FulfillmentMode.LOCAL) {
++            throw new IllegalStateException("Order is not a local fulfillment for this campaign");
++        }
++        if (order.getStatus() == FulfillmentStatus.FULFILLED) {
++            long voucherId = vouchers.findByOrderId(orderId).orElseThrow().getId();
++            return new FinalizationResult(orderId, order.getStatus(), voucherId, true);
++        }
++        if (order.getStatus().isTerminal()) {
++            throw new IllegalStateException("Cannot confirm a failed order");
++        }
++        inventory.confirmInCurrentTransaction(order.getCampaignId(), order.getId());
+         var voucher = issueVoucher(order, null);
+-        return new FinalizationResult(
+-                order.getId(), FulfillmentStatus.FULFILLED, voucher.getId(), false);
++        return new FinalizationResult(orderId, FulfillmentStatus.FULFILLED, voucher.getId(), false);
+     }
+ 
+     /** 修复命令在自身事务中应用专属查询证据，并核对请求携带的订单版本。 */
+diff --git a/src/main/java/com/example/voucherflow/inventory/InventoryService.java b/src/main/java/com/example/voucherflow/inventory/InventoryService.java
+--- a/src/main/java/com/example/voucherflow/inventory/InventoryService.java
++++ b/src/main/java/com/example/voucherflow/inventory/InventoryService.java
+@@ -50,19 +50,6 @@
+         ledger.insert(orderId, campaignId, LedgerType.RESERVE);
+     }
+ 
+-    /** 本地券在领取事务内签发，一次更新即可将可用库存转为已发库存。 */
+-    public void issueLocalInCurrentTransaction(long campaignId) {
+-        if (inventory.issueLocal(campaignId) != 1) {
+-            throw new ReservationNotAcquiredException();
+-        }
+-    }
+-
+-    /** 对账按订单分别核对预留与确认流水，合并库存更新后仍需各记一笔。 */
+-    public void recordLocalIssueInCurrentTransaction(long campaignId, long orderId) {
+-        ledger.insert(orderId, campaignId, LedgerType.RESERVE);
+-        ledger.insert(orderId, campaignId, LedgerType.CONFIRM);
+-    }
+-
+     /** 将预留转为已发放，并在当前事务中记录确认流水。 */
+     public void confirmInCurrentTransaction(long campaignId, long orderId) {
+         requireOne(inventory.confirm(campaignId));
+diff --git a/src/main/java/com/example/voucherflow/inventory/mapper/InventoryMapper.java b/src/main/java/com/example/voucherflow/inventory/mapper/InventoryMapper.java
+--- a/src/main/java/com/example/voucherflow/inventory/mapper/InventoryMapper.java
++++ b/src/main/java/com/example/voucherflow/inventory/mapper/InventoryMapper.java
+@@ -11,8 +11,6 @@
+ @Mapper
+ public interface InventoryMapper {
+     int reserve(long campaignId);
+-
+-    int issueLocal(long campaignId);
+ 
+     int confirm(long campaignId);
+ 
+diff --git a/src/main/resources/mapper/inventory/InventoryMapper.xml b/src/main/resources/mapper/inventory/InventoryMapper.xml
+--- a/src/main/resources/mapper/inventory/InventoryMapper.xml
++++ b/src/main/resources/mapper/inventory/InventoryMapper.xml
+@@ -2,18 +2,11 @@
+ <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+ <mapper namespace="com.example.voucherflow.inventory.mapper.InventoryMapper">
+ 
+-    <!-- 两种发券模式在更新库存时共同校验活动状态、领取窗口与余量。 -->
+-    <sql id="claimable">
++    <!-- 在一次更新中校验活动状态、领取窗口与余量，原子地把可用库存转为预留。 -->
++    <update id="reserve">
++        UPDATE campaigns SET available_stock=available_stock-1,reserved_stock=reserved_stock+1,updated_at=UTC_TIMESTAMP(3)
+         WHERE id=#{campaignId} AND status='ACTIVE' AND start_at&lt;=UTC_TIMESTAMP(3)
+             AND end_at&gt;UTC_TIMESTAMP(3) AND available_stock&gt;0
+-    </sql>
+-    <update id="reserve">
+-        UPDATE campaigns SET available_stock=available_stock-1,reserved_stock=reserved_stock+1,updated_at=UTC_TIMESTAMP(3)
+-        <include refid="claimable"/>
+-    </update>
+-    <update id="issueLocal">
+-        UPDATE campaigns SET available_stock=available_stock-1,issued_stock=issued_stock+1,updated_at=UTC_TIMESTAMP(3)
+-        <include refid="claimable"/>
+     </update>
+     <!-- 发放成功后把预留转为已发放，与订单终态和库存流水同事务提交。 -->
+     <update id="confirm">

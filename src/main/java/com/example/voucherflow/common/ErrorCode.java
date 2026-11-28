@@ -8,6 +8,7 @@ public enum ErrorCode {
     UNAUTHENTICATED(HttpStatus.UNAUTHORIZED, "请先登录"),
     BAD_CREDENTIALS(HttpStatus.UNAUTHORIZED, "用户名或密码错误"),
     FORBIDDEN(HttpStatus.FORBIDDEN, "没有操作权限"),
+    USERNAME_TAKEN(HttpStatus.CONFLICT, "用户名已存在"),
     CSRF_INVALID(HttpStatus.FORBIDDEN, "请求凭证已失效，请刷新后重试"),
     NOT_FOUND(HttpStatus.NOT_FOUND, "资源不存在"),
     METHOD_NOT_ALLOWED(HttpStatus.METHOD_NOT_ALLOWED, "请求方法不受支持"),

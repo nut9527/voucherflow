@@ -1,5 +1,12 @@
 package com.example.voucherflow.reconciliation;
 
+import java.util.List;
+import java.util.Optional;
+
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.fulfillment.FulfillmentFinalizer;
@@ -12,11 +19,6 @@ import com.example.voucherflow.outbox.OutboxReplayService;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RepairPreview;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RepairReceipt;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RepairRequest;
-import java.util.List;
-import java.util.Optional;
-import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /** 执行修复预览与幂等修复命令，通过新证据和订单版本约束终态变更。 */
 @Service
@@ -83,7 +85,8 @@ public class RepairService {
             boolean consistent = local.inspect(before.campaignId()).consistent();
             after = store.order(before.id());
             var result = classifier.classify(before, remote, after, consistent);
-            if (result != null) allowed = result.operations();
+            if (result != null)
+                allowed = result.operations();
         }
         if (diff.state().equals("RESOLVED") || diff.state().equals("REVIEW_ONLY"))
             allowed = List.of();
@@ -104,10 +107,10 @@ public class RepairService {
         long operator = user.requireAdminId();
         var diff = store.diff(id, false);
         long orderId = Long.parseLong(diff.orderId());
-        var fingerprint =
-                fingerprints.calculate(id, orderId, diff.targetEventId(), operator, request);
+        var fingerprint = fingerprints.calculate(id, orderId, diff.targetEventId(), operator, request);
         var previous = previous(request.commandId().toString(), fingerprint);
-        if (previous.isPresent()) return previous.get();
+        if (previous.isPresent())
+            return previous.get();
         ReceiptEvidence evidence = null;
         if (request.operation() == RepairOperation.CONFIRM
                 || request.operation() == RepairOperation.RELEASE) {
@@ -116,8 +119,7 @@ public class RepairService {
             // 确认或释放必须重新向供应商取证，不能直接使用先前预览的结果。
             evidence = supplier.queryForRepair(orderId);
             // 专用回执已独立存为 HELD_FOR_COMMAND，后台扫描不会抢先应用；真正改订单要等下方持锁事务。
-            String required =
-                    request.operation() == RepairOperation.CONFIRM ? "SUCCEEDED" : "REJECTED";
+            String required = request.operation() == RepairOperation.CONFIRM ? "SUCCEEDED" : "REJECTED";
             if (!required.equals(evidence.status()))
                 throw new BusinessException(ErrorCode.REPAIR_NOT_ALLOWED);
         }
@@ -135,7 +137,8 @@ public class RepairService {
                             throw new BusinessException(ErrorCode.REPAIR_NOT_ALLOWED);
                         // 等锁期间同一命令可能已经成功，先重放回执；只有新命令才要求订单仍匹配预览版本。
                         var existing = previous(request.commandId().toString(), fingerprint);
-                        if (existing.isPresent()) return existing.get();
+                        if (existing.isPresent())
+                            return existing.get();
                         if (order.revision() != request.expectedRevision())
                             throw new BusinessException(ErrorCode.REVISION_CONFLICT);
                         if (locked.state().equals("REVIEW_ONLY")
@@ -149,12 +152,11 @@ public class RepairService {
                             case CONFIRM, RELEASE -> {
                                 if (order.terminal() || locked.targetEventId() != null)
                                     throw new BusinessException(ErrorCode.REPAIR_NOT_ALLOWED);
-                                var result =
-                                        finalizer.applyReceiptInCurrentTransaction(
-                                                orderId,
-                                                fresh.receiptId(),
-                                                request.commandId().toString(),
-                                                request.expectedRevision());
+                                var result = finalizer.applyReceiptInCurrentTransaction(
+                                        orderId,
+                                        fresh.receiptId(),
+                                        request.commandId().toString(),
+                                        request.expectedRevision());
                                 if (!store.order(orderId).terminal())
                                     throw new BusinessException(ErrorCode.REPAIR_NOT_ALLOWED);
                                 state = "RESOLVED";
@@ -176,14 +178,13 @@ public class RepairService {
                                         request.commandId().toString());
                             }
                         }
-                        var receipt =
-                                new RepairReceipt(
-                                        request.commandId().toString(),
-                                        Long.toString(id),
-                                        Long.toString(orderId),
-                                        request.operation(),
-                                        store.order(orderId).revision(),
-                                        state);
+                        var receipt = new RepairReceipt(
+                                request.commandId().toString(),
+                                Long.toString(id),
+                                Long.toString(orderId),
+                                request.operation(),
+                                store.order(orderId).revision(),
+                                state);
                         store.completeCommand(receipt);
                         return receipt;
                     });

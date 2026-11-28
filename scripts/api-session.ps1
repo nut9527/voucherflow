@@ -11,7 +11,7 @@ function New-VfApiSession {
     return [pscustomobject]@{ BaseUrl=$base; Session=$session; Headers=@{ $token.data.headerName=$token.data.token } }
 }
 
-# 复用会话发送业务请求，校验 HTTP 状态后提取统一响应中的 data。
+# 按用例给定的状态码校验响应，跨店核销返回的 403 也可作为预期结果。
 function Invoke-VfApi {
     param(
         [Parameter(Mandatory)]$Context,
@@ -26,7 +26,7 @@ function Invoke-VfApi {
         $request.ContentType = 'application/json; charset=utf-8'
         $request.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 10))
     }
-    $response = Invoke-WebRequest @request
+    $response = Invoke-WebRequest @request -SkipHttpErrorCheck
     if ($response.StatusCode -ne $ExpectedStatus) { throw "${Method} ${Path}: expected $ExpectedStatus, got $($response.StatusCode)" }
     return ($response.Content | ConvertFrom-Json).data
 }

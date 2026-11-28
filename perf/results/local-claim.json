@@ -1,0 +1,758 @@
+{
+  "experiment": "LOCAL single-hot-campaign HTTP claim comparison",
+  "measurementDate": "2026-11-28",
+  "environment": {
+    "applicationJdk": "21.0.12",
+    "springBoot": "4.1.2",
+    "flywaySchemaMajor": 10,
+    "dockerEngine": "29.9.2",
+    "dockerLogicalCpus": 24,
+    "dockerMemoryBytes": 16613683200,
+    "mysqlImage": "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902",
+    "redisImage": "redis:7.4.2-alpine",
+    "hikariMaximumPoolSize": 16,
+    "hikariConnectionTimeoutMs": 3000,
+    "mybatisStatementTimeoutSeconds": 5,
+    "campaignAdmissionsPerSecond": 100,
+    "userAdmissionsPerSecond": 2,
+    "brokerPublishing": false
+  },
+  "method": {
+    "target": "POST /api/campaigns/{id}/claim through Spring HTTP, CSRF, JDBC sessions, Redis limiter, MySQL",
+    "layout": "One app and one HTTP load driver in the same test JVM. Each variant gets a fresh MySQL and Redis, one stock unit per scheduled request and a separate campaign in each round. Pre-created sessions are excluded from timing. For primary rounds, first before then after, each using the same interleaved sequence 70/75/30. The 30/s primary rounds still dropped work on baseline, so additional complete 10/s runs used fresh databases and the same 40/s warm-up, first before then after.",
+    "scheduledRatesPerSecond": [
+      70,
+      75,
+      30
+    ],
+    "additionalStableRatePerSecond": 10,
+    "windowSeconds": 40,
+    "repetitionsPerRate": 3,
+    "warmup": {
+      "rate": 40,
+      "seconds": 5
+    },
+    "uniqueAccountsPerVariant": {
+      "primary": 3000,
+      "stable-load": 1000
+    },
+    "maxConcurrentRequests": 128,
+    "httpTimeoutSeconds": 15,
+    "timings": {
+      "successfulP95Ms": "nearest-rank P95 among verified HTTP 201 FULFILLED responses, from scheduled arrival to response; includes generator delay",
+      "issuedPerSecond": "verified HTTP 201 count divided by actual round duration including completion of outstanding requests",
+      "sqlPerCommittedClaim": "MyBatis statement preparations from campaign SELECT FOR UPDATE through successful transaction commit, divided by committed transactions; pre-transaction lookup and session queries excluded",
+      "meanTransactionMs": "mean elapsed time from preparation of the campaign SELECT FOR UPDATE through completion of successful transactions",
+      "innodbRowLockWaitMs": "whole isolated database's delta of Innodb_row_lock_time, summed across waiters"
+    },
+    "accounting": "Each round asserts fulfilled claim responses contain valid order and voucher IDs. Database totals for orders, vouchers, issued stock, RESERVE and CONFIRM rows each equal committed; reserved stock is zero; available stock equals planned minus committed. Non-201 status and transport failures are not successes. 0 in errorStatus means transport failure.",
+    "measuredFixtureLFNormalizedSHA256": "50c82ceee841cc3fa8acbf268ec3b534b0fc02ff6ef59815559a2e462a100e70"
+  },
+  "variants": {
+    "before": {
+      "description": "reserve then confirm via two campaign UPDATEs; finalization also re-reads the locked activity and new order",
+      "businessFileLFNormalizedSHA256": {
+        "src/main/java/com/example/voucherflow/fulfillment/FulfillmentFinalizer.java": "6c66186f76353dc6d45b67566a2e362a4725f58eb3ed11a3fb853ca602029ff5",
+        "src/main/java/com/example/voucherflow/inventory/InventoryService.java": "e0e86b0b685d29a483dd6af7da03fe1a6a5bc9294afe2a8f82543513c0d3af6a",
+        "src/main/java/com/example/voucherflow/inventory/mapper/InventoryMapper.java": "ed4659fd987b15697aaea4a48100ee5c23964e37702950c5254a0dfcb76a5ac7",
+        "src/main/java/com/example/voucherflow/issuance/ClaimService.java": "bad419ffdf1a3322dbfff88ad2ffb35ca8be10f0806dd40264b398b461c95c5d",
+        "src/main/resources/mapper/inventory/InventoryMapper.xml": "85e34981d819725492172554cd4ed4e504c9316be28dc60b2d6ab836e1945573"
+      },
+      "rounds": [
+        {
+          "rate": 70,
+          "seconds": 40,
+          "scheduled": 2800,
+          "issued": 1106,
+          "limited": 0,
+          "dropped": 1664,
+          "errorStatus": {
+            "0": 10,
+            "403": 5,
+            "500": 15
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 5,
+            "500_INTERNAL_ERROR": 15,
+            "IOException": 10
+          },
+          "committed": 1125,
+          "issuedPerSecond": 26.35569356650681,
+          "successfulP95Ms": 6583.004886,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 563.3750075555555,
+          "innodbRowLockWaitMs": 590295,
+          "series": "primary",
+          "repetition": 1,
+          "sent": 1136
+        },
+        {
+          "rate": 75,
+          "seconds": 40,
+          "scheduled": 3000,
+          "issued": 1251,
+          "limited": 0,
+          "dropped": 1741,
+          "errorStatus": {
+            "403": 4,
+            "500": 4
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 4,
+            "500_INTERNAL_ERROR": 4
+          },
+          "committed": 1254,
+          "issuedPerSecond": 29.628495471489334,
+          "successfulP95Ms": 5799.939634,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 507.56893102073366,
+          "innodbRowLockWaitMs": 592747,
+          "series": "primary",
+          "repetition": 1,
+          "sent": 1259
+        },
+        {
+          "rate": 30,
+          "seconds": 40,
+          "scheduled": 1200,
+          "issued": 1082,
+          "limited": 0,
+          "dropped": 105,
+          "errorStatus": {
+            "0": 4,
+            "403": 4,
+            "500": 5
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 4,
+            "500_INTERNAL_ERROR": 5,
+            "IOException": 4
+          },
+          "committed": 1089,
+          "issuedPerSecond": 25.280398639643526,
+          "successfulP95Ms": 6156.1609,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 543.4108971533517,
+          "innodbRowLockWaitMs": 547651,
+          "series": "primary",
+          "repetition": 1,
+          "sent": 1095
+        },
+        {
+          "rate": 70,
+          "seconds": 40,
+          "scheduled": 2800,
+          "issued": 861,
+          "limited": 0,
+          "dropped": 1875,
+          "errorStatus": {
+            "0": 14,
+            "403": 21,
+            "500": 29
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 21,
+            "500_INTERNAL_ERROR": 29,
+            "IOException": 14
+          },
+          "committed": 894,
+          "issuedPerSecond": 20.04823353512451,
+          "successfulP95Ms": 7517.086886,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 723.9521840044742,
+          "innodbRowLockWaitMs": 602542,
+          "series": "primary",
+          "repetition": 2,
+          "sent": 925
+        },
+        {
+          "rate": 75,
+          "seconds": 40,
+          "scheduled": 3000,
+          "issued": 1173,
+          "limited": 0,
+          "dropped": 1813,
+          "errorStatus": {
+            "403": 8,
+            "500": 6
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 8,
+            "500_INTERNAL_ERROR": 6
+          },
+          "committed": 1177,
+          "issuedPerSecond": 27.71922305243829,
+          "successfulP95Ms": 6227.076434,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 543.7801340696686,
+          "innodbRowLockWaitMs": 596074,
+          "series": "primary",
+          "repetition": 2,
+          "sent": 1187
+        },
+        {
+          "rate": 30,
+          "seconds": 40,
+          "scheduled": 1200,
+          "issued": 1029,
+          "limited": 0,
+          "dropped": 141,
+          "errorStatus": {
+            "0": 8,
+            "403": 6,
+            "500": 16
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 6,
+            "500_INTERNAL_ERROR": 14,
+            "500_NON_JSON_RESPONSE": 2,
+            "IOException": 8
+          },
+          "committed": 1044,
+          "issuedPerSecond": 23.289560366975028,
+          "successfulP95Ms": 6891.5758,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 476.0186044061303,
+          "innodbRowLockWaitMs": 452568,
+          "series": "primary",
+          "repetition": 2,
+          "sent": 1059
+        },
+        {
+          "rate": 70,
+          "seconds": 40,
+          "scheduled": 2800,
+          "issued": 1090,
+          "limited": 0,
+          "dropped": 1674,
+          "errorStatus": {
+            "0": 7,
+            "403": 9,
+            "500": 20
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 9,
+            "500_INTERNAL_ERROR": 20,
+            "IOException": 7
+          },
+          "committed": 1104,
+          "issuedPerSecond": 25.181457176121683,
+          "successfulP95Ms": 6344.0916,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 591.8526869565218,
+          "innodbRowLockWaitMs": 608481,
+          "series": "primary",
+          "repetition": 3,
+          "sent": 1126
+        },
+        {
+          "rate": 75,
+          "seconds": 40,
+          "scheduled": 3000,
+          "issued": 1356,
+          "limited": 0,
+          "dropped": 1641,
+          "errorStatus": {
+            "0": 1,
+            "500": 2
+          },
+          "errorKinds": {
+            "500_INTERNAL_ERROR": 2,
+            "IOException": 1
+          },
+          "committed": 1358,
+          "issuedPerSecond": 32.106488148026045,
+          "successfulP95Ms": 5270.673567,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 468.19810007363765,
+          "innodbRowLockWaitMs": 591987,
+          "series": "primary",
+          "repetition": 3,
+          "sent": 1359
+        },
+        {
+          "rate": 30,
+          "seconds": 40,
+          "scheduled": 1200,
+          "issued": 1151,
+          "limited": 0,
+          "dropped": 48,
+          "errorStatus": {
+            "500": 1
+          },
+          "errorKinds": {
+            "500_INTERNAL_ERROR": 1
+          },
+          "committed": 1151,
+          "issuedPerSecond": 27.774890827364985,
+          "successfulP95Ms": 5448.733634,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 519.2786837532581,
+          "innodbRowLockWaitMs": 554818,
+          "series": "primary",
+          "repetition": 3,
+          "sent": 1152
+        },
+        {
+          "rate": 10,
+          "seconds": 40,
+          "scheduled": 400,
+          "issued": 400,
+          "limited": 0,
+          "dropped": 0,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 400,
+          "issuedPerSecond": 10.007638079573283,
+          "successfulP95Ms": 1098.6226,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 124.0485525,
+          "innodbRowLockWaitMs": 34776,
+          "series": "stable-load",
+          "repetition": 1,
+          "sent": 400
+        },
+        {
+          "rate": 10,
+          "seconds": 40,
+          "scheduled": 400,
+          "issued": 400,
+          "limited": 0,
+          "dropped": 0,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 400,
+          "issuedPerSecond": 10.007762195494665,
+          "successfulP95Ms": 83.9279,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 31.03040975,
+          "innodbRowLockWaitMs": 0,
+          "series": "stable-load",
+          "repetition": 2,
+          "sent": 400
+        },
+        {
+          "rate": 10,
+          "seconds": 40,
+          "scheduled": 400,
+          "issued": 400,
+          "limited": 0,
+          "dropped": 0,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 400,
+          "issuedPerSecond": 10.01113952008324,
+          "successfulP95Ms": 94.3094,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 28.891771749999997,
+          "innodbRowLockWaitMs": 0,
+          "series": "stable-load",
+          "repetition": 3,
+          "sent": 400
+        }
+      ]
+    },
+    "after": {
+      "description": "one conditional campaign UPDATE; finalization uses the already-created order without re-reading it or its locked campaign",
+      "businessFileLFNormalizedSHA256": {
+        "src/main/java/com/example/voucherflow/fulfillment/FulfillmentFinalizer.java": "6f61742fa4a562907376497cfaf51abb153448df5a76e3176a59acdbe454b6dc",
+        "src/main/java/com/example/voucherflow/inventory/InventoryService.java": "848078c0407566b7cad5ddd445c2621e2a0e8ec33a413a0babe630f906b2fa8e",
+        "src/main/java/com/example/voucherflow/inventory/mapper/InventoryMapper.java": "eb0f502f5085773df991483ec24934e5d531eba78b1dde44f9b593ca3912a488",
+        "src/main/java/com/example/voucherflow/issuance/ClaimService.java": "eddae47dcf5331cbf42cdd99606237f363a079055963b3e6060718d44c5029bd",
+        "src/main/resources/mapper/inventory/InventoryMapper.xml": "68db56bb1d972dfb9f9314c31181bd480aece4dc0f95b5f99bdc9465d90a4b45"
+      },
+      "rounds": [
+        {
+          "rate": 70,
+          "seconds": 40,
+          "scheduled": 2800,
+          "issued": 1485,
+          "limited": 0,
+          "dropped": 1315,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 1485,
+          "issuedPerSecond": 35.25801478069163,
+          "successfulP95Ms": 4950.936886,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 423.07924929292926,
+          "innodbRowLockWaitMs": 584438,
+          "series": "primary",
+          "repetition": 1,
+          "sent": 1485
+        },
+        {
+          "rate": 75,
+          "seconds": 40,
+          "scheduled": 3000,
+          "issued": 1247,
+          "limited": 0,
+          "dropped": 1743,
+          "errorStatus": {
+            "0": 2,
+            "403": 5,
+            "500": 3
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 5,
+            "500_INTERNAL_ERROR": 3,
+            "IOException": 2
+          },
+          "committed": 1250,
+          "issuedPerSecond": 29.35644962975761,
+          "successfulP95Ms": 5877.322734,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 507.17899752,
+          "innodbRowLockWaitMs": 589695,
+          "series": "primary",
+          "repetition": 1,
+          "sent": 1257
+        },
+        {
+          "rate": 30,
+          "seconds": 40,
+          "scheduled": 1200,
+          "issued": 1119,
+          "limited": 0,
+          "dropped": 74,
+          "errorStatus": {
+            "403": 3,
+            "500": 4
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 3,
+            "500_INTERNAL_ERROR": 4
+          },
+          "committed": 1122,
+          "issuedPerSecond": 26.350990187555325,
+          "successfulP95Ms": 5952.7542,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 493.4135971479501,
+          "innodbRowLockWaitMs": 509582,
+          "series": "primary",
+          "repetition": 1,
+          "sent": 1126
+        },
+        {
+          "rate": 70,
+          "seconds": 40,
+          "scheduled": 2800,
+          "issued": 1380,
+          "limited": 0,
+          "dropped": 1418,
+          "errorStatus": {
+            "0": 1,
+            "500": 1
+          },
+          "errorKinds": {
+            "500_INTERNAL_ERROR": 1,
+            "IOException": 1
+          },
+          "committed": 1382,
+          "issuedPerSecond": 32.481564711350224,
+          "successfulP95Ms": 5085.547158,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 459.5563709117221,
+          "innodbRowLockWaitMs": 590755,
+          "series": "primary",
+          "repetition": 2,
+          "sent": 1382
+        },
+        {
+          "rate": 75,
+          "seconds": 40,
+          "scheduled": 3000,
+          "issued": 1217,
+          "limited": 0,
+          "dropped": 1673,
+          "errorStatus": {
+            "0": 20,
+            "403": 33,
+            "500": 57
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 33,
+            "500_INTERNAL_ERROR": 57,
+            "IOException": 20
+          },
+          "committed": 1259,
+          "issuedPerSecond": 29.104342926854162,
+          "successfulP95Ms": 5374.717534,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 498.09015988880066,
+          "innodbRowLockWaitMs": 583576,
+          "series": "primary",
+          "repetition": 2,
+          "sent": 1327
+        },
+        {
+          "rate": 30,
+          "seconds": 40,
+          "scheduled": 1200,
+          "issued": 1200,
+          "limited": 0,
+          "dropped": 0,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 1200,
+          "issuedPerSecond": 29.97345408532297,
+          "successfulP95Ms": 112.709834,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 35.76393516666666,
+          "innodbRowLockWaitMs": 11547,
+          "series": "primary",
+          "repetition": 2,
+          "sent": 1200
+        },
+        {
+          "rate": 70,
+          "seconds": 40,
+          "scheduled": 2800,
+          "issued": 1673,
+          "limited": 0,
+          "dropped": 1126,
+          "errorStatus": {
+            "403": 1
+          },
+          "errorKinds": {
+            "403_FORBIDDEN": 1
+          },
+          "committed": 1673,
+          "issuedPerSecond": 39.53516271314173,
+          "successfulP95Ms": 4335.947658,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 377.188689958159,
+          "innodbRowLockWaitMs": 586974,
+          "series": "primary",
+          "repetition": 3,
+          "sent": 1674
+        },
+        {
+          "rate": 75,
+          "seconds": 40,
+          "scheduled": 3000,
+          "issued": 1517,
+          "limited": 0,
+          "dropped": 1483,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 1517,
+          "issuedPerSecond": 36.549169383142925,
+          "successfulP95Ms": 4673.6163,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 410.25776822676335,
+          "innodbRowLockWaitMs": 579104,
+          "series": "primary",
+          "repetition": 3,
+          "sent": 1517
+        },
+        {
+          "rate": 30,
+          "seconds": 40,
+          "scheduled": 1200,
+          "issued": 1200,
+          "limited": 0,
+          "dropped": 0,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 1200,
+          "issuedPerSecond": 29.98806092827278,
+          "successfulP95Ms": 409.9119,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 98.31775991666667,
+          "innodbRowLockWaitMs": 81196,
+          "series": "primary",
+          "repetition": 3,
+          "sent": 1200
+        },
+        {
+          "rate": 10,
+          "seconds": 40,
+          "scheduled": 400,
+          "issued": 400,
+          "limited": 0,
+          "dropped": 0,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 400,
+          "issuedPerSecond": 10.013408228987341,
+          "successfulP95Ms": 66.6319,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 23.891446000000002,
+          "innodbRowLockWaitMs": 379,
+          "series": "stable-load",
+          "repetition": 1,
+          "sent": 400
+        },
+        {
+          "rate": 10,
+          "seconds": 40,
+          "scheduled": 400,
+          "issued": 400,
+          "limited": 0,
+          "dropped": 0,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 400,
+          "issuedPerSecond": 10.014112763941814,
+          "successfulP95Ms": 65.1734,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 23.14383725,
+          "innodbRowLockWaitMs": 478,
+          "series": "stable-load",
+          "repetition": 2,
+          "sent": 400
+        },
+        {
+          "rate": 10,
+          "seconds": 40,
+          "scheduled": 400,
+          "issued": 400,
+          "limited": 0,
+          "dropped": 0,
+          "errorStatus": {},
+          "errorKinds": {},
+          "committed": 400,
+          "issuedPerSecond": 10.015167520527301,
+          "successfulP95Ms": 63.5669,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 20.9257635,
+          "innodbRowLockWaitMs": 0,
+          "series": "stable-load",
+          "repetition": 3,
+          "sent": 400
+        }
+      ]
+    }
+  },
+  "byRate": {
+    "70": {
+      "before": {
+        "scheduled": 8400,
+        "issued": 3057,
+        "limited": 0,
+        "dropped": 5213,
+        "committed": 3123,
+        "errors": 130,
+        "medianPerRound": {
+          "issuedPerSecond": 25.181,
+          "successfulP95Ms": 6583.005,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 591.853,
+          "innodbRowLockWaitMs": 602542
+        }
+      },
+      "after": {
+        "scheduled": 8400,
+        "issued": 4538,
+        "limited": 0,
+        "dropped": 3859,
+        "committed": 4540,
+        "errors": 3,
+        "medianPerRound": {
+          "issuedPerSecond": 35.258,
+          "successfulP95Ms": 4950.937,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 423.079,
+          "innodbRowLockWaitMs": 586974
+        }
+      }
+    },
+    "75": {
+      "before": {
+        "scheduled": 9000,
+        "issued": 3780,
+        "limited": 0,
+        "dropped": 5195,
+        "committed": 3789,
+        "errors": 25,
+        "medianPerRound": {
+          "issuedPerSecond": 29.628,
+          "successfulP95Ms": 5799.94,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 507.569,
+          "innodbRowLockWaitMs": 592747
+        }
+      },
+      "after": {
+        "scheduled": 9000,
+        "issued": 3981,
+        "limited": 0,
+        "dropped": 4899,
+        "committed": 4026,
+        "errors": 120,
+        "medianPerRound": {
+          "issuedPerSecond": 29.356,
+          "successfulP95Ms": 5374.718,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 498.09,
+          "innodbRowLockWaitMs": 583576
+        }
+      }
+    },
+    "30": {
+      "before": {
+        "scheduled": 3600,
+        "issued": 3262,
+        "limited": 0,
+        "dropped": 294,
+        "committed": 3284,
+        "errors": 44,
+        "medianPerRound": {
+          "issuedPerSecond": 25.28,
+          "successfulP95Ms": 6156.161,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 519.279,
+          "innodbRowLockWaitMs": 547651
+        }
+      },
+      "after": {
+        "scheduled": 3600,
+        "issued": 3519,
+        "limited": 0,
+        "dropped": 74,
+        "committed": 3522,
+        "errors": 7,
+        "medianPerRound": {
+          "issuedPerSecond": 29.973,
+          "successfulP95Ms": 409.912,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 98.318,
+          "innodbRowLockWaitMs": 81196
+        }
+      }
+    },
+    "10": {
+      "before": {
+        "scheduled": 1200,
+        "issued": 1200,
+        "limited": 0,
+        "dropped": 0,
+        "committed": 1200,
+        "errors": 0,
+        "medianPerRound": {
+          "issuedPerSecond": 10.008,
+          "successfulP95Ms": 94.309,
+          "sqlPerCommittedClaim": 13.0,
+          "meanTransactionMs": 31.03,
+          "innodbRowLockWaitMs": 0
+        }
+      },
+      "after": {
+        "scheduled": 1200,
+        "issued": 1200,
+        "limited": 0,
+        "dropped": 0,
+        "committed": 1200,
+        "errors": 0,
+        "medianPerRound": {
+          "issuedPerSecond": 10.014,
+          "successfulP95Ms": 65.173,
+          "sqlPerCommittedClaim": 10.0,
+          "meanTransactionMs": 23.144,
+          "innodbRowLockWaitMs": 379
+        }
+      }
+    }
+  }
+}

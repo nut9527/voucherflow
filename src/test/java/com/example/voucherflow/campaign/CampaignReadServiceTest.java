@@ -34,7 +34,10 @@ class CampaignReadServiceTest {
                     start,
                     start.plusSeconds(60),
                     start.plusSeconds(120),
-                    FulfillmentMode.LOCAL);
+                    FulfillmentMode.LOCAL,
+                    null,
+                    null,
+                    null);
 
     @Test
     void lateLeaderRechecksCacheBeforeDatabase() {

@@ -32,7 +32,7 @@ class MigrationIT extends MySqlIntegrationTest {
                         jdbc.queryForList(
                                 "SELECT version FROM flyway_schema_history WHERE success = 1",
                                 String.class))
-                .contains("1", "2", "3", "4", "5", "6", "7", "8", "9");
+                .contains("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11");
         assertThat(
                         jdbc.queryForObject(
                                 """

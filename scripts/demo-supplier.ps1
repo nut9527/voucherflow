@@ -1,11 +1,18 @@
 # 演示供应商响应丢失后的查单恢复，以及明确拒绝后的库存释放。
-param([string]$BaseUrl='http://localhost:8080',[string]$SupplierUrl='http://localhost:8090')
+param([string]$BaseUrl='http://localhost:8080',[string]$SupplierUrl='http://localhost:8090',
+      [string]$AdminPassword=$env:VF_DEMO_ADMIN_PASSWORD,[string]$UserPassword=$env:VF_DEMO_USER_PASSWORD,
+      [string]$SupplierToken=$env:VF_SUPPLIER_API_TOKEN)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'load-local.ps1')
 . (Join-Path $PSScriptRoot 'api-session.ps1')
-$settings=Get-LocalSettings
-$supplierHeaders=@{ Authorization='Bearer '+$settings.VF_SUPPLIER_API_TOKEN }
-$admin=New-VfApiSession -BaseUrl $BaseUrl -Username 'admin-demo' -Password $settings.VF_DEMO_ADMIN_PASSWORD
+if (!$AdminPassword -or !$UserPassword -or !$SupplierToken) {
+    $settings=Get-LocalSettings
+    if (!$AdminPassword) { $AdminPassword=$settings.VF_DEMO_ADMIN_PASSWORD }
+    if (!$UserPassword) { $UserPassword=$settings.VF_DEMO_USER_PASSWORD }
+    if (!$SupplierToken) { $SupplierToken=$settings.VF_SUPPLIER_API_TOKEN }
+}
+$supplierHeaders=@{ Authorization='Bearer '+$SupplierToken }
+$admin=New-VfApiSession -BaseUrl $BaseUrl -Username 'admin-demo' -Password $AdminPassword
 $user=$null
 function Set-SupplierFaults([bool]$Drop,[bool]$Pause) {
     $body=@{ dropNextResponse=$Drop;pauseCallbacks=$Pause } | ConvertTo-Json
@@ -16,6 +23,7 @@ function New-SupplierCampaign([string]$Product) {
     $created=Invoke-VfApi -Context $admin -Path '/api/admin/campaigns' -Method POST -ExpectedStatus 201 -Body @{
         name='供应商履约-'+[Guid]::NewGuid().ToString('N').Substring(0,8);description='供应商幂等、查询恢复与库存核对'
         totalStock=1;fulfillmentMode='SUPPLIER';supplierId='simulator';productCode=$Product;contractVersion='v1'
+        storeId=$store.id; redeemableItem=$Product; usageRules='凭券到店兑换一次'
         startAt=$now.AddMinutes(-1).ToString('o');endAt=$now.AddHours(1).ToString('o');redeemEndAt=$now.AddDays(1).ToString('o')
     }
     $null=Invoke-VfApi -Context $admin -Path "/api/admin/campaigns/$($created.id)/publish" -Method POST
@@ -35,7 +43,8 @@ function Wait-Fulfillment([string]$Campaign,[string]$Expected) {
     throw "Fulfillment did not reach $Expected; observed $($states -join ',')."
 }
 try {
-    $user=New-VfApiSession -BaseUrl $BaseUrl -Username 'user-demo' -Password $settings.VF_DEMO_USER_PASSWORD
+    $user=New-VfApiSession -BaseUrl $BaseUrl -Username 'user-demo' -Password $UserPassword
+    $store=Invoke-VfApi $admin '/api/admin/stores' POST -ExpectedStatus 201 -Body @{name='供应商履约演示门店'}
     # 同时暂停回调并丢失一次响应，让主应用通过主动查单恢复发放结果。
     Set-SupplierFaults -Drop $true -Pause $true
     $success=New-SupplierCampaign -Product 'course'

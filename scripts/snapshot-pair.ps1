@@ -32,7 +32,9 @@ try {
         $admin = New-VfApiSession -BaseUrl 'http://127.0.0.1:8080' -Username 'admin-demo' -Password $settings['VF_DEMO_ADMIN_PASSWORD']
         try {
             $now = [datetime]::UtcNow
+            $store = Invoke-VfApi $admin '/api/admin/stores' POST -ExpectedStatus 201 -Body @{name="recovery-$Run"}
             $campaign = Invoke-VfApi $admin '/api/admin/campaigns' POST -ExpectedStatus 201 -Body @{
+                storeId=$store.id; redeemableItem='Recovery voucher'; usageRules='In store'
                 name = "recovery-$Run"; description = '恢复验收'; totalStock = 2
                 startAt = $now.AddMinutes(-1).ToString('o'); endAt = $now.AddHours(2).ToString('o')
                 redeemEndAt = $now.AddHours(3).ToString('o'); fulfillmentMode = 'SUPPLIER'

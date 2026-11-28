@@ -297,34 +297,35 @@ class ProcessRecoveryCheck {
 
     private long campaign(Api admin) throws Exception {
         var now = Instant.now();
-        long campaign =
-                admin.call(
-                                "POST",
-                                "/api/admin/campaigns",
-                                Map.of(
-                                        "name",
-                                        "进程恢复验证",
-                                        "description",
-                                        "",
-                                        "totalStock",
-                                        1,
-                                        "startAt",
-                                        now.minusSeconds(10),
-                                        "endAt",
-                                        now.plusSeconds(3600),
-                                        "redeemEndAt",
-                                        now.plusSeconds(7200),
-                                        "fulfillmentMode",
-                                        "SUPPLIER",
-                                        "supplierId",
-                                        "simulator",
-                                        "productCode",
-                                        "COURSE",
-                                        "contractVersion",
-                                        "v1"),
-                                201)
+        long storeId =
+                admin.call("POST", "/api/admin/stores", Map.of("name", "恢复验收门店"), 201)
                         .path("id")
                         .asLong();
+        var draft =
+                new java.util.HashMap<String, Object>(
+                        Map.of(
+                                "name",
+                                "进程恢复验证",
+                                "totalStock",
+                                1,
+                                "startAt",
+                                now.minusSeconds(10),
+                                "endAt",
+                                now.plusSeconds(3600),
+                                "redeemEndAt",
+                                now.plusSeconds(7200),
+                                "fulfillmentMode",
+                                "SUPPLIER",
+                                "supplierId",
+                                "simulator",
+                                "productCode",
+                                "COURSE",
+                                "contractVersion",
+                                "v1"));
+        draft.put("storeId", storeId);
+        draft.put("redeemableItem", "Coffee");
+        draft.put("usageRules", "In store");
+        long campaign = admin.call("POST", "/api/admin/campaigns", draft, 201).path("id").asLong();
         admin.call("POST", "/api/admin/campaigns/" + campaign + "/publish", null, 200);
         return campaign;
     }

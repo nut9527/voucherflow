@@ -12,6 +12,70 @@ import org.junit.jupiter.api.Test;
 /** 验证发送容量的申请与归还，以及提交失败后保留可恢复的消息租约。 */
 class OutboxDispatcherTest {
     @Test
+    void drainReusesOneFreeSlotWhileAnotherSendIsBlockedThenStopsAtEmptyQueue() throws Exception {
+        var leases = mock(OutboxLeaseService.class);
+        var sender = mock(RocketMqEventSender.class);
+        var slow = event("slow");
+        var next = event("next");
+        var release = new CountDownLatch(1);
+        when(leases.claim(2)).thenReturn(List.of(slow, event("fast")));
+        when(leases.claim(1)).thenReturn(List.of(next)).thenReturn(List.of());
+        when(leases.complete(any(), eq(true), isNull())).thenReturn(true);
+        doAnswer(
+                        call -> {
+                            release.await();
+                            return null;
+                        })
+                .when(sender)
+                .send(slow);
+        try (var sends = Executors.newFixedThreadPool(2);
+                var scheduler = Executors.newSingleThreadExecutor()) {
+            var dispatcher = new OutboxDispatcher(leases, sender, sends, 2);
+            try {
+                scheduler.submit(dispatcher::drain).get(5, TimeUnit.SECONDS);
+                verify(sender).send(next);
+                verify(leases).claim(2);
+                verify(leases, times(2)).claim(1);
+            } finally {
+                dispatcher.stop();
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void stopFinishesTheDrainWithoutWaitingForAnInflightSend() throws Exception {
+        var leases = mock(OutboxLeaseService.class);
+        var sender = mock(RocketMqEventSender.class);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(leases.claim(1)).thenReturn(List.of(event("last")));
+        doAnswer(
+                        call -> {
+                            entered.countDown();
+                            release.await();
+                            return null;
+                        })
+                .when(sender)
+                .send(any());
+        try (var sends = Executors.newSingleThreadExecutor();
+                var scheduler = Executors.newSingleThreadExecutor()) {
+            var dispatcher = new OutboxDispatcher(leases, sender, sends, 1);
+            var drain = scheduler.submit(dispatcher::drain);
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                dispatcher.stop();
+                drain.get(5, TimeUnit.SECONDS);
+                verify(leases, times(1)).claim(anyInt());
+            } finally {
+                dispatcher.stop();
+                release.countDown();
+            }
+        }
+        verify(leases).complete(any(), eq(true), isNull());
+    }
+
+    @Test
     void fullPublisherDoesNotClaimMoreAndStopDrainsOnlyExistingSends() throws Exception {
         var leases = mock(OutboxLeaseService.class);
         var sender = mock(RocketMqEventSender.class);

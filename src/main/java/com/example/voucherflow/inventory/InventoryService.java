@@ -1,14 +1,13 @@
 package com.example.voucherflow.inventory;
 
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
-
 import com.example.voucherflow.campaign.model.CampaignStatus;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.inventory.mapper.InventoryMapper;
 import com.example.voucherflow.inventory.mapper.LedgerMapper;
 import com.example.voucherflow.inventory.model.LedgerType;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 在调用方事务中变更库存并记录流水，使库存变动与订单结果共同提交。 */
 @Service
@@ -22,7 +21,7 @@ public class InventoryService {
         this.ledger = ledger;
     }
 
-    /** 先将可用库存转为预留；订单生成后再补写带订单编号的预留流水。 */
+    /** 在订单生成前预留库存，取得订单号后再补记对应的流水。 */
     public void reserveInCurrentTransaction(long campaignId) {
         if (inventory.reserve(campaignId) != 1) {
             throw new ReservationNotAcquiredException();
@@ -49,6 +48,19 @@ public class InventoryService {
 
     public void appendReserveInCurrentTransaction(long campaignId, long orderId) {
         ledger.insert(orderId, campaignId, LedgerType.RESERVE);
+    }
+
+    /** 本地券在领取事务内签发，一次更新即可将可用库存转为已发库存。 */
+    public void issueLocalInCurrentTransaction(long campaignId) {
+        if (inventory.issueLocal(campaignId) != 1) {
+            throw new ReservationNotAcquiredException();
+        }
+    }
+
+    /** 对账按订单分别核对预留与确认流水，合并库存更新后仍需各记一笔。 */
+    public void recordLocalIssueInCurrentTransaction(long campaignId, long orderId) {
+        ledger.insert(orderId, campaignId, LedgerType.RESERVE);
+        ledger.insert(orderId, campaignId, LedgerType.CONFIRM);
     }
 
     /** 将预留转为已发放，并在当前事务中记录确认流水。 */

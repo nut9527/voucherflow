@@ -1,10 +1,11 @@
 package com.example.voucherflow.redemption;
 
-import com.example.voucherflow.common.ApiResponse;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+
+import com.example.voucherflow.common.ApiResponse;
 
 /** 提供管理员查询任意券详情的接口。 */
 @RestController

@@ -62,6 +62,8 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
     @Autowired tools.jackson.databind.ObjectMapper json;
     @Autowired SupplierCallbackService callbacks;
     @Autowired FulfillmentWorker worker;
+    @Autowired com.example.voucherflow.outbox.EventCodec eventCodec;
+    @Autowired com.example.voucherflow.outbox.ConsumedEventStore consumedEvents;
 
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     com.example.voucherflow.outbox.MessagingProperties messaging;
@@ -93,7 +95,10 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                                                                 FulfillmentMode.SUPPLIER,
                                                                 "simulator",
                                                                 "course",
-                                                                "v1"))
+                                                                "v1",
+                                                                testStoreId(),
+                                                                "饮品",
+                                                                "到店兑换一次"))
                                                 .id()));
         doReturn(false).when(messaging).publishingEnabled();
         assertThatThrownBy(() -> as(admin(), Role.ADMIN, () -> campaigns.publish(campaign)))
@@ -384,6 +389,288 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                 .isInstanceOf(com.example.voucherflow.common.BusinessException.class);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"READY", "PAUSED"})
+    void firstIssueAfterQueueBudgetUsesOriginalRequestExactlyOnce(String previousState)
+            throws Exception {
+        long id = order();
+        var original = store.find(id);
+        String payload =
+                jdbc.queryForObject(
+                        "SELECT payload FROM outbox_events WHERE order_id=? AND event_type='FulfillmentRequested.v1'",
+                        String.class,
+                        id);
+        var event = eventCodec.decode(payload);
+        String url = "/api/admin/fulfillments/" + id + "/timeline";
+        String overdue =
+                "/api/admin/fulfillments/overdue?ageSeconds=60&campaignId=" + original.campaignId();
+        try (var http = new AdminHttp()) {
+            // 只回拨建单时间，模拟排队耗尽自动执行预算，而券和供应商幂等窗口仍有效。
+            jdbc.update(
+                    "UPDATE fulfillment_orders SET created_at=TIMESTAMPADD(HOUR,-2,UTC_TIMESTAMP(3)) WHERE id=?",
+                    id);
+            var pending = http.call("GET", overdue, null, 200).path("items").get(0);
+            assertThat(pending.path("lastStep").asText()).isEqualTo("OUTBOX_RECORDED");
+            assertThat(pending.path("publishState").asText()).isEqualTo("PENDING");
+
+            jdbc.update(
+                    "UPDATE outbox_events SET state='SENT',sent_at=UTC_TIMESTAMP(3) WHERE id=?",
+                    event.eventId());
+            consumedEvents.consume(
+                    "vf_fulfillment_worker", event, () -> jobs.registerRequested(event));
+            jdbc.update("UPDATE fulfillment_orders SET job_state=? WHERE id=?", previousState, id);
+            if ("PAUSED".equals(previousState)) {
+                applyPausedOrderUpgrade();
+                assertThat(store.find(id).jobState()).isEqualTo("READY");
+            }
+            jdbc.update("UPDATE fulfillment_orders SET next_run_at='2000-01-01' WHERE id=?", id);
+            var registered = http.call("GET", url, null, 200);
+            assertThat(registered.path("order").path("lastStep").asText())
+                    .isEqualTo("TASK_REGISTERED");
+            assertThat(registered.path("order").path("waitSeconds").asLong())
+                    .isBetween(7200L, 7320L);
+            assertThat(registered.path("order").path("nextAction").asText())
+                    .isEqualTo("START_RECONCILIATION");
+            assertThat(Instant.parse(registered.path("entries").get(0).path("at").asText()))
+                    .isEqualTo(store.find(id).createdAt());
+
+            try (var executors = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                var barrier = new java.util.concurrent.CyclicBarrier(2);
+                java.util.concurrent.Callable<java.util.List<FulfillmentJobService.Execution>>
+                        claim =
+                                () -> {
+                                    barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                                    return jobs.claim(1);
+                                };
+                var left = executors.submit(claim);
+                var right = executors.submit(claim);
+                var executions =
+                        java.util.stream.Stream.concat(
+                                        left
+                                                .get(10, java.util.concurrent.TimeUnit.SECONDS)
+                                                .stream(),
+                                        right
+                                                .get(10, java.util.concurrent.TimeUnit.SECONDS)
+                                                .stream())
+                                .filter(e -> e.order().id() == id)
+                                .toList();
+                assertThat(executions).hasSize(1);
+                var execution = executions.getFirst();
+                assertThat(execution.action()).isEqualTo("ISSUE");
+                assertThat(execution.order().requestNo()).isEqualTo(original.requestNo());
+                assertThat(store.issueWindowOpen(id, execution.token())).isTrue();
+                String voucher = "supplier-proof-" + id;
+                long receipt =
+                        evidence.record(
+                                id,
+                                "attempt:" + execution.attemptId(),
+                                "WORKER",
+                                execution.token(),
+                                result(original, "SUCCEEDED", 1L, voucher));
+                finalizer.applyReceipt(receipt);
+                jobs.finish(execution, "SUCCEEDED");
+                assertThat(
+                                count(
+                                        "SELECT COUNT(*) FROM user_vouchers WHERE order_id=? AND supplier_voucher_ref=?",
+                                        id,
+                                        voucher))
+                        .isEqualTo(1);
+            }
+            assertThat(
+                            count(
+                                    "SELECT COUNT(*) FROM fulfillment_attempts WHERE order_id=? AND action='ISSUE'",
+                                    id))
+                    .isEqualTo(1);
+            assertThat(
+                            count(
+                                    "SELECT COUNT(*) FROM stock_ledger WHERE order_id=? AND entry_type='CONFIRM'",
+                                    id))
+                    .isEqualTo(1);
+            var done = http.call("GET", url, null, 200);
+            assertThat(done.path("order").path("lastStep").asText()).isEqualTo("VOUCHER_ISSUED");
+            assertThat(done.path("order").path("nextAction").asText()).isEqualTo("NONE");
+            assertThat(done.path("entries").toString())
+                    .contains("CONSUMER_COMMITTED", "SUPPLIER_RECEIPT_RECORDED");
+            assertThat(done.path("entries").toString()).doesNotContain("supplier-proof-");
+            assertThat(http.call("GET", overdue, null, 200).path("items").size()).isZero();
+        }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void readyFirstIssueChecksVoucherExpiryAndStoredEvidenceBeforeRecordingAttempt() {
+        long expired = order();
+        long accepted = order();
+        jdbc.update(
+                "UPDATE fulfillment_orders SET expires_at=TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)) WHERE id=?",
+                expired);
+        evidence.record(
+                accepted,
+                "seen:" + accepted,
+                "REPAIR_QUERY",
+                null,
+                result(store.find(accepted), "ACCEPTED", 1L, null));
+        for (long id : new long[] {expired, accepted}) {
+            jdbc.update(
+                    "UPDATE fulfillment_orders SET job_state='READY',next_run_at='1900-01-01' WHERE id=?",
+                    id);
+            var execution = jobs.claim(1).getFirst();
+            assertThat(execution.order().id()).isEqualTo(id);
+            assertThat(execution.action()).isEqualTo("QUERY");
+            assertThat(count("SELECT issue_attempts FROM fulfillment_orders WHERE id=?", id))
+                    .isZero();
+            assertThat(
+                            count(
+                                    "SELECT COUNT(*) FROM fulfillment_attempts WHERE order_id=? AND action='ISSUE'",
+                                    id))
+                    .isZero();
+            assertThat(
+                            count(
+                                    "SELECT reserved_stock FROM campaigns WHERE id=?",
+                                    execution.order().campaignId()))
+                    .isOne();
+        }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void ambiguousIssueRequiresQueryBeforeRetryWithOriginalRequestNumber() {
+        long id = order();
+        jdbc.update(
+                "UPDATE fulfillment_orders SET job_state='READY',next_run_at='1900-01-01' WHERE id=?",
+                id);
+        var original = jobs.claim(1).getFirst();
+        assertThat(original.order().id()).isEqualTo(id);
+        assertThat(original.action()).isEqualTo("ISSUE");
+        jobs.finish(original, "TECHNICAL_FAILURE");
+
+        // 即使待执行动作仍是 ISSUE，已登记但结果不明的尝试也先查单。
+        jdbc.update(
+                "UPDATE fulfillment_orders SET next_action='ISSUE',next_run_at='1900-01-01' WHERE id=?",
+                id);
+        var query = jobs.claim(1).getFirst();
+        assertThat(query.order().id()).isEqualTo(id);
+        assertThat(query.action()).isEqualTo("QUERY");
+        jobs.finish(query, "NOT_FOUND");
+        jdbc.update("UPDATE fulfillment_orders SET next_run_at='1900-01-01' WHERE id=?", id);
+        var retry = jobs.claim(1).getFirst();
+        assertThat(retry.order().id()).isEqualTo(id);
+        assertThat(retry.action()).isEqualTo("ISSUE");
+        assertThat(retry.order().requestNo()).isEqualTo(original.order().requestNo());
+    }
+
+    @Test
+    void lateFirstIssueRequiresBothWindowsAndNoContraryEvidence() {
+        long expired = order();
+        long expiredRequest = order();
+        long contrary = order();
+        long ambiguous = order();
+        long[] blocked = {expired, expiredRequest, contrary, ambiguous};
+        for (long id : blocked) {
+            jdbc.update(
+                    """
+                    UPDATE fulfillment_orders SET job_state='PAUSED',created_at=TIMESTAMPADD(HOUR,-2,UTC_TIMESTAMP(3)),
+                           next_run_at='2000-01-01' WHERE id=?
+                    """,
+                    id);
+        }
+        jdbc.update(
+                "UPDATE fulfillment_orders SET expires_at=TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)) WHERE id=?",
+                expired);
+        jdbc.update(
+                "UPDATE fulfillment_orders SET idempotency_deadline_at=TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)) WHERE id=?",
+                expiredRequest);
+        var other = store.find(contrary);
+        evidence.record(
+                contrary,
+                "observed:" + contrary,
+                "REPAIR_QUERY",
+                null,
+                result(other, "ACCEPTED", 1L, null));
+        jdbc.update(
+                "UPDATE fulfillment_orders SET issue_attempts=1,attempt_count=1,status='UNKNOWN' WHERE id=?",
+                ambiguous);
+        jdbc.update(
+                "INSERT INTO fulfillment_attempts(id,order_id,execution_token,action) VALUES(UUID(),?,UUID(),'ISSUE')",
+                ambiguous);
+        applyPausedOrderUpgrade();
+        for (long id : blocked) {
+            assertThat(store.find(id).jobState()).isEqualTo("PAUSED");
+            ready(id);
+        }
+        assertThat(jobs.claim(16))
+                .noneMatch(
+                        e -> java.util.Arrays.stream(blocked).anyMatch(id -> id == e.order().id()));
+        for (long id : blocked) {
+            assertThat(store.find(id).jobState()).isEqualTo("PAUSED");
+        }
+        tx.executeWithoutResult(s -> jobs.requeryInCurrentTransaction(ambiguous));
+        jdbc.update("UPDATE fulfillment_orders SET next_run_at='2000-01-01' WHERE id=?", ambiguous);
+        var query = jobs.claim(1).getFirst();
+        assertThat(query.order().id()).isEqualTo(ambiguous);
+        assertThat(query.action()).isEqualTo("QUERY");
+        jobs.finish(query, "NOT_FOUND");
+        assertThat(store.find(ambiguous).jobState()).isEqualTo("PAUSED");
+        for (long id : blocked) {
+            assertThat(
+                            count(
+                                    "SELECT reserved_stock FROM campaigns WHERE id=?",
+                                    store.find(id).campaignId()))
+                    .isEqualTo(1);
+            assertThat(
+                            count(
+                                    "SELECT COUNT(*) FROM stock_ledger WHERE order_id=? AND entry_type='RELEASE'",
+                                    id))
+                    .isZero();
+        }
+    }
+
+    private void applyPausedOrderUpgrade() {
+        jdbc.execute(
+                (org.springframework.jdbc.core.ConnectionCallback<Void>)
+                        connection -> {
+                            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(
+                                    connection,
+                                    new org.springframework.core.io.ClassPathResource(
+                                            "db/migration/V11__recover_unattempted_supplier_orders.sql"));
+                            return null;
+                        });
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    void readyPollUsesOrderedIndexWithPausedBacklog() {
+        long campaign = store.find(order()).campaignId();
+        String prefix = "plan-" + UUID.randomUUID() + "-";
+        jdbc.update(
+                """
+                INSERT INTO users(username,password_hash,role)
+                WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<1000)
+                SELECT CONCAT(?,n),'fixture','USER' FROM seq
+                """,
+                prefix);
+        jdbc.update(
+                """
+                INSERT INTO fulfillment_orders(request_no,campaign_id,user_id,fulfillment_mode,supplier_id,product_code,
+                    request_fingerprint,idempotency_deadline_at,status,expires_at,job_state)
+                SELECT UUID(),?,id,'SUPPLIER','simulator','p',REPEAT('a',64),UTC_TIMESTAMP(3),'UNKNOWN',UTC_TIMESTAMP(3),
+                       CASE WHEN username=? THEN 'READY' ELSE 'PAUSED' END
+                FROM users WHERE username LIKE ?
+                """,
+                campaign,
+                prefix + "1000",
+                prefix + "%");
+        var plan =
+                jdbc.queryForMap(
+                        """
+                EXPLAIN SELECT * FROM fulfillment_orders WHERE job_state='READY' AND next_run_at<=UTC_TIMESTAMP(3)
+                ORDER BY next_run_at,id LIMIT 4 FOR UPDATE SKIP LOCKED
+                """);
+        assertThat(plan.get("key")).isEqualTo("ix_job_ready");
+        assertThat(plan.get("Extra").toString()).doesNotContainIgnoringCase("filesort");
+        assertThat(plan.get("type")).isIn("ref", "range");
+    }
+
     @Test
     void reusedReceiptKeyWithDifferentResultIsRejected() {
         long id = order();
@@ -663,6 +950,46 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
         var diff = reconciliationStore.diffs(run, 0, 20).getFirst();
         assertThat(diff.diffType()).isEqualTo("TERMINAL_CONFLICT");
         assertThat(diff.state()).isEqualTo("REVIEW_ONLY");
+        String timeline = "/api/admin/fulfillments/" + id + "/timeline";
+        try (var http = new AdminHttp()) {
+            var summary = http.call("GET", timeline, null, 200).path("order");
+            assertThat(summary.path("nextAction").asText()).isEqualTo("REVIEW_MANUALLY");
+            assertThat(summary.path("diffId").asText()).isEqualTo(diff.id());
+            assertThat(summary.path("diffType").asText()).isEqualTo("TERMINAL_CONFLICT");
+            String evidenceUrl =
+                    "/api/admin/reconciliation/runs/"
+                            + summary.path("diffRunId").asText()
+                            + "/diffs";
+            var observed = http.call("GET", evidenceUrl, null, 200).path("items").get(0);
+            assertThat(observed.path("id").asText()).isEqualTo(diff.id());
+            assertThat(observed.path("evidence").asText()).contains("CONFLICT");
+
+            String event =
+                    jdbc.queryForObject(
+                            "SELECT id FROM outbox_events WHERE order_id=? AND event_type='VoucherIssued.v1'",
+                            String.class,
+                            id);
+            jdbc.update("UPDATE outbox_events SET state='FAILED' WHERE id=?", event);
+            long replayable = diff(id, "OUTBOX_PUBLISH_FAILED");
+            jdbc.update(
+                    "UPDATE reconciliation_diffs SET target_event_id=? WHERE id=?",
+                    event,
+                    replayable);
+            long laterReview = diff(id, "TERMINAL_CONFLICT");
+            jdbc.update(
+                    "UPDATE reconciliation_diffs SET state='REVIEW_ONLY' WHERE id=?", laterReview);
+            var next = http.call("GET", timeline, null, 200).path("order");
+            assertThat(next.path("nextAction").asText()).isEqualTo("PREVIEW_REPAIR");
+            assertThat(next.path("diffId").asText()).isEqualTo(Long.toString(replayable));
+            var preview =
+                    http.call(
+                            "GET",
+                            "/api/admin/reconciliation/diffs/" + replayable + "/repair-preview",
+                            null,
+                            200);
+            assertThat(preview.path("allowedOperations").get(0).asText())
+                    .isEqualTo("REPLAY_OUTBOX");
+        }
         assertThat(
                         as(admin(), Role.ADMIN, () -> repairs.preview(Long.parseLong(diff.id())))
                                 .allowedOperations())
@@ -968,7 +1295,10 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                                                                     FulfillmentMode.SUPPLIER,
                                                                     "simulator",
                                                                     "course",
-                                                                    "v1"))
+                                                                    "v1",
+                                                                    testStoreId(),
+                                                                    "饮品",
+                                                                    "到店兑换一次"))
                                                     .id());
                             campaigns.publish(id);
                             return id;

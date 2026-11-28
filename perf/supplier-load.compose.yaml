@@ -1,0 +1,68 @@
+# 压测使用独立的 Compose 项目，移除开发环境的数据卷和端口映射，只在回环地址开放两个随机 HTTP 端口。
+x-java: &java
+  image: eclipse-temurin:21-jre@sha256:0b99b3376fbb50dbf9c0af8535fdd5b8eb0d3fdfc8b1e4967f383b6919f6901a
+  build: !reset null
+  entrypoint: [java, -Xms128m, -Xmx512m, -Duser.home=/tmp, -jar, /app.jar]
+
+services:
+  mysql:
+    ports: !reset []
+    volumes: !reset []
+  supplier-db:
+    ports: !reset []
+    volumes: !reset []
+  redis:
+    ports: !reset []
+    volumes: !reset []
+  broker-storage:
+    entrypoint: ["/bin/true"]
+    volumes: !reset []
+  namesrv:
+    volumes: !reset []
+  broker:
+    ports: !reset []
+    volumes: !override
+      - ./deploy/rocketmq/broker-container.conf:/home/rocketmq/broker.conf:ro
+  supplier:
+    <<: *java
+    ports: !override ["127.0.0.1::8090"]
+    volumes: !override
+      - ${VF_LOAD_SUPPLIER_JAR:?}:/app.jar:ro
+    environment:
+      VF_SUPPLIER_FAULTS_ENABLED: "true"
+  app:
+    <<: *java
+    ports: !override ["127.0.0.1::8080"]
+    volumes: !override
+      - ${VF_LOAD_APP_JAR:?}:/app.jar:ro
+    environment:
+      # API 继续受理订单，发券由独立 Worker 执行，以便在持续进单时单独暂停它。
+      VOUCHERFLOW_FULFILLMENT_WORKERENABLED: "false"
+      VOUCHERFLOW_RATELIMIT_LOGINLIMIT: "100000"
+  worker:
+    <<: *java
+    volumes:
+      - ${VF_LOAD_APP_JAR:?}:/app.jar:ro
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      VF_DB_HOST: mysql
+      VF_DB_PORT: "3306"
+      VF_DB_NAME: voucherflow
+      VF_DB_USER: vf_app
+      VF_DB_PASSWORD: ${VF_DB_PASSWORD:?}
+      VF_REDIS_HOST: redis
+      VF_REDIS_PORT: "6379"
+      VF_SUPPLIER_ENABLED: "true"
+      VF_SUPPLIER_URL: http://supplier:8090
+      VF_SUPPLIER_API_TOKEN: ${VF_SUPPLIER_API_TOKEN:?}
+      VF_SUPPLIER_CALLBACK_SECRET: ${VF_SUPPLIER_CALLBACK_SECRET:?}
+      VF_DEMO_ADMIN_PASSWORD: ${VF_DEMO_ADMIN_PASSWORD:?}
+      VF_DEMO_USER_PASSWORD: ${VF_DEMO_USER_PASSWORD:?}
+  k6:
+    image: grafana/k6:0.57.0@sha256:70af91f86cd8e142e0544a4edaf79835a80033f71974b92edd5ac36fd4442a7b
+    profiles: [load]
+    working_dir: /workspace
+    volumes:
+      - ./perf:/workspace/perf:ro
+      - ${VF_LOAD_PRIVATE:?}:/inputs:ro
+      - ${VF_LOAD_OUTPUT:?}:/results

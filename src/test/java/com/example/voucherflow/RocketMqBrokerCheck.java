@@ -154,7 +154,10 @@ class RocketMqBrokerCheck extends MySqlIntegrationTest {
                                                             mode,
                                                             remote ? "simulator" : null,
                                                             remote ? "COURSE" : null,
-                                                            remote ? "v1" : null))
+                                                            remote ? "v1" : null,
+                                                            testStoreId(),
+                                                            "饮品",
+                                                            "到店兑换一次"))
                                             .id());
                     campaigns.publish(id);
                     return id;
@@ -197,7 +200,10 @@ class RocketMqBrokerCheck extends MySqlIntegrationTest {
                                                                         FulfillmentMode.LOCAL,
                                                                         null,
                                                                         null,
-                                                                        null))
+                                                                        null,
+                                                                        testStoreId(),
+                                                                        "饮品",
+                                                                        "到店兑换一次"))
                                                         .id());
                                 campaigns.publish(id);
                                 return id;
@@ -238,7 +244,8 @@ class RocketMqBrokerCheck extends MySqlIntegrationTest {
                         }
                     }
                 } catch (IllegalStateException ignored) {
-                    /* The native DLQ topic is created only after retry exhaustion. */ }
+                    // Broker 在消费重试耗尽后才创建死信主题，轮询早期可能还查不到。
+                }
                 if (archiveBody.get() == null) {
                     Thread.sleep(1000);
                 }
@@ -357,7 +364,10 @@ class RocketMqBrokerCheck extends MySqlIntegrationTest {
                                                                     FulfillmentMode.LOCAL,
                                                                     null,
                                                                     null,
-                                                                    null))
+                                                                    null,
+                                                                    testStoreId(),
+                                                                    "饮品",
+                                                                    "到店兑换一次"))
                                                     .id());
                             campaigns.publish(id);
                             return id;

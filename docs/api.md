@@ -27,7 +27,18 @@
 3. 登录成功后重新请求 `/api/auth/csrf`，保存更新后的 token；后续写请求使用它。
 4. 登出后旧会话失效；再次登录前重新获取 CSRF token。
 
-会话空闲期限为 30 分钟。`USER` 和 `ADMIN` 为不同职责：普通用户领取和查询本人记录，管理员管理活动、核销和对账。
+会话空闲期限为 30 分钟。普通用户（`USER`）领取和查询本人记录，店员（`CLERK`）凭码核销本店券，管理员（`ADMIN`）管理活动、门店、店员和对账，并可核销升级前的通用券。
+
+## 门店与店员
+
+管理员以已登录的会话和 CSRF token 调用以下接口。每次成功创建返回 HTTP 201 及 `data.id`。
+
+| 方法 | 路径 | JSON 字段 |
+| --- | --- | --- |
+| POST | `/admin/stores` | `name`，1～128 字符的门店名称 |
+| POST | `/admin/stores/{storeId}/clerks` | `username`、`password`。账号名为 4～50 个 ASCII 字母、数字、点、下划线或短横线，保存时转为小写。密码至少 8 个字符，UTF-8 编码至多 72 字节 |
+
+店员使用通常的登录流程。账号名重复返回 `409 USERNAME_TAKEN`。每个店员绑定一家门店，核销请求只接受券码，所属店由服务端读取。
 
 ## 活动
 
@@ -48,6 +59,9 @@
 | --- | --- | --- |
 | `name` | string | 必填，非空白，最多 128 字符 |
 | `description` | string / null | 最多 2000 字符；空值保存为空字符串 |
+| `storeId` | ID | 必填，已创建的门店 ID |
+| `redeemableItem` | string | 必填，可兑换的商品，最多 128 字符 |
+| `usageRules` | string | 必填，门店使用规则，最多 1000 字符 |
 | `totalStock` | integer | 1～1,000,000,000 |
 | `startAt` | UTC Instant | 必填，领取开始，包含此时刻 |
 | `endAt` | UTC Instant | 必填，领取结束，不包含此时刻 |
@@ -57,11 +71,11 @@
 
 窗口满足 `startAt < endAt <= redeemEndAt`。`SUPPLIER` 发布需要启用供应商和消息能力，并匹配服务端登记的供应商与协议。模拟器对应 `supplierId=simulator`、`contractVersion=v1`，商品代码由活动指定。
 
-公开列表项包含 `id`、`name`、`totalStock`、`status`、`phase`、`startAt`、`endAt`；详情增加 `description`、`redeemEndAt`、`fulfillmentMode`。`phase` 为 `NOT_STARTED`、`CLAIMABLE`、`ENDED` 或 `DISABLED`，表示时间和活动状态，不保证还有库存。
+公开列表支持可选正整数查询参数 `storeId`，按门店筛选后再按游标分页。列表项包含 `id`、`name`、`storeId`、`totalStock`、`status`、`phase`、`startAt`、`endAt`。详情增加 `description`、`redeemEndAt`、`fulfillmentMode`、`redeemableItem`、`usageRules`。发布后门店、商品和规则均冻结。`phase` 为 `NOT_STARTED`、`CLAIMABLE`、`ENDED` 或 `DISABLED`。
 
 管理详情包含 `id`、`name`、`description`、`totalStock`、`availableStock`、`reservedStock`、`issuedStock`、`status`、三个窗口时间、履约模式及配置、`createdBy`、`createdAt`、`updatedAt`。公开接口不返回剩余库存与管理信息。
 
-创建产生 `DRAFT`，草稿仅管理入口可见。只有草稿可以编辑；发布变为 `ACTIVE` 并冻结配置。重复发布 `ACTIVE` 活动返回原资源。停用将 `ACTIVE` 变为 `DISABLED`，重复停用返回原资源；停用不删除历史订单、券或流水。
+创建产生 `DRAFT`，草稿仅管理入口可见。只有草稿可以编辑。升级前的草稿须先补全门店、兑换商品和规则才能首次发布。发布变为 `ACTIVE` 并冻结配置。重复发布 `ACTIVE` 活动返回原资源。停用将 `ACTIVE` 变为 `DISABLED`，重复停用返回原资源；停用不删除历史订单、券或流水。
 
 ## 领取与订单
 
@@ -72,6 +86,16 @@
 | GET | `/me/fulfillments/{id}` | USER | 200，本人订单详情 |
 | GET | `/me/fulfillments/by-campaign/{campaignId}` | USER | 200，本人在该活动的订单 |
 | GET | `/admin/fulfillments/{id}` | ADMIN | 200，订单详情 |
+| GET | `/admin/fulfillments/overdue` | ADMIN | 等待指定时长的未终态供应商订单，支持游标分页 |
+| GET | `/admin/fulfillments/{id}/timeline` | ADMIN | 单笔订单摘要及最近 200 条已提交的履约记录 |
+
+运营用例：先查 `GET /api/admin/fulfillments/overdue?ageSeconds=300&campaignId=42`。可省略活动编号；默认等待阈值 300 秒，`afterId` 和 `size` 沿用通用分页。每项包含订单状态、任务状态、履约请求的发布状态、从受理起计算的 `waitSeconds` 和已有证据能确认的履约阶段 `lastStep`。订单终态后等待时长固定为受理至完成的秒数。
+
+再用订单号读取 `timeline`。返回 `order`、按时间排列的 `entries` 和 `truncated`；超过 200 条时保留最新记录。待发布事件用 `OUTBOX_RECORDED` 标识，本地写回发送回执用 `BROKER_RECEIPT_RECORDED` 标识。消费登记、供应商尝试、已存回执、出券、释放库存和受控修复分别有独立记录。发放尝试先落库再调用 HTTP，只有供应商结果才能证明远端是否发券。
+
+摘要的 `nextAction` 指向现有操作。`START_RECONCILIATION` 使用本单的 `campaignId` 创建对账任务。`PREVIEW_REPAIR` 用 `diffId` 获取修复预览，在预览允许的范围内携原版本和命令编号提交修复。`REVIEW_MANUALLY` 表示存在终态冲突、账目不平或迟发等需人工核对的差异。此时用 `diffType` 确认原因，从 `GET /api/admin/reconciliation/runs/{diffRunId}/diffs` 查找对应 `diffId` 的证据，并与订单时间线核对。该差异的修复预览返回空的 `allowedOperations`。`NONE` 表示终态订单当前没有需修复、人工复核或复查的差异。
+
+存在多条差异时，摘要先选可能修复的 `OPEN` 项，其次选人工复核的 `REVIEW_ONLY` 项，再选 `NEEDS_RECHECK` 项。同类优先返回最新一条。
 
 领取不需要请求体，不接受客户端指定用户身份。领取结果字段为 `orderId`、`campaignId`、`fulfillmentStatus`、`voucherId`、`replayed`。`LOCAL` 成功结果为 `FULFILLED`，并返回券 ID。
 
@@ -90,11 +114,14 @@
 | GET | `/me/vouchers` | USER | 200，本人券分页 |
 | GET | `/me/vouchers/{id}` | USER | 200，本人券详情 |
 | GET | `/admin/vouchers/{id}` | ADMIN | 200，券详情 |
-| POST | `/vouchers/{id}/redeem` | ADMIN | 200，核销回执 |
+| POST | `/vouchers/{id}/redeem` | ADMIN | 核销历史通用券，200，核销回执 |
+| POST | `/clerk/redemptions` | CLERK | 核销本店券，200，核销回执 |
 
 券详情及列表项包含 `id`、`orderId`、`campaignId`、`campaignName`、`status`、`issuedAt`、`expiresAt`、`usedAt`。展示状态为 `UNUSED`、`USED` 或 `EXPIRED`，`usedAt` 在未核销时为 `null`。
 
-核销无需请求体。回执字段为 `id`、`voucherId`、`operatorId`、`createdAt`、`replayed`。首次核销要求券未使用且未到期；重复核销返回首次回执，保留原操作人和时间，`replayed=true`，即使此时已超过券的有效期也不改变既有结果。未核销的过期券返回 `409 VOUCHER_EXPIRED`。
+门店券详情提供 `storeId`、`storeName`、`redeemableItem` 和 `usageRules`。仅本人单券详情返回 `redemptionCode`，为随机生成的 32 位小写十六进制字符串。店员传入 `{"code":"…"}`，异店券返回 `403 FORBIDDEN`，包括已经核销的券。格式正确但未找到的码返回 `404 NOT_FOUND`。管理员按 ID 的旧入口无需请求体，仅适用于历史通用券。升级前已发布且未绑定门店的活动沿用原规则，该活动在升级后签发的券仍为通用券，由管理员按 ID 核销。
+
+回执包含 `id`、`voucherId`、`operatorId`、`storeId`、`createdAt`、`replayed`。首次核销要求券未使用且未到期，同店重复核销返回首次回执，保留原操作人、门店和时间，`replayed=true`。未核销的过期券返回 `409 VOUCHER_EXPIRED`。历史通用券的门店、券码和回执门店为 `null`。
 
 ## 活动对账
 

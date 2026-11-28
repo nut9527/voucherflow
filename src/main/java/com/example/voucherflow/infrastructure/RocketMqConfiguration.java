@@ -1,15 +1,8 @@
 package com.example.voucherflow.infrastructure;
 
-import com.example.voucherflow.fulfillment.FulfillmentJobService;
-import com.example.voucherflow.notification.NotificationService;
-import com.example.voucherflow.outbox.ConsumedEventStore;
-import com.example.voucherflow.outbox.EventCodec;
-import com.example.voucherflow.outbox.EventLogContext;
-import com.example.voucherflow.outbox.MessagingProperties;
-import com.example.voucherflow.outbox.OutboxLeaseService;
-import com.example.voucherflow.outbox.RocketMqEventSender;
 import java.time.Duration;
 import java.util.Map;
+
 import org.apache.rocketmq.client.apis.ClientConfiguration;
 import org.apache.rocketmq.client.apis.ClientException;
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
@@ -22,6 +15,15 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
+import com.example.voucherflow.fulfillment.FulfillmentJobService;
+import com.example.voucherflow.notification.NotificationService;
+import com.example.voucherflow.outbox.ConsumedEventStore;
+import com.example.voucherflow.outbox.EventCodec;
+import com.example.voucherflow.outbox.EventLogContext;
+import com.example.voucherflow.outbox.MessagingProperties;
+import com.example.voucherflow.outbox.OutboxLeaseService;
+import com.example.voucherflow.outbox.RocketMqEventSender;
 
 /** 组装消息客户端，将履约消息路由到持久任务登记，将终态消息路由到通知消费。 */
 @Configuration(proxyBeanMethods = false)
@@ -66,11 +68,10 @@ public class RocketMqConfiguration {
             com.example.voucherflow.common.ExecutionProbe probe)
             throws ClientException {
         var provider = ClientServiceProvider.loadService();
-        var builder =
-                ClientConfiguration.newBuilder()
-                        .setEndpoints(properties.endpoints())
-                        .setRequestTimeout(properties.requestTimeout())
-                        .enableSsl(properties.tls());
+        var builder = ClientConfiguration.newBuilder()
+                .setEndpoints(properties.endpoints())
+                .setRequestTimeout(properties.requestTimeout())
+                .enableSsl(properties.tls());
         if (!properties.accessKey().isBlank()) {
             builder.setCredentialProvider(
                     new StaticSessionCredentialsProvider(
@@ -81,37 +82,34 @@ public class RocketMqConfiguration {
         SimpleConsumer notification = null;
         Producer producer = null;
         try {
-            fulfillment =
-                    provider.newSimpleConsumerBuilder()
-                            .setClientConfiguration(config)
-                            .setConsumerGroup("vf_fulfillment_worker")
-                            .setAwaitDuration(Duration.ofSeconds(5))
-                            .setSubscriptionExpressions(
-                                    Map.of(
-                                            EventCodec.FULFILLMENT_TOPIC,
-                                            new FilterExpression(
-                                                    "FulfillmentRequestedV1",
-                                                    FilterExpressionType.TAG)))
-                            .build();
-            notification =
-                    provider.newSimpleConsumerBuilder()
-                            .setClientConfiguration(config)
-                            .setConsumerGroup(NotificationService.CONSUMER)
-                            .setAwaitDuration(Duration.ofSeconds(5))
-                            .setSubscriptionExpressions(
-                                    Map.of(
-                                            EventCodec.NOTIFICATION_TOPIC,
-                                            new FilterExpression(
-                                                    "VoucherIssuedV1 || FulfillmentFailedV1",
-                                                    FilterExpressionType.TAG)))
-                            .build();
+            fulfillment = provider.newSimpleConsumerBuilder()
+                    .setClientConfiguration(config)
+                    .setConsumerGroup("vf_fulfillment_worker")
+                    .setAwaitDuration(Duration.ofSeconds(5))
+                    .setSubscriptionExpressions(
+                            Map.of(
+                                    EventCodec.FULFILLMENT_TOPIC,
+                                    new FilterExpression(
+                                            "FulfillmentRequestedV1",
+                                            FilterExpressionType.TAG)))
+                    .build();
+            notification = provider.newSimpleConsumerBuilder()
+                    .setClientConfiguration(config)
+                    .setConsumerGroup(NotificationService.CONSUMER)
+                    .setAwaitDuration(Duration.ofSeconds(5))
+                    .setSubscriptionExpressions(
+                            Map.of(
+                                    EventCodec.NOTIFICATION_TOPIC,
+                                    new FilterExpression(
+                                            "VoucherIssuedV1 || FulfillmentFailedV1",
+                                            FilterExpressionType.TAG)))
+                    .build();
             // 单次发送只尝试一次，后续重试次数与调度交给数据库中的 Outbox 状态管理。
-            producer =
-                    provider.newProducerBuilder()
-                            .setClientConfiguration(config)
-                            .setTopics(EventCodec.FULFILLMENT_TOPIC, EventCodec.NOTIFICATION_TOPIC)
-                            .setMaxAttempts(1)
-                            .build();
+            producer = provider.newProducerBuilder()
+                    .setClientConfiguration(config)
+                    .setTopics(EventCodec.FULFILLMENT_TOPIC, EventCodec.NOTIFICATION_TOPIC)
+                    .setMaxAttempts(1)
+                    .build();
             return new RocketMqRuntime.Clients(
                     producer,
                     fulfillment,

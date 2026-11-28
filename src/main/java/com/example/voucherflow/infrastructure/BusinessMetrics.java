@@ -1,13 +1,15 @@
 package com.example.voucherflow.infrastructure;
 
-import io.micrometer.core.instrument.MeterRegistry;
 import java.util.concurrent.atomic.AtomicLong;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+
+import io.micrometer.core.instrument.MeterRegistry;
 
 /** 定时汇总消息积压、履约停滞与对账差异，供监控系统读取业务指标。 */
 @Component
@@ -43,30 +45,30 @@ public class BusinessMetrics {
             oldestPendingEvent.set(
                     count(
                             """
-                    SELECT COALESCE(TIMESTAMPDIFF(SECOND,MIN(created_at),UTC_TIMESTAMP(3)),0)
-                    FROM (
-                        SELECT MIN(created_at) AS created_at FROM outbox_events WHERE state='PENDING'
-                        UNION ALL
-                        SELECT MIN(created_at) FROM outbox_events WHERE state='SENDING'
-                    ) oldest
-                    """));
+                                    SELECT COALESCE(TIMESTAMPDIFF(SECOND,MIN(created_at),UTC_TIMESTAMP(3)),0)
+                                    FROM (
+                                        SELECT MIN(created_at) AS created_at FROM outbox_events WHERE state='PENDING'
+                                        UNION ALL
+                                        SELECT MIN(created_at) FROM outbox_events WHERE state='SENDING'
+                                    ) oldest
+                                    """));
             paused.set(count("SELECT COUNT(*) FROM fulfillment_orders WHERE job_state='PAUSED'"));
             oldestReservation.set(
                     count(
                             """
-                    SELECT COALESCE(TIMESTAMPDIFF(SECOND,MIN(created_at),UTC_TIMESTAMP(3)),0)
-                    FROM (
-                        SELECT MIN(created_at) AS created_at FROM fulfillment_orders WHERE status='PENDING'
-                        UNION ALL
-                        SELECT MIN(created_at) FROM fulfillment_orders WHERE status='UNKNOWN'
-                    ) oldest
-                    """));
+                                    SELECT COALESCE(TIMESTAMPDIFF(SECOND,MIN(created_at),UTC_TIMESTAMP(3)),0)
+                                    FROM (
+                                        SELECT MIN(created_at) AS created_at FROM fulfillment_orders WHERE status='PENDING'
+                                        UNION ALL
+                                        SELECT MIN(created_at) FROM fulfillment_orders WHERE status='UNKNOWN'
+                                    ) oldest
+                                    """));
             openDifferences.set(
                     count(
                             """
-                    SELECT COUNT(*) FROM reconciliation_diffs
-                    WHERE state IN ('OPEN','NEEDS_RECHECK','REVIEW_ONLY')
-                    """));
+                                    SELECT COUNT(*) FROM reconciliation_diffs
+                                    WHERE state IN ('OPEN','NEEDS_RECHECK','REVIEW_ONLY')
+                                    """));
             // 全部查询完成后才更新时间，便于监控判断本轮指标是否刷新成功。
             lastRefresh.set(count("SELECT UNIX_TIMESTAMP(UTC_TIMESTAMP())"));
         } catch (DataAccessException ex) {

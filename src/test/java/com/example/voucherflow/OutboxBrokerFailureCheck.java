@@ -316,7 +316,7 @@ class OutboxBrokerFailureCheck extends MySqlIntegrationTest {
     private void dispatch(Producer producer) throws Exception {
         try (var pool = Executors.newSingleThreadExecutor()) {
             var dispatcher = new OutboxDispatcher(leases, sender(producer), pool, 1);
-            dispatcher.tick();
+            dispatcher.drain();
             dispatcher.stop();
             pool.shutdown();
             assertThat(pool.awaitTermination(15, TimeUnit.SECONDS)).isTrue();
@@ -398,7 +398,10 @@ class OutboxBrokerFailureCheck extends MySqlIntegrationTest {
                                                                     FulfillmentMode.LOCAL,
                                                                     null,
                                                                     null,
-                                                                    null))
+                                                                    null,
+                                                                    testStoreId(),
+                                                                    "饮品",
+                                                                    "到店兑换一次"))
                                                     .id());
                             campaigns.publish(id);
                             return id;

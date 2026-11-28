@@ -29,16 +29,26 @@ const completionLatency = new Trend('fulfillment_completion_duration', true);
 const replays = new Counter('unexpected_replays');
 const terminal = new Counter('fulfillment_outcomes');
 const unexpected = new Counter('claim_unexpected_errors');
+const arrivalRate = Number(__ENV.VF_SUPPLIER_RATE || 0);
+const arrivalSeconds = Number(__ENV.VF_ARRIVAL_SECONDS || 0);
+if (arrivalRate && (!Number.isInteger(arrivalRate) || arrivalRate < 1 ||
+    !Number.isInteger(arrivalSeconds) || arrivalSeconds < 1 || accounts.length !== arrivalRate * arrivalSeconds)) {
+    throw new Error('Fixed-rate supplier runs require one unique input per scheduled arrival');
+}
 
 export const options = {
     summaryTrendStats: ['avg', 'min', 'max', 'p(50)', 'p(95)', 'p(99)'],
     scenarios: {
-        claim: {
+        claim: arrivalRate ? {
+            executor: 'constant-arrival-rate', rate: arrivalRate, timeUnit: '1s', duration: `${arrivalSeconds}s`,
+            preAllocatedVUs: Number(__ENV.VF_VUS || 10), maxVUs: Number(__ENV.VF_MAX_VUS || 50), gracefulStop: '12s',
+        } : {
             executor: 'shared-iterations', vus: Math.min(Number(__ENV.VF_VUS || 10), accounts.length),
             iterations: accounts.length, maxDuration: __ENV.VF_MAX_DURATION || '3m', gracefulStop: '10s',
         },
     },
-    setupTimeout: '2m',
+    setupTimeout: __ENV.VF_SESSION_TIMEOUT || '2m',
+    teardownTimeout: __ENV.VF_SESSION_TIMEOUT || '1m',
     thresholds: { unexpected_replays: ['count==0'], claim_unexpected_errors: ['count==0'] },
 };
 
@@ -72,12 +82,14 @@ export function setup() {
 
 export default function (sessions) {
     http.cookieJar().clear(base);
+    // k6 可能在窗口右端点再调度一次迭代；输入区间只包含 [0, rate × seconds)。
+    if (arrivalRate && execution.scenario.iterationInTest >= sessions.length) return;
     replays.add(0); unexpected.add(0);
     const session = sessions[execution.scenario.iterationInTest];
     const identity = { runId, fixtureIndex: execution.scenario.iterationInTest, campaignId: session.campaignId };
     const begin = Date.now();
-    // 开始与结果分别落日志，收集脚本据此区分未启动、无响应与已响应请求。
-    console.log(JSON.stringify({ ...identity, kind: 'START' }));
+    // 分别记录请求开始和结果，便于识别未发出的请求以及已发出但缺少结果的请求。
+    console.log(JSON.stringify({ ...identity, kind: 'START', beginEpochMs: begin }));
     let response;
     try {
     response = http.post(`${base}/api/campaigns/${session.campaignId}/claim`, null, {
@@ -103,9 +115,10 @@ export default function (sessions) {
     outcomes.add(1, { result: category });
     if (category === 'error') unexpected.add(1);
     check(response, { 'claim outcome is classified': () => category !== 'error' && category !== 'replayed' });
-    if (!accepted) return;
+    // 固定速率压测由独立会话查单，虚拟用户收到领取响应后即可处理后续请求。
+    if (arrivalRate || !accepted) return;
 
-    // 接口受理并不等于履约完成，轮询终态单独记录端到端耗时。
+    // 在迭代次数固定的场景中，从发起领取计时，直到客户端观察到订单终态。
     let status = order.fulfillmentStatus;
     const maxPolls = Number(__ENV.VF_MAX_POLLS || 30);
     for (let attempt = 0; !['FULFILLED', 'FAILED'].includes(status) && attempt < maxPolls; attempt++) {
@@ -130,5 +143,5 @@ export function teardown(sessions) {
 }
 
 export function handleSummary(data) {
-    return { '.local/perf/claim-result.json': JSON.stringify(data, null, 2) };
+    return { [__ENV.VF_CLAIM_SUMMARY || '.local/perf/claim-result.json']: JSON.stringify(data, null, 2) };
 }

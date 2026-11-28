@@ -1,6 +1,7 @@
 package com.example.voucherflow.reconciliation.mapper;
 
 import java.time.Instant;
+
 import org.apache.ibatis.annotations.Mapper;
 
 /** 汇总活动账目并查找跨表关联异常，供本地一致性核对使用。 */
@@ -18,7 +19,8 @@ public interface LocalStatsMapper {
 
     Instant databaseNow();
 
-    record OrderCounts(long pending, long unknown, long fulfilled, long failed) {}
+    record OrderCounts(long pending, long unknown, long fulfilled, long failed) {
+    }
 
     record LedgerTotals(
             long reserves,
@@ -26,7 +28,9 @@ public interface LocalStatsMapper {
             long releases,
             long availableDelta,
             long reservedDelta,
-            long issuedDelta) {}
+            long issuedDelta) {
+    }
 
-    record VoucherCounts(long vouchers, long used) {}
+    record VoucherCounts(long vouchers, long used) {
+    }
 }

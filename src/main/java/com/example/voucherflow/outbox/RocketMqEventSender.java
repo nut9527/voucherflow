@@ -1,6 +1,7 @@
 package com.example.voucherflow.outbox;
 
 import java.nio.charset.StandardCharsets;
+
 import org.apache.rocketmq.client.apis.ClientException;
 import org.apache.rocketmq.client.apis.ClientServiceProvider;
 import org.apache.rocketmq.client.apis.producer.Producer;
@@ -35,14 +36,13 @@ public class RocketMqEventSender {
             throw new IllegalArgumentException("Outbox envelope identity mismatch");
         }
         var route = EventCodec.route(event.eventType());
-        var message =
-                provider.newMessageBuilder()
-                        .setTopic(route.topic())
-                        .setTag(route.tag())
-                        .setKeys(event.eventId())
-                        .addProperty("eventId", event.eventId())
-                        .setBody(leased.payload().getBytes(StandardCharsets.UTF_8))
-                        .build();
+        var message = provider.newMessageBuilder()
+                .setTopic(route.topic())
+                .setTag(route.tag())
+                .setKeys(event.eventId())
+                .addProperty("eventId", event.eventId())
+                .setBody(leased.payload().getBytes(StandardCharsets.UTF_8))
+                .build();
         try (var context = EventLogContext.open(event)) {
             var receipt = producer.send(message);
             if (receipt == null) {

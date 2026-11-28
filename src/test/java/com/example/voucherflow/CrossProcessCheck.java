@@ -63,7 +63,25 @@ class CrossProcessCheck {
                 var user = new Api(first.base(), "user-demo");
                 assertThat(user.get(second.base(), "/api/auth/me").path("username").asString())
                         .isEqualTo("user-demo");
-                long sameCampaign = campaign(admin, first.base(), 1);
+                var store =
+                        admin.request(
+                                first.base(), "POST", "/api/admin/stores", Map.of("name", "跨进程门店"));
+                assertThat(store.status).isEqualTo(201);
+                long storeId = store.data().path("id").asLong();
+                assertThat(
+                                admin.request(
+                                                first.base(),
+                                                "POST",
+                                                "/api/admin/stores/" + storeId + "/clerks",
+                                                Map.of(
+                                                        "username",
+                                                        "cross-clerk",
+                                                        "password",
+                                                        PASSWORD))
+                                        .status)
+                        .isEqualTo(201);
+                var clerk = new Api(first.base(), "cross-clerk");
+                long sameCampaign = campaign(admin, first.base(), storeId, 1);
                 var same =
                         compete(
                                 8,
@@ -90,15 +108,19 @@ class CrossProcessCheck {
                                                 + sameCampaign))
                         .isEqualTo(1);
 
+                String code =
+                        user.get(first.base(), "/api/me/vouchers/" + voucherId)
+                                .path("redemptionCode")
+                                .asString();
                 var redeemed =
                         compete(
                                 8,
                                 index ->
-                                        admin.request(
+                                        clerk.request(
                                                 index % 2 == 0 ? first.base() : second.base(),
                                                 "POST",
-                                                "/api/vouchers/" + voucherId + "/redeem",
-                                                null));
+                                                "/api/clerk/redemptions",
+                                                Map.of("code", code)));
                 assertThat(redeemed)
                         .allSatisfy(response -> assertThat(response.status).isIn(200, 201));
                 assertThat(
@@ -122,7 +144,7 @@ class CrossProcessCheck {
                                                 + voucherId))
                         .isEqualTo(1);
 
-                long stockCampaign = campaign(admin, first.base(), 7);
+                long stockCampaign = campaign(admin, first.base(), storeId, 7);
                 List<Api> users = new ArrayList<>();
                 String hash = new BCryptPasswordEncoder().encode(PASSWORD);
                 try (var connection =
@@ -229,7 +251,7 @@ class CrossProcessCheck {
         }
     }
 
-    private long campaign(Api admin, String base, int stock) throws Exception {
+    private long campaign(Api admin, String base, long storeId, int stock) throws Exception {
         var now = Instant.now();
         var response =
                 admin.request(
@@ -237,6 +259,12 @@ class CrossProcessCheck {
                         "POST",
                         "/api/admin/campaigns",
                         Map.of(
+                                "storeId",
+                                storeId,
+                                "redeemableItem",
+                                "Coffee",
+                                "usageRules",
+                                "In store",
                                 "name",
                                 "跨进程库存验证",
                                 "description",

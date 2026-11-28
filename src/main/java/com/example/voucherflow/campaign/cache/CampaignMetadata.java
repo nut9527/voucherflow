@@ -1,13 +1,13 @@
 package com.example.voucherflow.campaign.cache;
 
-import java.time.Clock;
-import java.time.Instant;
-
 import com.example.voucherflow.campaign.CampaignDtos;
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.CampaignStatus;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Objects;
 
 /** 保存可公开缓存的活动元数据，领取阶段在读取时按当前时间计算。 */
 public record CampaignMetadata(
@@ -19,7 +19,10 @@ public record CampaignMetadata(
         Instant startAt,
         Instant endAt,
         Instant redeemEndAt,
-        FulfillmentMode fulfillmentMode) {
+        FulfillmentMode fulfillmentMode,
+        Long storeId,
+        String redeemableItem,
+        String usageRules) {
     public CampaignMetadata {
         if (id < 1
                 || name == null
@@ -47,19 +50,23 @@ public record CampaignMetadata(
                 row.getStartAt(),
                 row.getEndAt(),
                 row.getRedeemEndAt(),
-                row.getFulfillmentMode());
+                row.getFulfillmentMode(),
+                row.getStoreId(),
+                row.getRedeemableItem(),
+                row.getUsageRules());
     }
 
     /** 每次读取重新计算阶段，让缓存中的活动可以随时间进入领取期或结束。 */
     public CampaignDtos.Detail toDetail(Clock clock) {
         Instant now = clock.instant();
-        CampaignPhase phase = status == CampaignStatus.DISABLED
-                ? CampaignPhase.DISABLED
-                : status == CampaignStatus.ENDED || !now.isBefore(endAt)
-                        ? CampaignPhase.ENDED
-                        : now.isBefore(startAt)
-                                ? CampaignPhase.NOT_STARTED
-                                : CampaignPhase.CLAIMABLE;
+        CampaignPhase phase =
+                status == CampaignStatus.DISABLED
+                        ? CampaignPhase.DISABLED
+                        : status == CampaignStatus.ENDED || !now.isBefore(endAt)
+                                ? CampaignPhase.ENDED
+                                : now.isBefore(startAt)
+                                        ? CampaignPhase.NOT_STARTED
+                                        : CampaignPhase.CLAIMABLE;
         return new CampaignDtos.Detail(
                 Long.toString(id),
                 name,
@@ -70,6 +77,9 @@ public record CampaignMetadata(
                 endAt,
                 description,
                 redeemEndAt,
-                fulfillmentMode);
+                fulfillmentMode,
+                Objects.toString(storeId, null),
+                redeemableItem,
+                usageRules);
     }
 }

@@ -165,7 +165,10 @@ class MessagingPersistenceIT extends MySqlIntegrationTest {
                                                                     FulfillmentMode.LOCAL,
                                                                     null,
                                                                     null,
-                                                                    null))
+                                                                    null,
+                                                                    testStoreId(),
+                                                                    "饮品",
+                                                                    "到店兑换一次"))
                                                     .id());
                             campaigns.publish(id);
                             return id;

@@ -5,6 +5,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+
 import org.apache.rocketmq.client.apis.consumer.SimpleConsumer;
 import org.apache.rocketmq.client.apis.message.MessageView;
 import org.slf4j.Logger;
@@ -34,7 +35,8 @@ public class RocketMqConsumerLoop {
             ExecutorService executor,
             int capacity,
             Duration invisible) {
-        this(group, consumer, handler, executor, capacity, invisible, (point, identity) -> {});
+        this(group, consumer, handler, executor, capacity, invisible, (point, identity) -> {
+        });
     }
 
     public RocketMqConsumerLoop(

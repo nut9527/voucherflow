@@ -1,7 +1,8 @@
 package com.example.voucherflow.issuance.model;
 
-import com.example.voucherflow.campaign.model.FulfillmentMode;
 import java.time.Instant;
+
+import com.example.voucherflow.campaign.model.FulfillmentMode;
 
 /** 订单持久化模型，保存领取身份、履约方式及供应商幂等请求快照。 */
 public class OrderRow {
