@@ -1,0 +1,6031 @@
+{
+  "title": "热门抢券初版优化：三组混合负载对照",
+  "method": {
+    "load": "每组例行预热，再连续测三个混合轮次；单轮60秒。每秒30次普通首领、20次查券、10次同店核销、2次供应商首领；从第20秒叠加每秒200次热门首领，持续10秒。",
+    "processes": "API 与领取消费者分 JVM，Redis 会话。记录每轮四段 API Timer 的独立分位数、按秒 API Hikari 样本和 API JVM 的 MySQL commit 调用栈慢 SocketRead 事件。",
+    "middleDecisionCommitsPerSecond": "每轮将首次决定按事务提交返回时间排序，中段实际吞吐 = 1600 × 1000 / (第1800笔时间戳 − 第200笔时间戳)，单位为笔/秒。",
+    "durationMetrics": "普通领券与热门受理以计划到达至成功 HTTP 响应计。requestToVoucherP95Ms 止于订单 completed_at；requestToVoucherCommittedP95Ms 止于 worker 的事务提交返回，按最终获得热门券的用户取最近秩 P95。各轮独立计算。",
+    "commitVerification": "按轮起止与热门窗口定位只属于该轮的活动；按用户关联 worker 的首次决定提交事件。压测按递增用户 ID 每5毫秒计划1次热门首领，完整的2000用户集合可复算提交口径 P95。排空自第30秒计算至最后一次决定事务返回。",
+    "criteria": "targetMet 保留每轮压测原判定。另行判定每轮成功热门领券提交口径 P95 ≤ 20000ms；排空上限仍为40000ms。allThreeRoundsMeetAllCriteria 要求三轮全数通过原判定、提交口径排空和新P95目标。",
+    "roundFields": "rounds 保留源 JSON 全部字段（含 apiDiagnostics 每秒样本）。旧事务组另补 committedDecisionSamples 和 committedDrainMs，计算方法见该组 commitDrainSource。"
+  },
+  "groups": {
+    "before65": {
+      "description": "旧本地事务，65 条/秒；先插入 PENDING，然后更新为 FULFILLED。",
+      "sourceReportSha256": "3262d010552014d27209265808a7adabb014365b2be9c18abc64902efe9d64a1",
+      "sourceWorkerLogSha256": "be89a4edde6e44e5c516d722657d8fc06a97d15570f71ad79e4fdf4f2f2a3fe6",
+      "commitDrainSource": "后算。按每轮绝对起止时间定位唯一热门活动，核对首次提交事件的用户集合后，用最后一笔提交返回时刻减去热门窗口结束时刻。其余字段逐项保留原始报告。",
+      "rounds": [
+        {
+          "scenario": "mixed",
+          "startEpochMs": 1796568971368,
+          "apiDiagnostics": {
+            "commitSocketReadThresholdMs": 10,
+            "hikari": [
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568971365
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568972366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568973366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568974366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568975374
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568976373
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568977381
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568978378
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568979373
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568980370
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568981377
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568982366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568983366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568984371
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568985373
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796568986371
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568987369
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568988369
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568989368
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568990368
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568991367
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796568992366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568993373
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568994371
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568995381
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568996375
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796568997366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568998372
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796568999374
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569000381
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569001372
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569002369
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569003379
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569004372
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569005366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569006377
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569007373
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569008369
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569009380
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569010377
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569011372
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569012366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569013373
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569014366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569015365
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569016367
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569017365
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569018366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569019378
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569020373
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569021371
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569022381
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569023376
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569024372
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569025372
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569026370
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569027366
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569028367
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569029375
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569030365
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569031376
+              }
+            ],
+            "slowCommitSocketReads": [
+              {
+                "endEpochSecond": 1796568975,
+                "count": 1,
+                "totalMs": 26.4198,
+                "maxMs": 26.4198
+              },
+              {
+                "endEpochSecond": 1796568976,
+                "count": 1,
+                "totalMs": 10.0578,
+                "maxMs": 10.0578
+              },
+              {
+                "endEpochSecond": 1796568977,
+                "count": 1,
+                "totalMs": 10.7022,
+                "maxMs": 10.7022
+              },
+              {
+                "endEpochSecond": 1796568991,
+                "count": 8,
+                "totalMs": 101.6247,
+                "maxMs": 15.2925
+              },
+              {
+                "endEpochSecond": 1796568992,
+                "count": 13,
+                "totalMs": 165.5124,
+                "maxMs": 19.2708
+              },
+              {
+                "endEpochSecond": 1796568993,
+                "count": 5,
+                "totalMs": 54.4693,
+                "maxMs": 12.9659
+              },
+              {
+                "endEpochSecond": 1796568994,
+                "count": 7,
+                "totalMs": 77.3651,
+                "maxMs": 13.6235
+              },
+              {
+                "endEpochSecond": 1796568995,
+                "count": 1,
+                "totalMs": 11.6603,
+                "maxMs": 11.6603
+              },
+              {
+                "endEpochSecond": 1796568996,
+                "count": 1,
+                "totalMs": 11.99,
+                "maxMs": 11.99
+              },
+              {
+                "endEpochSecond": 1796568997,
+                "count": 3,
+                "totalMs": 37.8477,
+                "maxMs": 13.309
+              },
+              {
+                "endEpochSecond": 1796568998,
+                "count": 3,
+                "totalMs": 33.0799,
+                "maxMs": 12.1659
+              },
+              {
+                "endEpochSecond": 1796568999,
+                "count": 1,
+                "totalMs": 14.536,
+                "maxMs": 14.536
+              },
+              {
+                "endEpochSecond": 1796569000,
+                "count": 1,
+                "totalMs": 14.0237,
+                "maxMs": 14.0237
+              },
+              {
+                "endEpochSecond": 1796569001,
+                "count": 2,
+                "totalMs": 24.4614,
+                "maxMs": 14.1726
+              },
+              {
+                "endEpochSecond": 1796569004,
+                "count": 2,
+                "totalMs": 23.5929,
+                "maxMs": 12.8369
+              },
+              {
+                "endEpochSecond": 1796569005,
+                "count": 1,
+                "totalMs": 10.7842,
+                "maxMs": 10.7842
+              },
+              {
+                "endEpochSecond": 1796569006,
+                "count": 1,
+                "totalMs": 12.7139,
+                "maxMs": 12.7139
+              },
+              {
+                "endEpochSecond": 1796569010,
+                "count": 1,
+                "totalMs": 10.6007,
+                "maxMs": 10.6007
+              },
+              {
+                "endEpochSecond": 1796569018,
+                "count": 1,
+                "totalMs": 14.5218,
+                "maxMs": 14.5218
+              }
+            ]
+          },
+          "worker": "separate-jvm",
+          "workerRate": 65,
+          "apiStageTimingsMs": {
+            "admission": {
+              "count": 2000,
+              "p95Ms": 8.2521,
+              "p99Ms": 10.8815
+            },
+            "reserve": {
+              "count": 2000,
+              "p95Ms": 4.0367,
+              "p99Ms": 5.7329
+            },
+            "broker.ack": {
+              "count": 2000,
+              "p95Ms": 11.6624,
+              "p99Ms": 18.3397
+            },
+            "confirm": {
+              "count": 2000,
+              "p95Ms": 4.5491,
+              "p99Ms": 5.89
+            }
+          },
+          "sessionStore": "redis",
+          "meanBrokerAckMs": 5.70727585,
+          "round": 1,
+          "burstRate": 200,
+          "hotStock": 2000,
+          "plannedHot": 2000,
+          "mixedSeconds": 60,
+          "accepted": 2000,
+          "decisions": 2000,
+          "peakDecisionsCommittedPerSecond": 65,
+          "issued": 2000,
+          "soldOut": 0,
+          "pendingOrUnknown": 0,
+          "decidedWithoutReceipt": 0,
+          "missingAccepted": 0,
+          "queryMismatch": 0,
+          "requestToVoucherP95Ms": 21068,
+          "committedVoucherSamples": 2000,
+          "requestToVoucherCommittedP95Ms": 21078,
+          "drainMs": 21663,
+          "issuedPerSecondIncludingDrain": 63.16520860310141,
+          "missingOrMismatchedBusinessFacts": 0,
+          "supplierRequestToVoucherP95Ms": 556,
+          "supplierVouchersMatched": true,
+          "redemptions": 600,
+          "flows": {
+            "direct": {
+              "outcomes": {
+                "OK": 1800
+              },
+              "successfulP95Ms": 65,
+              "dispatchP95Ms": 16,
+              "valid": 1800,
+              "planned": 1800
+            },
+            "read": {
+              "outcomes": {
+                "OK": 1200
+              },
+              "successfulP95Ms": 24,
+              "dispatchP95Ms": 15,
+              "valid": 1200,
+              "planned": 1200
+            },
+            "redeem": {
+              "outcomes": {
+                "OK": 600
+              },
+              "successfulP95Ms": 46,
+              "dispatchP95Ms": 15,
+              "valid": 600,
+              "planned": 600
+            },
+            "supplier": {
+              "outcomes": {
+                "OK": 120
+              },
+              "successfulP95Ms": 56,
+              "dispatchP95Ms": 15,
+              "valid": 120,
+              "planned": 120
+            },
+            "queued": {
+              "outcomes": {
+                "OK": 2000
+              },
+              "successfulP95Ms": 55,
+              "dispatchP95Ms": 15,
+              "valid": 2000,
+              "planned": 2000
+            }
+          },
+          "consistent": true,
+          "targetMet": true,
+          "peakTrackedPending": 1382,
+          "maxObservedOldestAgeMs": 23730,
+          "peakAcceptedPerSecond": 203,
+          "distinctAccepted": 2000,
+          "committedDecisionSamples": 2000,
+          "committedDrainMs": 21666
+        },
+        {
+          "scenario": "mixed",
+          "startEpochMs": 1796569035240,
+          "apiDiagnostics": {
+            "commitSocketReadThresholdMs": 10,
+            "hikari": [
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569035240
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569036243
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569037249
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569038243
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 4,
+                "sampleEpochMs": 1796569039253
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569040239
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569041246
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569042243
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569043240
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569044239
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569045249
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569046242
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569047253
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569048247
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569049243
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569050249
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569051246
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569052241
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569053253
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569054247
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569055241
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569056240
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569057245
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569058253
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569059240
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569060239
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569061239
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569062241
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569063245
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569064239
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569065240
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569066239
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569067240
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569068247
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569069243
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569070254
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569071250
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569072246
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569073239
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569074239
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569075239
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569076249
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569077243
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569078241
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569079241
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569080240
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569081255
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569082240
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569083253
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569084245
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569085253
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569086250
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569087242
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569088254
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569089246
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569090244
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569091241
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569092252
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569093247
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569094240
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569095240
+              }
+            ],
+            "slowCommitSocketReads": [
+              {
+                "endEpochSecond": 1796569047,
+                "count": 1,
+                "totalMs": 18.9555,
+                "maxMs": 18.9555
+              },
+              {
+                "endEpochSecond": 1796569048,
+                "count": 1,
+                "totalMs": 13.8921,
+                "maxMs": 13.8921
+              },
+              {
+                "endEpochSecond": 1796569049,
+                "count": 3,
+                "totalMs": 44.8853,
+                "maxMs": 21.7565
+              },
+              {
+                "endEpochSecond": 1796569052,
+                "count": 1,
+                "totalMs": 10.8641,
+                "maxMs": 10.8641
+              },
+              {
+                "endEpochSecond": 1796569057,
+                "count": 1,
+                "totalMs": 10.621,
+                "maxMs": 10.621
+              },
+              {
+                "endEpochSecond": 1796569058,
+                "count": 1,
+                "totalMs": 11.1858,
+                "maxMs": 11.1858
+              },
+              {
+                "endEpochSecond": 1796569062,
+                "count": 1,
+                "totalMs": 10.4293,
+                "maxMs": 10.4293
+              },
+              {
+                "endEpochSecond": 1796569064,
+                "count": 1,
+                "totalMs": 12.3735,
+                "maxMs": 12.3735
+              },
+              {
+                "endEpochSecond": 1796569071,
+                "count": 2,
+                "totalMs": 22.3855,
+                "maxMs": 11.4974
+              },
+              {
+                "endEpochSecond": 1796569072,
+                "count": 1,
+                "totalMs": 12.8949,
+                "maxMs": 12.8949
+              },
+              {
+                "endEpochSecond": 1796569080,
+                "count": 2,
+                "totalMs": 23.6224,
+                "maxMs": 11.8867
+              },
+              {
+                "endEpochSecond": 1796569081,
+                "count": 1,
+                "totalMs": 11.1829,
+                "maxMs": 11.1829
+              },
+              {
+                "endEpochSecond": 1796569082,
+                "count": 1,
+                "totalMs": 11.7196,
+                "maxMs": 11.7196
+              },
+              {
+                "endEpochSecond": 1796569092,
+                "count": 1,
+                "totalMs": 11.4838,
+                "maxMs": 11.4838
+              }
+            ]
+          },
+          "worker": "separate-jvm",
+          "workerRate": 65,
+          "apiStageTimingsMs": {
+            "admission": {
+              "count": 2000,
+              "p95Ms": 5.7089,
+              "p99Ms": 6.9893
+            },
+            "reserve": {
+              "count": 2000,
+              "p95Ms": 3.2985,
+              "p99Ms": 4.553
+            },
+            "broker.ack": {
+              "count": 2000,
+              "p95Ms": 6.6488,
+              "p99Ms": 12.7793
+            },
+            "confirm": {
+              "count": 2000,
+              "p95Ms": 3.2836,
+              "p99Ms": 4.4923
+            }
+          },
+          "sessionStore": "redis",
+          "meanBrokerAckMs": 3.834109049999999,
+          "round": 2,
+          "burstRate": 200,
+          "hotStock": 2000,
+          "plannedHot": 2000,
+          "mixedSeconds": 60,
+          "accepted": 2000,
+          "decisions": 2000,
+          "peakDecisionsCommittedPerSecond": 66,
+          "issued": 2000,
+          "soldOut": 0,
+          "pendingOrUnknown": 0,
+          "decidedWithoutReceipt": 0,
+          "missingAccepted": 0,
+          "queryMismatch": 0,
+          "requestToVoucherP95Ms": 20883,
+          "committedVoucherSamples": 2000,
+          "requestToVoucherCommittedP95Ms": 20894,
+          "drainMs": 21385,
+          "issuedPerSecondIncludingDrain": 63.724709256014016,
+          "missingOrMismatchedBusinessFacts": 0,
+          "supplierRequestToVoucherP95Ms": 552,
+          "supplierVouchersMatched": true,
+          "redemptions": 600,
+          "flows": {
+            "direct": {
+              "outcomes": {
+                "OK": 1800
+              },
+              "successfulP95Ms": 49,
+              "dispatchP95Ms": 15,
+              "valid": 1800,
+              "planned": 1800
+            },
+            "read": {
+              "outcomes": {
+                "OK": 1200
+              },
+              "successfulP95Ms": 21,
+              "dispatchP95Ms": 15,
+              "valid": 1200,
+              "planned": 1200
+            },
+            "redeem": {
+              "outcomes": {
+                "OK": 600
+              },
+              "successfulP95Ms": 36,
+              "dispatchP95Ms": 15,
+              "valid": 600,
+              "planned": 600
+            },
+            "supplier": {
+              "outcomes": {
+                "OK": 120
+              },
+              "successfulP95Ms": 44,
+              "dispatchP95Ms": 14,
+              "valid": 120,
+              "planned": 120
+            },
+            "queued": {
+              "outcomes": {
+                "OK": 2000
+              },
+              "successfulP95Ms": 35,
+              "dispatchP95Ms": 14,
+              "valid": 2000,
+              "planned": 2000
+            }
+          },
+          "consistent": true,
+          "targetMet": true,
+          "peakTrackedPending": 1361,
+          "maxObservedOldestAgeMs": 21799,
+          "peakAcceptedPerSecond": 203,
+          "distinctAccepted": 2000,
+          "committedDecisionSamples": 2000,
+          "committedDrainMs": 21389
+        },
+        {
+          "scenario": "mixed",
+          "startEpochMs": 1796569098798,
+          "apiDiagnostics": {
+            "commitSocketReadThresholdMs": 10,
+            "hikari": [
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569098798
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569099809
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569100801
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569101800
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569102799
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569103798
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569104797
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569105806
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569106802
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569107798
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569108810
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569109807
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569110806
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569111806
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569112803
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569113799
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569114810
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569115806
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569116807
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569117805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569118803
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569119811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569120804
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569121810
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569122804
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569123810
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569124801
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569125811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569126810
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569127802
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569128811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569129803
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569130800
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569131811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569132803
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569133798
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569134810
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569135803
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569136798
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569137811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569138809
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569139805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569140804
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569141804
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569142810
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569143807
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569144802
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569145799
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569146808
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569147801
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569148812
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569149808
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569150804
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569151799
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569152807
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569153802
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569154811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569155802
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569156810
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 4,
+                "sampleEpochMs": 1796569157806
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569158799
+              }
+            ],
+            "slowCommitSocketReads": [
+              {
+                "endEpochSecond": 1796569110,
+                "count": 1,
+                "totalMs": 10.751,
+                "maxMs": 10.751
+              },
+              {
+                "endEpochSecond": 1796569114,
+                "count": 1,
+                "totalMs": 10.5428,
+                "maxMs": 10.5428
+              },
+              {
+                "endEpochSecond": 1796569115,
+                "count": 1,
+                "totalMs": 10.1313,
+                "maxMs": 10.1313
+              },
+              {
+                "endEpochSecond": 1796569116,
+                "count": 1,
+                "totalMs": 11.2294,
+                "maxMs": 11.2294
+              },
+              {
+                "endEpochSecond": 1796569120,
+                "count": 2,
+                "totalMs": 31.964,
+                "maxMs": 16.0728
+              },
+              {
+                "endEpochSecond": 1796569121,
+                "count": 3,
+                "totalMs": 33.8138,
+                "maxMs": 11.6839
+              },
+              {
+                "endEpochSecond": 1796569122,
+                "count": 3,
+                "totalMs": 32.6406,
+                "maxMs": 11.3399
+              },
+              {
+                "endEpochSecond": 1796569125,
+                "count": 5,
+                "totalMs": 53.4889,
+                "maxMs": 11.1763
+              },
+              {
+                "endEpochSecond": 1796569127,
+                "count": 2,
+                "totalMs": 26.2885,
+                "maxMs": 14.238
+              },
+              {
+                "endEpochSecond": 1796569128,
+                "count": 2,
+                "totalMs": 20.8731,
+                "maxMs": 10.6129
+              },
+              {
+                "endEpochSecond": 1796569134,
+                "count": 1,
+                "totalMs": 10.0548,
+                "maxMs": 10.0548
+              },
+              {
+                "endEpochSecond": 1796569137,
+                "count": 1,
+                "totalMs": 11.4161,
+                "maxMs": 11.4161
+              },
+              {
+                "endEpochSecond": 1796569139,
+                "count": 4,
+                "totalMs": 59.3122,
+                "maxMs": 19.3891
+              },
+              {
+                "endEpochSecond": 1796569140,
+                "count": 1,
+                "totalMs": 10.073,
+                "maxMs": 10.073
+              },
+              {
+                "endEpochSecond": 1796569142,
+                "count": 3,
+                "totalMs": 35.3157,
+                "maxMs": 12.7034
+              },
+              {
+                "endEpochSecond": 1796569147,
+                "count": 1,
+                "totalMs": 12.805,
+                "maxMs": 12.805
+              },
+              {
+                "endEpochSecond": 1796569149,
+                "count": 2,
+                "totalMs": 22.0599,
+                "maxMs": 11.3529
+              },
+              {
+                "endEpochSecond": 1796569150,
+                "count": 1,
+                "totalMs": 12.4457,
+                "maxMs": 12.4457
+              },
+              {
+                "endEpochSecond": 1796569151,
+                "count": 1,
+                "totalMs": 11.3926,
+                "maxMs": 11.3926
+              },
+              {
+                "endEpochSecond": 1796569152,
+                "count": 2,
+                "totalMs": 33.5533,
+                "maxMs": 17.5374
+              },
+              {
+                "endEpochSecond": 1796569153,
+                "count": 2,
+                "totalMs": 24.5718,
+                "maxMs": 13.3852
+              },
+              {
+                "endEpochSecond": 1796569155,
+                "count": 1,
+                "totalMs": 11.368,
+                "maxMs": 11.368
+              },
+              {
+                "endEpochSecond": 1796569156,
+                "count": 1,
+                "totalMs": 10.5228,
+                "maxMs": 10.5228
+              }
+            ]
+          },
+          "worker": "separate-jvm",
+          "workerRate": 65,
+          "apiStageTimingsMs": {
+            "admission": {
+              "count": 2000,
+              "p95Ms": 6.479,
+              "p99Ms": 7.967
+            },
+            "reserve": {
+              "count": 2000,
+              "p95Ms": 2.8859,
+              "p99Ms": 4.2954
+            },
+            "broker.ack": {
+              "count": 2000,
+              "p95Ms": 6.4299,
+              "p99Ms": 10.6903
+            },
+            "confirm": {
+              "count": 2000,
+              "p95Ms": 3.2855,
+              "p99Ms": 4.8847
+            }
+          },
+          "sessionStore": "redis",
+          "meanBrokerAckMs": 3.5223336,
+          "round": 3,
+          "burstRate": 200,
+          "hotStock": 2000,
+          "plannedHot": 2000,
+          "mixedSeconds": 60,
+          "accepted": 2000,
+          "decisions": 2000,
+          "peakDecisionsCommittedPerSecond": 65,
+          "issued": 2000,
+          "soldOut": 0,
+          "pendingOrUnknown": 0,
+          "decidedWithoutReceipt": 0,
+          "missingAccepted": 0,
+          "queryMismatch": 0,
+          "requestToVoucherP95Ms": 20615,
+          "committedVoucherSamples": 2000,
+          "requestToVoucherCommittedP95Ms": 20628,
+          "drainMs": 21361,
+          "issuedPerSecondIncludingDrain": 63.773476611077456,
+          "missingOrMismatchedBusinessFacts": 0,
+          "supplierRequestToVoucherP95Ms": 551,
+          "supplierVouchersMatched": true,
+          "redemptions": 600,
+          "flows": {
+            "direct": {
+              "outcomes": {
+                "OK": 1800
+              },
+              "successfulP95Ms": 55,
+              "dispatchP95Ms": 15,
+              "valid": 1800,
+              "planned": 1800
+            },
+            "read": {
+              "outcomes": {
+                "OK": 1200
+              },
+              "successfulP95Ms": 23,
+              "dispatchP95Ms": 15,
+              "valid": 1200,
+              "planned": 1200
+            },
+            "redeem": {
+              "outcomes": {
+                "OK": 600
+              },
+              "successfulP95Ms": 41,
+              "dispatchP95Ms": 15,
+              "valid": 600,
+              "planned": 600
+            },
+            "supplier": {
+              "outcomes": {
+                "OK": 120
+              },
+              "successfulP95Ms": 55,
+              "dispatchP95Ms": 15,
+              "valid": 120,
+              "planned": 120
+            },
+            "queued": {
+              "outcomes": {
+                "OK": 2000
+              },
+              "successfulP95Ms": 38,
+              "dispatchP95Ms": 15,
+              "valid": 2000,
+              "planned": 2000
+            }
+          },
+          "consistent": true,
+          "targetMet": true,
+          "peakTrackedPending": 1360,
+          "maxObservedOldestAgeMs": 21703,
+          "peakAcceptedPerSecond": 203,
+          "distinctAccepted": 2000,
+          "committedDecisionSamples": 2000,
+          "committedDrainMs": 21367
+        }
+      ],
+      "verification": [
+        {
+          "round": 1,
+          "campaignId": 2,
+          "uniqueDecisionLogUsers": 2000,
+          "duplicateDecisionLogUsers": 0,
+          "committedP95RecomputedFromLog": true,
+          "commitP95Within20s": false,
+          "committedDrainWithin40s": true,
+          "middleDecisionCommitsPerSecond": 63.964,
+          "allCriteriaIncluding20sMet": false
+        },
+        {
+          "round": 2,
+          "campaignId": 6,
+          "uniqueDecisionLogUsers": 2000,
+          "duplicateDecisionLogUsers": 0,
+          "committedP95RecomputedFromLog": true,
+          "commitP95Within20s": false,
+          "committedDrainWithin40s": true,
+          "middleDecisionCommitsPerSecond": 64.013,
+          "allCriteriaIncluding20sMet": false
+        },
+        {
+          "round": 3,
+          "campaignId": 10,
+          "uniqueDecisionLogUsers": 2000,
+          "duplicateDecisionLogUsers": 0,
+          "committedP95RecomputedFromLog": true,
+          "commitP95Within20s": false,
+          "committedDrainWithin40s": true,
+          "middleDecisionCommitsPerSecond": 63.997,
+          "allCriteriaIncluding20sMet": false
+        }
+      ],
+      "allThreeRoundsMeet20sCommitP95": false,
+      "allThreeRoundsMeetAllCriteria": false
+    },
+    "after65": {
+      "description": "本地订单一次插入 FULFILLED，65 条/秒；同速率对照事务改动。",
+      "sourceReportSha256": "4e57d78365fda6511b50b13f9331afbab990e61b0af9a0dea528b9f7b89c69ff",
+      "sourceWorkerLogSha256": "faa880f1e3d2195f0d196abab728d78283211f5728eca913562e0e278698ad14",
+      "commitDrainSource": "压测运行时记录；汇总时再次从消费者首决日志核对样本数与排空时间。",
+      "rounds": [
+        {
+          "scenario": "mixed",
+          "startEpochMs": 1796569328309,
+          "apiDiagnostics": {
+            "hikari": [
+              {
+                "sampleEpochMs": 1796569328306,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569329321,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569330312,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569331308,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569332319,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569333311,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569334319,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569335313,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569336306,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569337307,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569338317,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569339312,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569340309,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569341307,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569342319,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569343313,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569344308,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569345308,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569346319,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569347318,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569348315,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569349310,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569350315,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569351308,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569352317,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569353308,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569354316,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569355309,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569356312,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569357315,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569358318,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569359311,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569360307,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569361306,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569362317,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569363310,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569364319,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569365313,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569366309,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569367315,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569368308,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569369321,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569370313,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569371321,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569372315,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569373311,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569374317,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569375311,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569376319,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569377309,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569378313,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569379308,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569380316,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569381310,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569382318,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569383311,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569384319,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569385314,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569386308,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569387308,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569388306,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              }
+            ],
+            "commitSocketReadThresholdMs": 10,
+            "slowCommitSocketReads": [
+              {
+                "count": 1,
+                "endEpochSecond": 1796569328,
+                "maxMs": 27.5087,
+                "totalMs": 27.5087
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569346,
+                "maxMs": 14.5645,
+                "totalMs": 14.5645
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569348,
+                "maxMs": 12.7477,
+                "totalMs": 12.7477
+              },
+              {
+                "count": 4,
+                "endEpochSecond": 1796569349,
+                "maxMs": 13.3338,
+                "totalMs": 49.7778
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569350,
+                "maxMs": 14.7595,
+                "totalMs": 14.7595
+              },
+              {
+                "count": 4,
+                "endEpochSecond": 1796569352,
+                "maxMs": 32.0352,
+                "totalMs": 66.452
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569377,
+                "maxMs": 11.0564,
+                "totalMs": 11.0564
+              }
+            ]
+          },
+          "worker": "separate-jvm",
+          "workerRate": 65,
+          "apiStageTimingsMs": {
+            "admission": {
+              "count": 2000,
+              "p95Ms": 7.8131,
+              "p99Ms": 11.1478
+            },
+            "reserve": {
+              "count": 2000,
+              "p95Ms": 1.6896,
+              "p99Ms": 2.5468
+            },
+            "broker.ack": {
+              "count": 2000,
+              "p95Ms": 7.9893,
+              "p99Ms": 13.1524
+            },
+            "confirm": {
+              "count": 2000,
+              "p95Ms": 1.8008,
+              "p99Ms": 2.4697
+            }
+          },
+          "sessionStore": "redis",
+          "meanBrokerAckMs": 4.240529950000001,
+          "round": 1,
+          "burstRate": 200,
+          "hotStock": 2000,
+          "plannedHot": 2000,
+          "mixedSeconds": 60,
+          "accepted": 2000,
+          "decisions": 2000,
+          "peakDecisionsCommittedPerSecond": 59,
+          "issued": 2000,
+          "soldOut": 0,
+          "pendingOrUnknown": 0,
+          "decidedWithoutReceipt": 0,
+          "missingAccepted": 0,
+          "queryMismatch": 0,
+          "requestToVoucherP95Ms": 26374,
+          "committedDecisionSamples": 2000,
+          "committedDrainMs": 27141,
+          "committedVoucherSamples": 2000,
+          "requestToVoucherCommittedP95Ms": 26386,
+          "drainMs": 27138,
+          "issuedPerSecondIncludingDrain": 53.85319618719371,
+          "missingOrMismatchedBusinessFacts": 0,
+          "supplierRequestToVoucherP95Ms": 574,
+          "supplierVouchersMatched": true,
+          "redemptions": 600,
+          "flows": {
+            "direct": {
+              "valid": 1800,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 48,
+              "outcomes": {
+                "OK": 1800
+              },
+              "planned": 1800
+            },
+            "read": {
+              "valid": 1200,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 22,
+              "outcomes": {
+                "OK": 1200
+              },
+              "planned": 1200
+            },
+            "redeem": {
+              "valid": 600,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 36,
+              "outcomes": {
+                "OK": 600
+              },
+              "planned": 600
+            },
+            "supplier": {
+              "valid": 120,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 49,
+              "outcomes": {
+                "OK": 120
+              },
+              "planned": 120
+            },
+            "queued": {
+              "valid": 2000,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 43,
+              "outcomes": {
+                "OK": 2000
+              },
+              "planned": 2000
+            }
+          },
+          "consistent": true,
+          "targetMet": true,
+          "peakTrackedPending": 1463,
+          "maxObservedOldestAgeMs": 28004,
+          "peakAcceptedPerSecond": 201,
+          "distinctAccepted": 2000
+        },
+        {
+          "scenario": "mixed",
+          "startEpochMs": 1796569391712,
+          "apiDiagnostics": {
+            "hikari": [
+              {
+                "sampleEpochMs": 1796569391711,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569392714,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569393724,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569394722,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569395721,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569396718,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569397712,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569398724,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569399717,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569400718,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569401717,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569402719,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569403714,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569404725,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569405712,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569406714,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569407712,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569408711,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569409724,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569410721,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569411723,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569412712,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569413716,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569414718,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569415724,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569416716,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569417714,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569418719,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569419725,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569420718,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569421714,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569422725,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569423717,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569424721,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569425721,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569426724,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569427715,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569428720,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569429716,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569430724,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569431716,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569432725,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569433719,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569434713,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569435719,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569436726,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569437722,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569438718,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569439712,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569440721,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569441712,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569442722,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569443716,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569444726,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569445719,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569446714,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569447727,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569448723,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569449718,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569450716,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569451712,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              }
+            ],
+            "commitSocketReadThresholdMs": 10,
+            "slowCommitSocketReads": [
+              {
+                "count": 2,
+                "endEpochSecond": 1796569414,
+                "maxMs": 11.1738,
+                "totalMs": 21.2779
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569423,
+                "maxMs": 10.2029,
+                "totalMs": 10.2029
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569428,
+                "maxMs": 44.7252,
+                "totalMs": 54.901
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569429,
+                "maxMs": 10.6201,
+                "totalMs": 10.6201
+              },
+              {
+                "count": 5,
+                "endEpochSecond": 1796569448,
+                "maxMs": 12.436,
+                "totalMs": 56.8768
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569449,
+                "maxMs": 10.9532,
+                "totalMs": 21.7178
+              },
+              {
+                "count": 3,
+                "endEpochSecond": 1796569450,
+                "maxMs": 23.0722,
+                "totalMs": 58.2083
+              }
+            ]
+          },
+          "worker": "separate-jvm",
+          "workerRate": 65,
+          "apiStageTimingsMs": {
+            "admission": {
+              "count": 2000,
+              "p95Ms": 6.2429,
+              "p99Ms": 7.0128
+            },
+            "reserve": {
+              "count": 2000,
+              "p95Ms": 1.1959,
+              "p99Ms": 1.4851
+            },
+            "broker.ack": {
+              "count": 2000,
+              "p95Ms": 4.554,
+              "p99Ms": 7.4439
+            },
+            "confirm": {
+              "count": 2000,
+              "p95Ms": 1.2222,
+              "p99Ms": 1.6963
+            }
+          },
+          "sessionStore": "redis",
+          "meanBrokerAckMs": 2.8603198499999998,
+          "round": 2,
+          "burstRate": 200,
+          "hotStock": 2000,
+          "plannedHot": 2000,
+          "mixedSeconds": 60,
+          "accepted": 2000,
+          "decisions": 2000,
+          "peakDecisionsCommittedPerSecond": 56,
+          "issued": 2000,
+          "soldOut": 0,
+          "pendingOrUnknown": 0,
+          "decidedWithoutReceipt": 0,
+          "missingAccepted": 0,
+          "queryMismatch": 0,
+          "requestToVoucherP95Ms": 26666,
+          "committedDecisionSamples": 2000,
+          "committedDrainMs": 27344,
+          "committedVoucherSamples": 2000,
+          "requestToVoucherCommittedP95Ms": 26676,
+          "drainMs": 27342,
+          "issuedPerSecondIncludingDrain": 53.558995233249426,
+          "missingOrMismatchedBusinessFacts": 0,
+          "supplierRequestToVoucherP95Ms": 533,
+          "supplierVouchersMatched": true,
+          "redemptions": 600,
+          "flows": {
+            "direct": {
+              "valid": 1800,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 39,
+              "outcomes": {
+                "OK": 1800
+              },
+              "planned": 1800
+            },
+            "read": {
+              "valid": 1200,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 21,
+              "outcomes": {
+                "OK": 1200
+              },
+              "planned": 1200
+            },
+            "redeem": {
+              "valid": 600,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 31,
+              "outcomes": {
+                "OK": 600
+              },
+              "planned": 600
+            },
+            "supplier": {
+              "valid": 120,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 37,
+              "outcomes": {
+                "OK": 120
+              },
+              "planned": 120
+            },
+            "queued": {
+              "valid": 2000,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 32,
+              "outcomes": {
+                "OK": 2000
+              },
+              "planned": 2000
+            }
+          },
+          "consistent": true,
+          "targetMet": true,
+          "peakTrackedPending": 1462,
+          "maxObservedOldestAgeMs": 28271,
+          "peakAcceptedPerSecond": 202,
+          "distinctAccepted": 2000
+        },
+        {
+          "scenario": "mixed",
+          "startEpochMs": 1796569455279,
+          "apiDiagnostics": {
+            "hikari": [
+              {
+                "sampleEpochMs": 1796569455279,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569456286,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569457279,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569458289,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569459286,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569460288,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569461287,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569462283,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569463279,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569464292,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569465292,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569466287,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569467290,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569468284,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569469290,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569470286,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569471286,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569472282,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569473279,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569474292,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569475288,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569476282,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569477286,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569478278,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569479288,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569480280,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569481287,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569482280,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569483284,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569484292,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569485283,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569486287,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569487293,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569488281,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569489283,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569490287,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569491279,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569492279,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569493287,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569494284,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569495284,
+                "active": 2,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569496279,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569497283,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569498279,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569499286,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569500291,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569501283,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569502279,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569503289,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569504283,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569505278,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569506288,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569507284,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569508282,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569509280,
+                "active": 1,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569510290,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569511283,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569512281,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569513279,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              },
+              {
+                "sampleEpochMs": 1796569514290,
+                "active": 0,
+                "pending": 0,
+                "capacity": 16
+              }
+            ],
+            "commitSocketReadThresholdMs": 10,
+            "slowCommitSocketReads": [
+              {
+                "count": 6,
+                "endEpochSecond": 1796569455,
+                "maxMs": 12.4502,
+                "totalMs": 66.8866
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569456,
+                "maxMs": 10.934,
+                "totalMs": 10.934
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569457,
+                "maxMs": 19.4159,
+                "totalMs": 30.0158
+              },
+              {
+                "count": 4,
+                "endEpochSecond": 1796569458,
+                "maxMs": 10.9595,
+                "totalMs": 41.9419
+              },
+              {
+                "count": 3,
+                "endEpochSecond": 1796569459,
+                "maxMs": 14.3143,
+                "totalMs": 35.0409
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569460,
+                "maxMs": 10.83,
+                "totalMs": 10.83
+              },
+              {
+                "count": 3,
+                "endEpochSecond": 1796569461,
+                "maxMs": 10.6647,
+                "totalMs": 30.7836
+              },
+              {
+                "count": 3,
+                "endEpochSecond": 1796569462,
+                "maxMs": 12.8697,
+                "totalMs": 34.9585
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569463,
+                "maxMs": 10.9506,
+                "totalMs": 21.8231
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569465,
+                "maxMs": 11.2084,
+                "totalMs": 21.5253
+              },
+              {
+                "count": 4,
+                "endEpochSecond": 1796569466,
+                "maxMs": 11.3076,
+                "totalMs": 43.0561
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569467,
+                "maxMs": 13.0108,
+                "totalMs": 24.6291
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569468,
+                "maxMs": 10.6469,
+                "totalMs": 20.8145
+              },
+              {
+                "count": 5,
+                "endEpochSecond": 1796569469,
+                "maxMs": 15.6466,
+                "totalMs": 61.4291
+              },
+              {
+                "count": 5,
+                "endEpochSecond": 1796569471,
+                "maxMs": 11.9567,
+                "totalMs": 54.5307
+              },
+              {
+                "count": 3,
+                "endEpochSecond": 1796569472,
+                "maxMs": 23.9095,
+                "totalMs": 61.6071
+              },
+              {
+                "count": 3,
+                "endEpochSecond": 1796569473,
+                "maxMs": 10.6541,
+                "totalMs": 31.2119
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569474,
+                "maxMs": 11.3438,
+                "totalMs": 11.3438
+              },
+              {
+                "count": 4,
+                "endEpochSecond": 1796569475,
+                "maxMs": 17.7646,
+                "totalMs": 53.4424
+              },
+              {
+                "count": 6,
+                "endEpochSecond": 1796569476,
+                "maxMs": 12.0846,
+                "totalMs": 65.5305
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569477,
+                "maxMs": 10.9289,
+                "totalMs": 21.6269
+              },
+              {
+                "count": 4,
+                "endEpochSecond": 1796569478,
+                "maxMs": 20.9821,
+                "totalMs": 57.3089
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569479,
+                "maxMs": 11.7461,
+                "totalMs": 21.795
+              },
+              {
+                "count": 4,
+                "endEpochSecond": 1796569480,
+                "maxMs": 14.2053,
+                "totalMs": 51.6847
+              },
+              {
+                "count": 8,
+                "endEpochSecond": 1796569481,
+                "maxMs": 15.2306,
+                "totalMs": 95.0209
+              },
+              {
+                "count": 6,
+                "endEpochSecond": 1796569482,
+                "maxMs": 13.0766,
+                "totalMs": 73.8202
+              },
+              {
+                "count": 6,
+                "endEpochSecond": 1796569483,
+                "maxMs": 16.2196,
+                "totalMs": 76.7143
+              },
+              {
+                "count": 6,
+                "endEpochSecond": 1796569484,
+                "maxMs": 22.6695,
+                "totalMs": 91.4902
+              },
+              {
+                "count": 7,
+                "endEpochSecond": 1796569485,
+                "maxMs": 14.5867,
+                "totalMs": 89.1962
+              },
+              {
+                "count": 6,
+                "endEpochSecond": 1796569486,
+                "maxMs": 14.1406,
+                "totalMs": 75.6248
+              },
+              {
+                "count": 9,
+                "endEpochSecond": 1796569487,
+                "maxMs": 14.4727,
+                "totalMs": 110.3929
+              },
+              {
+                "count": 7,
+                "endEpochSecond": 1796569488,
+                "maxMs": 17.937,
+                "totalMs": 100.3107
+              },
+              {
+                "count": 6,
+                "endEpochSecond": 1796569489,
+                "maxMs": 15.6805,
+                "totalMs": 79.8863
+              },
+              {
+                "count": 8,
+                "endEpochSecond": 1796569490,
+                "maxMs": 16.8377,
+                "totalMs": 104.4376
+              },
+              {
+                "count": 4,
+                "endEpochSecond": 1796569491,
+                "maxMs": 12.3336,
+                "totalMs": 45.0101
+              },
+              {
+                "count": 6,
+                "endEpochSecond": 1796569492,
+                "maxMs": 10.5629,
+                "totalMs": 61.7538
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569493,
+                "maxMs": 10.9658,
+                "totalMs": 10.9658
+              },
+              {
+                "count": 5,
+                "endEpochSecond": 1796569494,
+                "maxMs": 13.2996,
+                "totalMs": 55.9842
+              },
+              {
+                "count": 3,
+                "endEpochSecond": 1796569495,
+                "maxMs": 14.5078,
+                "totalMs": 35.8089
+              },
+              {
+                "count": 5,
+                "endEpochSecond": 1796569496,
+                "maxMs": 15.2527,
+                "totalMs": 63.4761
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569497,
+                "maxMs": 10.8319,
+                "totalMs": 10.8319
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569498,
+                "maxMs": 10.6056,
+                "totalMs": 10.6056
+              },
+              {
+                "count": 1,
+                "endEpochSecond": 1796569499,
+                "maxMs": 10.5351,
+                "totalMs": 10.5351
+              },
+              {
+                "count": 2,
+                "endEpochSecond": 1796569505,
+                "maxMs": 12.1335,
+                "totalMs": 22.2572
+              }
+            ]
+          },
+          "worker": "separate-jvm",
+          "workerRate": 65,
+          "apiStageTimingsMs": {
+            "admission": {
+              "count": 2000,
+              "p95Ms": 6.9091,
+              "p99Ms": 8.0517
+            },
+            "reserve": {
+              "count": 2000,
+              "p95Ms": 1.3318,
+              "p99Ms": 1.6795
+            },
+            "broker.ack": {
+              "count": 2000,
+              "p95Ms": 9.874,
+              "p99Ms": 12.6584
+            },
+            "confirm": {
+              "count": 2000,
+              "p95Ms": 1.3729,
+              "p99Ms": 1.7169
+            }
+          },
+          "sessionStore": "redis",
+          "meanBrokerAckMs": 3.496311599999999,
+          "round": 3,
+          "burstRate": 200,
+          "hotStock": 2000,
+          "plannedHot": 2000,
+          "mixedSeconds": 60,
+          "accepted": 2000,
+          "decisions": 2000,
+          "peakDecisionsCommittedPerSecond": 66,
+          "issued": 2000,
+          "soldOut": 0,
+          "pendingOrUnknown": 0,
+          "decidedWithoutReceipt": 0,
+          "missingAccepted": 0,
+          "queryMismatch": 0,
+          "requestToVoucherP95Ms": 25018,
+          "committedDecisionSamples": 2000,
+          "committedDrainMs": 25744,
+          "committedVoucherSamples": 2000,
+          "requestToVoucherCommittedP95Ms": 25028,
+          "drainMs": 25741,
+          "issuedPerSecondIncludingDrain": 55.95814330880501,
+          "missingOrMismatchedBusinessFacts": 0,
+          "supplierRequestToVoucherP95Ms": 555,
+          "supplierVouchersMatched": true,
+          "redemptions": 600,
+          "flows": {
+            "direct": {
+              "valid": 1800,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 44,
+              "outcomes": {
+                "OK": 1800
+              },
+              "planned": 1800
+            },
+            "read": {
+              "valid": 1200,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 21,
+              "outcomes": {
+                "OK": 1200
+              },
+              "planned": 1200
+            },
+            "redeem": {
+              "valid": 600,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 34,
+              "outcomes": {
+                "OK": 600
+              },
+              "planned": 600
+            },
+            "supplier": {
+              "valid": 120,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 41,
+              "outcomes": {
+                "OK": 120
+              },
+              "planned": 120
+            },
+            "queued": {
+              "valid": 2000,
+              "dispatchP95Ms": 15,
+              "successfulP95Ms": 35,
+              "outcomes": {
+                "OK": 2000
+              },
+              "planned": 2000
+            }
+          },
+          "consistent": true,
+          "targetMet": true,
+          "peakTrackedPending": 1458,
+          "maxObservedOldestAgeMs": 26359,
+          "peakAcceptedPerSecond": 202,
+          "distinctAccepted": 2000
+        }
+      ],
+      "verification": [
+        {
+          "round": 1,
+          "campaignId": 2,
+          "uniqueDecisionLogUsers": 2000,
+          "duplicateDecisionLogUsers": 0,
+          "committedP95RecomputedFromLog": true,
+          "commitP95Within20s": false,
+          "committedDrainWithin40s": true,
+          "middleDecisionCommitsPerSecond": 53.916,
+          "allCriteriaIncluding20sMet": false
+        },
+        {
+          "round": 2,
+          "campaignId": 6,
+          "uniqueDecisionLogUsers": 2000,
+          "duplicateDecisionLogUsers": 0,
+          "committedP95RecomputedFromLog": true,
+          "commitP95Within20s": false,
+          "committedDrainWithin40s": true,
+          "middleDecisionCommitsPerSecond": 53.733,
+          "allCriteriaIncluding20sMet": false
+        },
+        {
+          "round": 3,
+          "campaignId": 10,
+          "uniqueDecisionLogUsers": 2000,
+          "duplicateDecisionLogUsers": 0,
+          "committedP95RecomputedFromLog": true,
+          "commitP95Within20s": false,
+          "committedDrainWithin40s": true,
+          "middleDecisionCommitsPerSecond": 56.599,
+          "allCriteriaIncluding20sMet": false
+        }
+      ],
+      "allThreeRoundsMeet20sCommitP95": false,
+      "allThreeRoundsMeetAllCriteria": false
+    },
+    "after80": {
+      "description": "沿用一次插入的本地事务，80 条/秒；与优化后的 65 条/秒对照消费速率。",
+      "sourceReportSha256": "6143e31d3d2c7a957731029e8a7a13d1b458c3cbd3c8805c49f2221d4f0418bd",
+      "sourceWorkerLogSha256": "413790cc1bd53642cb7354fc690c1d0496231095401cf6af5f0f5ec9696cf66b",
+      "commitDrainSource": "压测运行时记录；汇总时再次从消费者首决日志核对样本数与排空时间。",
+      "rounds": [
+        {
+          "scenario": "mixed",
+          "startEpochMs": 1796569645650,
+          "apiDiagnostics": {
+            "slowCommitSocketReads": [
+              {
+                "maxMs": 10.0871,
+                "endEpochSecond": 1796569648,
+                "count": 1,
+                "totalMs": 10.0871
+              },
+              {
+                "maxMs": 10.4894,
+                "endEpochSecond": 1796569650,
+                "count": 2,
+                "totalMs": 20.7566
+              },
+              {
+                "maxMs": 10.4102,
+                "endEpochSecond": 1796569651,
+                "count": 2,
+                "totalMs": 20.4888
+              },
+              {
+                "maxMs": 12.7558,
+                "endEpochSecond": 1796569653,
+                "count": 2,
+                "totalMs": 23.0932
+              },
+              {
+                "maxMs": 13.2233,
+                "endEpochSecond": 1796569655,
+                "count": 5,
+                "totalMs": 57.4997
+              },
+              {
+                "maxMs": 12.7394,
+                "endEpochSecond": 1796569660,
+                "count": 1,
+                "totalMs": 12.7394
+              },
+              {
+                "maxMs": 17.6317,
+                "endEpochSecond": 1796569666,
+                "count": 4,
+                "totalMs": 53.1087
+              },
+              {
+                "maxMs": 11.0822,
+                "endEpochSecond": 1796569667,
+                "count": 1,
+                "totalMs": 11.0822
+              },
+              {
+                "maxMs": 16.2294,
+                "endEpochSecond": 1796569668,
+                "count": 4,
+                "totalMs": 50.0817
+              },
+              {
+                "maxMs": 10.4462,
+                "endEpochSecond": 1796569669,
+                "count": 1,
+                "totalMs": 10.4462
+              },
+              {
+                "maxMs": 27.948,
+                "endEpochSecond": 1796569670,
+                "count": 3,
+                "totalMs": 51.0847
+              },
+              {
+                "maxMs": 12.044,
+                "endEpochSecond": 1796569673,
+                "count": 2,
+                "totalMs": 22.9955
+              },
+              {
+                "maxMs": 16.7583,
+                "endEpochSecond": 1796569675,
+                "count": 1,
+                "totalMs": 16.7583
+              },
+              {
+                "maxMs": 11.387,
+                "endEpochSecond": 1796569677,
+                "count": 1,
+                "totalMs": 11.387
+              },
+              {
+                "maxMs": 15.3716,
+                "endEpochSecond": 1796569679,
+                "count": 2,
+                "totalMs": 25.6992
+              },
+              {
+                "maxMs": 10.4932,
+                "endEpochSecond": 1796569682,
+                "count": 1,
+                "totalMs": 10.4932
+              },
+              {
+                "maxMs": 13.8483,
+                "endEpochSecond": 1796569684,
+                "count": 4,
+                "totalMs": 45.3935
+              },
+              {
+                "maxMs": 12.2302,
+                "endEpochSecond": 1796569685,
+                "count": 3,
+                "totalMs": 33.8553
+              },
+              {
+                "maxMs": 15.4411,
+                "endEpochSecond": 1796569686,
+                "count": 4,
+                "totalMs": 55.57
+              },
+              {
+                "maxMs": 11.0428,
+                "endEpochSecond": 1796569687,
+                "count": 1,
+                "totalMs": 11.0428
+              },
+              {
+                "maxMs": 12.9081,
+                "endEpochSecond": 1796569688,
+                "count": 1,
+                "totalMs": 12.9081
+              },
+              {
+                "maxMs": 10.2675,
+                "endEpochSecond": 1796569694,
+                "count": 1,
+                "totalMs": 10.2675
+              },
+              {
+                "maxMs": 16.6838,
+                "endEpochSecond": 1796569695,
+                "count": 3,
+                "totalMs": 38.8575
+              },
+              {
+                "maxMs": 10.9378,
+                "endEpochSecond": 1796569699,
+                "count": 1,
+                "totalMs": 10.9378
+              }
+            ],
+            "commitSocketReadThresholdMs": 10,
+            "hikari": [
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569645646
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569646647
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569647647
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569648647
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 4,
+                "sampleEpochMs": 1796569649659
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569650652
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569651648
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569652658
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569653650
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569654650
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569655659
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569656656
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569657653
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569658646
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569659651
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569660650
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569661653
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569662657
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569663654
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569664653
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569665652
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569666660
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569667650
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569668660
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569669648
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569670658
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569671651
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569672659
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569673653
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569674659
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569675649
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569676657
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569677649
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569678647
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569679655
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569680650
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569681647
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569682646
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569683660
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569684652
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569685660
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569686653
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569687647
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569688654
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569689648
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569690659
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569691652
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569692646
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569693657
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569694652
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569695657
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569696656
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569697656
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569698653
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569699649
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569700649
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569701661
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569702659
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569703656
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569704651
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569705647
+              }
+            ]
+          },
+          "worker": "separate-jvm",
+          "workerRate": 80,
+          "apiStageTimingsMs": {
+            "admission": {
+              "count": 2000,
+              "p95Ms": 7.207,
+              "p99Ms": 10.3046
+            },
+            "reserve": {
+              "count": 2000,
+              "p95Ms": 3.8643,
+              "p99Ms": 5.1643
+            },
+            "broker.ack": {
+              "count": 2000,
+              "p95Ms": 11.1864,
+              "p99Ms": 17.7554
+            },
+            "confirm": {
+              "count": 2000,
+              "p95Ms": 3.9376,
+              "p99Ms": 5.4339
+            }
+          },
+          "sessionStore": "redis",
+          "meanBrokerAckMs": 5.6725898500000005,
+          "round": 1,
+          "burstRate": 200,
+          "hotStock": 2000,
+          "plannedHot": 2000,
+          "mixedSeconds": 60,
+          "accepted": 2000,
+          "decisions": 2000,
+          "peakDecisionsCommittedPerSecond": 80,
+          "issued": 2000,
+          "soldOut": 0,
+          "pendingOrUnknown": 0,
+          "decidedWithoutReceipt": 0,
+          "missingAccepted": 0,
+          "queryMismatch": 0,
+          "requestToVoucherP95Ms": 16098,
+          "committedDecisionSamples": 2000,
+          "committedDrainMs": 16035,
+          "committedVoucherSamples": 2000,
+          "requestToVoucherCommittedP95Ms": 16107,
+          "drainMs": 16033,
+          "issuedPerSecondIncludingDrain": 76.82556754888027,
+          "missingOrMismatchedBusinessFacts": 0,
+          "supplierRequestToVoucherP95Ms": 567,
+          "supplierVouchersMatched": true,
+          "redemptions": 600,
+          "flows": {
+            "direct": {
+              "planned": 1800,
+              "outcomes": {
+                "OK": 1800
+              },
+              "successfulP95Ms": 59,
+              "dispatchP95Ms": 15,
+              "valid": 1800
+            },
+            "read": {
+              "planned": 1200,
+              "outcomes": {
+                "OK": 1200
+              },
+              "successfulP95Ms": 24,
+              "dispatchP95Ms": 15,
+              "valid": 1200
+            },
+            "redeem": {
+              "planned": 600,
+              "outcomes": {
+                "OK": 600
+              },
+              "successfulP95Ms": 45,
+              "dispatchP95Ms": 15,
+              "valid": 600
+            },
+            "supplier": {
+              "planned": 120,
+              "outcomes": {
+                "OK": 120
+              },
+              "successfulP95Ms": 61,
+              "dispatchP95Ms": 15,
+              "valid": 120
+            },
+            "queued": {
+              "planned": 2000,
+              "outcomes": {
+                "OK": 2000
+              },
+              "successfulP95Ms": 48,
+              "dispatchP95Ms": 14,
+              "valid": 2000
+            }
+          },
+          "consistent": true,
+          "targetMet": true,
+          "peakTrackedPending": 1242,
+          "maxObservedOldestAgeMs": 17563,
+          "peakAcceptedPerSecond": 204,
+          "distinctAccepted": 2000
+        },
+        {
+          "scenario": "mixed",
+          "startEpochMs": 1796569710412,
+          "apiDiagnostics": {
+            "slowCommitSocketReads": [
+              {
+                "maxMs": 10.7618,
+                "endEpochSecond": 1796569710,
+                "count": 2,
+                "totalMs": 20.9876
+              },
+              {
+                "maxMs": 13.3327,
+                "endEpochSecond": 1796569717,
+                "count": 2,
+                "totalMs": 23.9843
+              },
+              {
+                "maxMs": 13.1199,
+                "endEpochSecond": 1796569722,
+                "count": 2,
+                "totalMs": 23.3388
+              },
+              {
+                "maxMs": 10.3533,
+                "endEpochSecond": 1796569723,
+                "count": 1,
+                "totalMs": 10.3533
+              },
+              {
+                "maxMs": 15.088,
+                "endEpochSecond": 1796569730,
+                "count": 3,
+                "totalMs": 38.7045
+              },
+              {
+                "maxMs": 21.9334,
+                "endEpochSecond": 1796569731,
+                "count": 7,
+                "totalMs": 98.9181
+              },
+              {
+                "maxMs": 11.1259,
+                "endEpochSecond": 1796569733,
+                "count": 2,
+                "totalMs": 21.6966
+              },
+              {
+                "maxMs": 43.8727,
+                "endEpochSecond": 1796569734,
+                "count": 10,
+                "totalMs": 295.0752
+              },
+              {
+                "maxMs": 40.484,
+                "endEpochSecond": 1796569735,
+                "count": 3,
+                "totalMs": 97.2104
+              },
+              {
+                "maxMs": 12.3885,
+                "endEpochSecond": 1796569736,
+                "count": 1,
+                "totalMs": 12.3885
+              },
+              {
+                "maxMs": 10.7574,
+                "endEpochSecond": 1796569739,
+                "count": 1,
+                "totalMs": 10.7574
+              }
+            ],
+            "commitSocketReadThresholdMs": 10,
+            "hikari": [
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569710411
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569711411
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569712423
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569713418
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569714422
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569715415
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569716422
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569717416
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569718423
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569719421
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569720417
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569721412
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569722414
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569723416
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569724412
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569725415
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569726413
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569727415
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569728411
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569729424
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569730412
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569731421
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569732416
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569733411
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569734411
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569735421
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569736419
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569737414
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569738425
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569739420
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569740412
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569741418
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569742416
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569743424
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569744420
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569745414
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569746425
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569747420
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569748417
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569749414
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569750419
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569751413
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569752425
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569753423
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569754418
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569755413
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569756411
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569757412
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569758411
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569759422
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569760421
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569761421
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569762419
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569763417
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569764414
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569765411
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569766425
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569767421
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569768423
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569769413
+              }
+            ]
+          },
+          "worker": "separate-jvm",
+          "workerRate": 80,
+          "apiStageTimingsMs": {
+            "admission": {
+              "count": 2000,
+              "p95Ms": 6.4143,
+              "p99Ms": 9.75
+            },
+            "reserve": {
+              "count": 2000,
+              "p95Ms": 3.3113,
+              "p99Ms": 5.8716
+            },
+            "broker.ack": {
+              "count": 2000,
+              "p95Ms": 10.7363,
+              "p99Ms": 32.4378
+            },
+            "confirm": {
+              "count": 2000,
+              "p95Ms": 3.5939,
+              "p99Ms": 5.8009
+            }
+          },
+          "sessionStore": "redis",
+          "meanBrokerAckMs": 4.81383195,
+          "round": 2,
+          "burstRate": 200,
+          "hotStock": 2000,
+          "plannedHot": 2000,
+          "mixedSeconds": 60,
+          "accepted": 2000,
+          "decisions": 2000,
+          "peakDecisionsCommittedPerSecond": 80,
+          "issued": 2000,
+          "soldOut": 0,
+          "pendingOrUnknown": 0,
+          "decidedWithoutReceipt": 0,
+          "missingAccepted": 0,
+          "queryMismatch": 0,
+          "requestToVoucherP95Ms": 15746,
+          "committedDecisionSamples": 2000,
+          "committedDrainMs": 15858,
+          "committedVoucherSamples": 2000,
+          "requestToVoucherCommittedP95Ms": 15754,
+          "drainMs": 15852,
+          "issuedPerSecondIncludingDrain": 77.36345350456445,
+          "missingOrMismatchedBusinessFacts": 0,
+          "supplierRequestToVoucherP95Ms": 562,
+          "supplierVouchersMatched": true,
+          "redemptions": 600,
+          "flows": {
+            "direct": {
+              "planned": 1800,
+              "outcomes": {
+                "OK": 1800
+              },
+              "successfulP95Ms": 45,
+              "dispatchP95Ms": 15,
+              "valid": 1800
+            },
+            "read": {
+              "planned": 1200,
+              "outcomes": {
+                "OK": 1200
+              },
+              "successfulP95Ms": 21,
+              "dispatchP95Ms": 14,
+              "valid": 1200
+            },
+            "redeem": {
+              "planned": 600,
+              "outcomes": {
+                "OK": 600
+              },
+              "successfulP95Ms": 34,
+              "dispatchP95Ms": 14,
+              "valid": 600
+            },
+            "supplier": {
+              "planned": 120,
+              "outcomes": {
+                "OK": 120
+              },
+              "successfulP95Ms": 45,
+              "dispatchP95Ms": 14,
+              "valid": 120
+            },
+            "queued": {
+              "planned": 2000,
+              "outcomes": {
+                "OK": 2000
+              },
+              "successfulP95Ms": 44,
+              "dispatchP95Ms": 14,
+              "valid": 2000
+            }
+          },
+          "consistent": true,
+          "targetMet": true,
+          "peakTrackedPending": 1232,
+          "maxObservedOldestAgeMs": 17796,
+          "peakAcceptedPerSecond": 203,
+          "distinctAccepted": 2000
+        },
+        {
+          "scenario": "mixed",
+          "startEpochMs": 1796569773805,
+          "apiDiagnostics": {
+            "slowCommitSocketReads": [
+              {
+                "maxMs": 22.1758,
+                "endEpochSecond": 1796569777,
+                "count": 1,
+                "totalMs": 22.1758
+              },
+              {
+                "maxMs": 12.8302,
+                "endEpochSecond": 1796569789,
+                "count": 1,
+                "totalMs": 12.8302
+              },
+              {
+                "maxMs": 16.9802,
+                "endEpochSecond": 1796569790,
+                "count": 1,
+                "totalMs": 16.9802
+              },
+              {
+                "maxMs": 14.2455,
+                "endEpochSecond": 1796569794,
+                "count": 3,
+                "totalMs": 40.0811
+              },
+              {
+                "maxMs": 17.2294,
+                "endEpochSecond": 1796569795,
+                "count": 5,
+                "totalMs": 68.1601
+              },
+              {
+                "maxMs": 13.2268,
+                "endEpochSecond": 1796569796,
+                "count": 2,
+                "totalMs": 23.6688
+              },
+              {
+                "maxMs": 12.4302,
+                "endEpochSecond": 1796569800,
+                "count": 4,
+                "totalMs": 47.5186
+              },
+              {
+                "maxMs": 12.6737,
+                "endEpochSecond": 1796569801,
+                "count": 4,
+                "totalMs": 45.6958
+              },
+              {
+                "maxMs": 16.9106,
+                "endEpochSecond": 1796569809,
+                "count": 2,
+                "totalMs": 28.6786
+              },
+              {
+                "maxMs": 11.3312,
+                "endEpochSecond": 1796569820,
+                "count": 1,
+                "totalMs": 11.3312
+              },
+              {
+                "maxMs": 14.3248,
+                "endEpochSecond": 1796569829,
+                "count": 4,
+                "totalMs": 48.1642
+              }
+            ],
+            "commitSocketReadThresholdMs": 10,
+            "hikari": [
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569773805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569774819
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569775818
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569776819
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569777810
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569778806
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569779805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 4,
+                "sampleEpochMs": 1796569780812
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569781811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569782807
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569783805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569784819
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569785805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569786805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569787805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569788805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569789816
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569790815
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569791813
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569792812
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569793808
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 5,
+                "sampleEpochMs": 1796569794815
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569795805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569796817
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569797809
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569798816
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569799814
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569800805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569801807
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569802815
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569803811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569804805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569805817
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569806806
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569807816
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569808814
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569809808
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569810805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569811805
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569812807
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569813814
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569814819
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569815818
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569816816
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569817812
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569818812
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569819814
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 3,
+                "sampleEpochMs": 1796569820816
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569821812
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569822811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 2,
+                "sampleEpochMs": 1796569823811
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569824804
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569825818
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569826815
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569827817
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569828816
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569829818
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569830817
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569831817
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 1,
+                "sampleEpochMs": 1796569832817
+              },
+              {
+                "capacity": 16,
+                "pending": 0,
+                "active": 0,
+                "sampleEpochMs": 1796569833811
+              }
+            ]
+          },
+          "worker": "separate-jvm",
+          "workerRate": 80,
+          "apiStageTimingsMs": {
+            "admission": {
+              "count": 2000,
+              "p95Ms": 6.8729,
+              "p99Ms": 17.6705
+            },
+            "reserve": {
+              "count": 2000,
+              "p95Ms": 3.6066,
+              "p99Ms": 5.4924
+            },
+            "broker.ack": {
+              "count": 2000,
+              "p95Ms": 8.3907,
+              "p99Ms": 18.0099
+            },
+            "confirm": {
+              "count": 2000,
+              "p95Ms": 3.3617,
+              "p99Ms": 5.202
+            }
+          },
+          "sessionStore": "redis",
+          "meanBrokerAckMs": 4.376149249999998,
+          "round": 3,
+          "burstRate": 200,
+          "hotStock": 2000,
+          "plannedHot": 2000,
+          "mixedSeconds": 60,
+          "accepted": 2000,
+          "decisions": 2000,
+          "peakDecisionsCommittedPerSecond": 80,
+          "issued": 2000,
+          "soldOut": 0,
+          "pendingOrUnknown": 0,
+          "decidedWithoutReceipt": 0,
+          "missingAccepted": 0,
+          "queryMismatch": 0,
+          "requestToVoucherP95Ms": 15297,
+          "committedDecisionSamples": 2000,
+          "committedDrainMs": 15711,
+          "committedVoucherSamples": 2000,
+          "requestToVoucherCommittedP95Ms": 15308,
+          "drainMs": 15709,
+          "issuedPerSecondIncludingDrain": 77.7937687191256,
+          "missingOrMismatchedBusinessFacts": 0,
+          "supplierRequestToVoucherP95Ms": 557,
+          "supplierVouchersMatched": true,
+          "redemptions": 600,
+          "flows": {
+            "direct": {
+              "planned": 1800,
+              "outcomes": {
+                "OK": 1800
+              },
+              "successfulP95Ms": 47,
+              "dispatchP95Ms": 15,
+              "valid": 1800
+            },
+            "read": {
+              "planned": 1200,
+              "outcomes": {
+                "OK": 1200
+              },
+              "successfulP95Ms": 22,
+              "dispatchP95Ms": 15,
+              "valid": 1200
+            },
+            "redeem": {
+              "planned": 600,
+              "outcomes": {
+                "OK": 600
+              },
+              "successfulP95Ms": 36,
+              "dispatchP95Ms": 15,
+              "valid": 600
+            },
+            "supplier": {
+              "planned": 120,
+              "outcomes": {
+                "OK": 120
+              },
+              "successfulP95Ms": 48,
+              "dispatchP95Ms": 15,
+              "valid": 120
+            },
+            "queued": {
+              "planned": 2000,
+              "outcomes": {
+                "OK": 2000
+              },
+              "successfulP95Ms": 44,
+              "dispatchP95Ms": 15,
+              "valid": 2000
+            }
+          },
+          "consistent": true,
+          "targetMet": true,
+          "peakTrackedPending": 1227,
+          "maxObservedOldestAgeMs": 16849,
+          "peakAcceptedPerSecond": 205,
+          "distinctAccepted": 2000
+        }
+      ],
+      "verification": [
+        {
+          "round": 1,
+          "campaignId": 2,
+          "uniqueDecisionLogUsers": 2000,
+          "duplicateDecisionLogUsers": 0,
+          "committedP95RecomputedFromLog": true,
+          "commitP95Within20s": true,
+          "committedDrainWithin40s": true,
+          "middleDecisionCommitsPerSecond": 77.863,
+          "allCriteriaIncluding20sMet": true
+        },
+        {
+          "round": 2,
+          "campaignId": 6,
+          "uniqueDecisionLogUsers": 2000,
+          "duplicateDecisionLogUsers": 0,
+          "committedP95RecomputedFromLog": true,
+          "commitP95Within20s": true,
+          "committedDrainWithin40s": true,
+          "middleDecisionCommitsPerSecond": 78.11,
+          "allCriteriaIncluding20sMet": true
+        },
+        {
+          "round": 3,
+          "campaignId": 10,
+          "uniqueDecisionLogUsers": 2000,
+          "duplicateDecisionLogUsers": 0,
+          "committedP95RecomputedFromLog": true,
+          "commitP95Within20s": true,
+          "committedDrainWithin40s": true,
+          "middleDecisionCommitsPerSecond": 78.582,
+          "allCriteriaIncluding20sMet": true
+        }
+      ],
+      "allThreeRoundsMeet20sCommitP95": true,
+      "allThreeRoundsMeetAllCriteria": true
+    }
+  },
+  "hostDiskDiagnostics": {
+    "method": "Windows host PhysicalDisk PDH by physical device, sampled about once per second. round = mixed scheduled traffic (60 seconds) or until drain completes, whichever is later. hotIngress = scheduled hot requests (seconds 20-30 in these mixed rounds). Only valid consecutive counter intervals fully contained within each window contribute. n is observed interval count, coverageSec is summed interval duration. Write latency is weighted by estimated I/O count (Disk Writes/sec * interval). maxIntervalMeanWriteMs is the largest interval average, maxQueueDepth is the largest instantaneous sampled queue depth. No estimate of individual fsync tail or container-local I/O. No-write meanWriteMs is null.",
+    "rounds": [
+      {
+        "variant": "before65",
+        "scenario": "mixed",
+        "round": 1,
+        "startEpochMs": 1796568971368,
+        "surgeEpochMs": 1796568991368,
+        "endEpochMs": 1796569031368,
+        "disk": {
+          "0 c: d:": {
+            "round": {
+              "n": 58,
+              "coverageSec": 58.6,
+              "estimatedWritesPerSec": 1820.0,
+              "meanWriteMs": 0.045,
+              "maxIntervalMeanWriteMs": 0.0755,
+              "maxQueueDepth": 1
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 2595.7,
+              "meanWriteMs": 0.051,
+              "maxIntervalMeanWriteMs": 0.0615,
+              "maxQueueDepth": 1
+            }
+          },
+          "1 e:": {
+            "round": {
+              "n": 58,
+              "coverageSec": 58.6,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            }
+          }
+        }
+      },
+      {
+        "variant": "before65",
+        "scenario": "mixed",
+        "round": 2,
+        "startEpochMs": 1796569035240,
+        "surgeEpochMs": 1796569055240,
+        "endEpochMs": 1796569095240,
+        "disk": {
+          "0 c: d:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 1934.7,
+              "meanWriteMs": 0.05,
+              "maxIntervalMeanWriteMs": 0.217,
+              "maxQueueDepth": 1
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 2827.3,
+              "meanWriteMs": 0.059,
+              "maxIntervalMeanWriteMs": 0.0785,
+              "maxQueueDepth": 1
+            }
+          },
+          "1 e:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            }
+          }
+        }
+      },
+      {
+        "variant": "before65",
+        "scenario": "mixed",
+        "round": 3,
+        "startEpochMs": 1796569098798,
+        "surgeEpochMs": 1796569118798,
+        "endEpochMs": 1796569158798,
+        "disk": {
+          "0 c: d:": {
+            "round": {
+              "n": 58,
+              "coverageSec": 58.6,
+              "estimatedWritesPerSec": 1999.5,
+              "meanWriteMs": 0.051,
+              "maxIntervalMeanWriteMs": 0.1382,
+              "maxQueueDepth": 4
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 2951.5,
+              "meanWriteMs": 0.062,
+              "maxIntervalMeanWriteMs": 0.1382,
+              "maxQueueDepth": 1
+            }
+          },
+          "1 e:": {
+            "round": {
+              "n": 58,
+              "coverageSec": 58.6,
+              "estimatedWritesPerSec": 28.2,
+              "meanWriteMs": 0.262,
+              "maxIntervalMeanWriteMs": 0.4187,
+              "maxQueueDepth": 1
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            }
+          }
+        }
+      },
+      {
+        "variant": "after65",
+        "scenario": "mixed",
+        "round": 1,
+        "startEpochMs": 1796569328309,
+        "surgeEpochMs": 1796569348309,
+        "endEpochMs": 1796569388309,
+        "disk": {
+          "0 c: d:": {
+            "round": {
+              "n": 58,
+              "coverageSec": 58.5,
+              "estimatedWritesPerSec": 1790.7,
+              "meanWriteMs": 0.056,
+              "maxIntervalMeanWriteMs": 0.2772,
+              "maxQueueDepth": 2
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 2460.1,
+              "meanWriteMs": 0.049,
+              "maxIntervalMeanWriteMs": 0.0579,
+              "maxQueueDepth": 2
+            }
+          },
+          "1 e:": {
+            "round": {
+              "n": 58,
+              "coverageSec": 58.5,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": 3.456,
+              "maxIntervalMeanWriteMs": 3.4559,
+              "maxQueueDepth": 0
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            }
+          }
+        }
+      },
+      {
+        "variant": "after65",
+        "scenario": "mixed",
+        "round": 2,
+        "startEpochMs": 1796569391712,
+        "surgeEpochMs": 1796569411712,
+        "endEpochMs": 1796569451712,
+        "disk": {
+          "0 c: d:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 1873.0,
+              "meanWriteMs": 0.119,
+              "maxIntervalMeanWriteMs": 0.4482,
+              "maxQueueDepth": 32
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 2596.1,
+              "meanWriteMs": 0.098,
+              "maxIntervalMeanWriteMs": 0.1671,
+              "maxQueueDepth": 1
+            }
+          },
+          "1 e:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            }
+          }
+        }
+      },
+      {
+        "variant": "after65",
+        "scenario": "mixed",
+        "round": 3,
+        "startEpochMs": 1796569455279,
+        "surgeEpochMs": 1796569475279,
+        "endEpochMs": 1796569515279,
+        "disk": {
+          "0 c: d:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 1863.3,
+              "meanWriteMs": 0.287,
+              "maxIntervalMeanWriteMs": 0.8697,
+              "maxQueueDepth": 1
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 2559.4,
+              "meanWriteMs": 0.371,
+              "maxIntervalMeanWriteMs": 0.538,
+              "maxQueueDepth": 1
+            }
+          },
+          "1 e:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 0.4,
+              "meanWriteMs": 0.924,
+              "maxIntervalMeanWriteMs": 3.4776,
+              "maxQueueDepth": 0
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            }
+          }
+        }
+      },
+      {
+        "variant": "after80",
+        "scenario": "mixed",
+        "round": 1,
+        "startEpochMs": 1796569645650,
+        "surgeEpochMs": 1796569665650,
+        "endEpochMs": 1796569705650,
+        "disk": {
+          "0 c: d:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.5,
+              "estimatedWritesPerSec": 1743.9,
+              "meanWriteMs": 0.048,
+              "maxIntervalMeanWriteMs": 0.0944,
+              "maxQueueDepth": 3
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 2718.5,
+              "meanWriteMs": 0.055,
+              "maxIntervalMeanWriteMs": 0.0723,
+              "maxQueueDepth": 3
+            }
+          },
+          "1 e:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.5,
+              "estimatedWritesPerSec": 0.1,
+              "meanWriteMs": 0.631,
+              "maxIntervalMeanWriteMs": 3.5216,
+              "maxQueueDepth": 0
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            }
+          }
+        }
+      },
+      {
+        "variant": "after80",
+        "scenario": "mixed",
+        "round": 2,
+        "startEpochMs": 1796569710412,
+        "surgeEpochMs": 1796569730412,
+        "endEpochMs": 1796569770412,
+        "disk": {
+          "0 c: d:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 1817.6,
+              "meanWriteMs": 0.053,
+              "maxIntervalMeanWriteMs": 0.1372,
+              "maxQueueDepth": 1
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 2987.6,
+              "meanWriteMs": 0.073,
+              "maxIntervalMeanWriteMs": 0.1372,
+              "maxQueueDepth": 1
+            }
+          },
+          "1 e:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 0.0,
+              "meanWriteMs": null,
+              "maxIntervalMeanWriteMs": 0.0,
+              "maxQueueDepth": 0
+            }
+          }
+        }
+      },
+      {
+        "variant": "after80",
+        "scenario": "mixed",
+        "round": 3,
+        "startEpochMs": 1796569773805,
+        "surgeEpochMs": 1796569793805,
+        "endEpochMs": 1796569833805,
+        "disk": {
+          "0 c: d:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 1881.1,
+              "meanWriteMs": 0.05,
+              "maxIntervalMeanWriteMs": 0.0733,
+              "maxQueueDepth": 1
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 3216.6,
+              "meanWriteMs": 0.059,
+              "maxIntervalMeanWriteMs": 0.0672,
+              "maxQueueDepth": 1
+            }
+          },
+          "1 e:": {
+            "round": {
+              "n": 59,
+              "coverageSec": 59.6,
+              "estimatedWritesPerSec": 1.2,
+              "meanWriteMs": 0.38,
+              "maxIntervalMeanWriteMs": 3.5599,
+              "maxQueueDepth": 0
+            },
+            "hotIngress": {
+              "n": 9,
+              "coverageSec": 9.1,
+              "estimatedWritesPerSec": 1.2,
+              "meanWriteMs": 0.428,
+              "maxIntervalMeanWriteMs": 0.4279,
+              "maxQueueDepth": 0
+            }
+          }
+        }
+      }
+    ]
+  },
+  "additionalChecks": {
+    "workerRate": 80,
+    "apiDiagnostics": false,
+    "junitSuites": [
+      {
+        "suite": "com.example.voucherflow.FulfillmentFinalizerTest",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "com.example.voucherflow.infrastructure.QueuedClaimBrokerCheck",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "com.example.voucherflow.LocalFlowIT",
+        "tests": 27,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "com.example.voucherflow.protection.RedisProtectionIT",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "com.example.voucherflow.QueuedClaimLoadCheck",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "suite": "com.example.voucherflow.SupplierWorkflowIT",
+        "tests": 26,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    ],
+    "loadRounds": [
+      {
+        "scenario": "burst",
+        "startEpochMs": 1796570115561,
+        "worker": "separate-jvm",
+        "workerRate": 80,
+        "apiStageTimingsMs": {
+          "admission": {
+            "count": 2000,
+            "p95Ms": 6.5529,
+            "p99Ms": 8.1782
+          },
+          "reserve": {
+            "count": 2000,
+            "p95Ms": 1.3777,
+            "p99Ms": 1.8108
+          },
+          "broker.ack": {
+            "count": 2000,
+            "p95Ms": 6.0576,
+            "p99Ms": 8.0432
+          },
+          "confirm": {
+            "count": 2000,
+            "p95Ms": 1.5679,
+            "p99Ms": 1.9186
+          }
+        },
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 3.5057262999999996,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 2000,
+        "plannedHot": 2000,
+        "mixedSeconds": 0,
+        "accepted": 2000,
+        "decisions": 2000,
+        "peakDecisionsCommittedPerSecond": 67,
+        "issued": 2000,
+        "soldOut": 0,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 20299,
+        "committedDecisionSamples": 2000,
+        "committedDrainMs": 20662,
+        "committedVoucherSamples": 2000,
+        "requestToVoucherCommittedP95Ms": 20307,
+        "drainMs": 20658,
+        "issuedPerSecondIncludingDrain": 65.23582751647204,
+        "flows": {
+          "queued": {
+            "planned": 2000,
+            "valid": 2000,
+            "dispatchP95Ms": 15,
+            "successfulP95Ms": 37,
+            "outcomes": {
+              "OK": 2000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 1346,
+        "maxObservedOldestAgeMs": 21672,
+        "peakAcceptedPerSecond": 202,
+        "distinctAccepted": 2000
+      },
+      {
+        "scenario": "soldout",
+        "startEpochMs": 1796570148012,
+        "worker": "separate-jvm",
+        "workerRate": 80,
+        "apiStageTimingsMs": {
+          "admission": {
+            "count": 1000,
+            "p95Ms": 5.8909,
+            "p99Ms": 6.6521
+          },
+          "reserve": {
+            "count": 1000,
+            "p95Ms": 1.1235,
+            "p99Ms": 1.4309
+          },
+          "broker.ack": {
+            "count": 1000,
+            "p95Ms": 4.0882,
+            "p99Ms": 7.3726
+          },
+          "confirm": {
+            "count": 1000,
+            "p95Ms": 1.1429,
+            "p99Ms": 1.441
+          }
+        },
+        "sessionStore": "redis",
+        "meanBrokerAckMs": 2.816108900000001,
+        "round": 1,
+        "burstRate": 200,
+        "hotStock": 100,
+        "plannedHot": 1000,
+        "mixedSeconds": 0,
+        "accepted": 1000,
+        "decisions": 1000,
+        "peakDecisionsCommittedPerSecond": 67,
+        "issued": 100,
+        "soldOut": 900,
+        "pendingOrUnknown": 0,
+        "decidedWithoutReceipt": 0,
+        "missingAccepted": 0,
+        "queryMismatch": 0,
+        "requestToVoucherP95Ms": 1090,
+        "committedDecisionSamples": 1000,
+        "committedDrainMs": 10432,
+        "committedVoucherSamples": 100,
+        "requestToVoucherCommittedP95Ms": 1098,
+        "drainMs": 10428,
+        "issuedPerSecondIncludingDrain": 6.481721545242416,
+        "flows": {
+          "queued": {
+            "planned": 1000,
+            "valid": 1000,
+            "dispatchP95Ms": 14,
+            "successfulP95Ms": 31,
+            "outcomes": {
+              "OK": 1000
+            }
+          }
+        },
+        "consistent": true,
+        "targetMet": true,
+        "peakTrackedPending": 672,
+        "maxObservedOldestAgeMs": 11229,
+        "peakAcceptedPerSecond": 201,
+        "distinctAccepted": 1000
+      }
+    ]
+  }
+}

@@ -18,7 +18,8 @@ function Invoke-VfApi {
         [Parameter(Mandatory)][string]$Path,
         [ValidateSet('GET','POST','PUT')][string]$Method = 'GET',
         [hashtable]$Body,
-        [int]$ExpectedStatus = 200
+        [int]$ExpectedStatus = 200,
+        [ref]$ResponseHeaders
     )
     $request = @{ Uri=$Context.BaseUrl+$Path; Method=$Method; WebSession=$Context.Session; TimeoutSec=10 }
     if ($Method -ne 'GET') { $request.Headers = $Context.Headers }
@@ -28,6 +29,7 @@ function Invoke-VfApi {
     }
     $response = Invoke-WebRequest @request -SkipHttpErrorCheck
     if ($response.StatusCode -ne $ExpectedStatus) { throw "${Method} ${Path}: expected $ExpectedStatus, got $($response.StatusCode)" }
+    if ($null -ne $ResponseHeaders) { $ResponseHeaders.Value = $response.Headers }
     return ($response.Content | ConvertFrom-Json).data
 }
 

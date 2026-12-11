@@ -60,8 +60,43 @@ function Get-RecoveryAcceptedClaims {
     param([string[]]$ComposeArguments)
     $entries = @(docker @ComposeArguments exec -T redis redis-cli -e --raw ZRANGE 'vf:{claim-queue}:accepted' 0 -1 WITHSCORES | Where-Object { $_ })
     if ($LASTEXITCODE -ne 0 -or $entries.Count % 2 -ne 0) { throw 'Cannot read accepted claim IDs from Redis.' }
+    if (!$entries.Count) { return }
+    # 在已停写的源上读取各活动索引。旧索引可能没有活动归属。
+    $campaigns = @{}
+    $keys = @(docker @ComposeArguments exec -T redis redis-cli -e --scan --pattern 'vf:{claim-queue}:campaign:*:accepted' | Where-Object { $_ } | Sort-Object -Unique)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate campaign admission indexes.' }
+    foreach ($key in $keys) {
+        if ($key -notmatch '^vf:\{claim-queue\}:campaign:([1-9][0-9]*):accepted$') { throw 'Invalid campaign admission key.' }
+        $campaignId = [long]$Matches[1]
+        $ids = @(docker @ComposeArguments exec -T redis redis-cli -e --raw ZRANGE $key 0 -1 | Where-Object { $_ })
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot read a campaign admission index.' }
+        foreach ($member in $ids) {
+            $id = ([guid]$member).ToString()
+            if ($campaigns.ContainsKey($id)) { throw 'Conflicting campaign admission indexes.' }
+            $campaigns[$id] = $campaignId
+        }
+    }
     for ($i = 0; $i -lt $entries.Count; $i += 2) {
-        [pscustomobject]@{ id = ([guid]$entries[$i]).ToString(); acceptedAtMs = [long]$entries[$i + 1] }
+        $id = ([guid]$entries[$i]).ToString()
+        [pscustomobject]@{ id = $id; acceptedAtMs = [long]$entries[$i + 1]; campaignId = $campaigns[$id] }
+    }
+}
+
+function Restore-RecoveryAcceptedClaims {
+    param([string[]]$ComposeArguments, [object[]]$Claims)
+    if (!$Claims.Count) { return }
+    $commands = @(foreach ($claim in $Claims) {
+        $member = "$([long]$claim.acceptedAtMs) $([guid]$claim.id)"
+        "ZADD vf:{claim-queue}:accepted $member"
+        if ($claim.PSObject.Properties['campaignId'] -and $null -ne $claim.campaignId) {
+            $campaignId = [long]$claim.campaignId
+            if ($campaignId -le 0) { throw 'Invalid campaign in queue snapshot.' }
+            "ZADD vf:{claim-queue}:campaign:${campaignId}:accepted $member"
+        }
+    })
+    $replies = @($commands | docker @ComposeArguments exec -T redis redis-cli -e --raw)
+    if ($LASTEXITCODE -ne 0 -or $replies.Count -ne $commands.Count -or @($replies -ne '1').Count) {
+        throw 'Isolated queue admission index differs from the snapshot.'
     }
 }
 

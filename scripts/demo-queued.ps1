@@ -21,13 +21,15 @@ try {
     }
     $id = $campaign.id
     $null = Invoke-VfApi $admin "/api/admin/campaigns/$id/publish" POST
-    $receipt = Invoke-VfApi $user "/api/campaigns/$id/claim" POST -ExpectedStatus 202
+    $headers = $null
+    $receipt = Invoke-VfApi $user "/api/campaigns/$id/claim" POST -ExpectedStatus 202 -ResponseHeaders ([ref]$headers)
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds(60)
     do {
+        Start-Sleep -Seconds ([Math]::Max(1,[int]($headers['Retry-After'] | Select-Object -First 1)))
         $response = Invoke-WebRequest -Uri "$($user.BaseUrl)/api/me/claims/$($receipt.claimId)" -WebSession $user.Session -TimeoutSec 10 -Headers @{'X-Claim-Ticket'=$receipt.ticket}
         $result = ($response.Content | ConvertFrom-Json).data
         if ($result.status -notin @('QUEUED','PROCESSING')) { break }
-        Start-Sleep -Seconds ([Math]::Max(1,[int]($response.Headers['Retry-After'] | Select-Object -First 1)))
+        $headers = $response.Headers
     } while ([DateTimeOffset]::UtcNow -lt $deadline)
     if ($result.status -ne 'FULFILLED') { throw "领取未完成，状态 $($result.status)，原因 $($result.reason)" }
     $voucher = Invoke-VfApi $user "/api/me/vouchers/$($result.voucherId)"

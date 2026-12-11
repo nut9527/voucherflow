@@ -3,6 +3,8 @@ package com.example.voucherflow.redemption;
 import com.example.voucherflow.common.ApiResponse;
 import com.example.voucherflow.common.PageQuery;
 import com.example.voucherflow.common.PageResult;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -27,7 +29,8 @@ public class VoucherQueryController {
     }
 
     @GetMapping("/{id}")
-    public ApiResponse<VoucherDtos.Detail> detail(@PathVariable long id) {
-        return ApiResponse.ok(service.ownedDetail(id));
+    public ResponseEntity<ApiResponse<VoucherDtos.Detail>> detail(@PathVariable long id) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate())
+                .body(ApiResponse.ok(service.ownedDetail(id)));
     }
 }

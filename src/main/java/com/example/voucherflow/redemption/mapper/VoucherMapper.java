@@ -1,5 +1,6 @@
 package com.example.voucherflow.redemption.mapper;
 
+import com.example.voucherflow.redemption.VoucherOwnerKey;
 import com.example.voucherflow.redemption.model.VoucherRow;
 import java.time.Instant;
 import java.util.List;
@@ -21,6 +22,8 @@ public interface VoucherMapper {
     Optional<VoucherRow> findByOrderId(long orderId);
 
     Optional<VoucherRow> findOwned(@Param("id") long id, @Param("userId") long userId);
+
+    List<VoucherRow> findOwnedBatch(@Param("owners") List<VoucherOwnerKey> owners);
 
     List<VoucherRow> findOwnedPage(
             @Param("userId") long userId,

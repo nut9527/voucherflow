@@ -11,6 +11,7 @@
     <select id="ledgerTotals" resultType="com.example.voucherflow.reconciliation.mapper.LocalStatsMapper$LedgerTotals">
         SELECT COALESCE(SUM(entry_type='RESERVE'),0) AS reserves, COALESCE(SUM(entry_type='CONFIRM'),0) AS confirms,
             COALESCE(SUM(entry_type='RELEASE'),0) AS releases,
+            COALESCE(SUM(entry_type='LOCAL_ISSUE'),0) AS local_issues,
             COALESCE(SUM(delta_available),0) AS available_delta, COALESCE(SUM(delta_reserved),0) AS reserved_delta,
             COALESCE(SUM(delta_issued),0) AS issued_delta
         FROM stock_ledger WHERE campaign_id=#{campaignId}
@@ -24,13 +25,26 @@
     <!-- 除总量守恒外，还检查订单、流水、券和核销回执之间的一对一业务关系。 -->
     <select id="brokenLinks" resultType="long">
         SELECT
-        (SELECT COUNT(*) FROM fulfillment_orders o WHERE o.campaign_id=#{campaignId} AND (
+        (SELECT COUNT(*) FROM fulfillment_orders o JOIN campaigns c ON c.id=o.campaign_id
+         WHERE o.campaign_id=#{campaignId} AND (
+            (CASE WHEN c.local_ledger_version=2 AND o.fulfillment_mode='LOCAL' THEN
+                o.status!='FULFILLED'
+                OR NOT EXISTS(SELECT 1 FROM stock_ledger l WHERE l.order_id=o.id AND l.entry_type='LOCAL_ISSUE'
+                    AND l.stock_bucket=o.stock_bucket)
+                OR EXISTS(SELECT 1 FROM stock_ledger l WHERE l.order_id=o.id AND l.entry_type!='LOCAL_ISSUE')
+            ELSE
+                EXISTS(SELECT 1 FROM stock_ledger l WHERE l.order_id=o.id AND l.entry_type='LOCAL_ISSUE') OR
             (SELECT COUNT(*) FROM stock_ledger l WHERE l.order_id=o.id AND l.entry_type='RESERVE') != 1
-            OR EXISTS(SELECT 1 FROM stock_ledger l WHERE l.order_id=o.id AND l.campaign_id != o.campaign_id)
             OR (o.status='FULFILLED' AND (
                 (SELECT COUNT(*) FROM stock_ledger l WHERE l.order_id=o.id AND l.entry_type='CONFIRM') != 1
-                OR EXISTS(SELECT 1 FROM stock_ledger l WHERE l.order_id=o.id AND l.entry_type='RELEASE')
-                OR (SELECT COUNT(*) FROM user_vouchers v WHERE v.order_id=o.id) != 1))
+                OR EXISTS(SELECT 1 FROM stock_ledger l WHERE l.order_id=o.id AND l.entry_type='RELEASE')))
+            END)
+            OR EXISTS(SELECT 1 FROM stock_ledger l WHERE l.order_id=o.id AND l.campaign_id != o.campaign_id)
+            OR (c.claim_engine_version=2 AND NOT EXISTS(SELECT 1 FROM stock_units u WHERE u.order_id=o.id
+                AND u.campaign_id=o.campaign_id AND u.bucket_no=o.stock_bucket))
+            OR (c.claim_engine_version=2 AND NOT EXISTS(SELECT 1 FROM claim_results r WHERE r.order_id=o.id
+                AND r.campaign_id=o.campaign_id AND r.user_id=o.user_id))
+            OR (o.status='FULFILLED' AND (SELECT COUNT(*) FROM user_vouchers v WHERE v.order_id=o.id) != 1)
             OR (o.status='FAILED' AND (
                 (SELECT COUNT(*) FROM stock_ledger l WHERE l.order_id=o.id AND l.entry_type='RELEASE') != 1
                 OR EXISTS(SELECT 1 FROM stock_ledger l WHERE l.order_id=o.id AND l.entry_type='CONFIRM')
@@ -60,14 +74,26 @@
                 OR (v.status='USED' AND (SELECT COUNT(*) FROM redemption_records r WHERE r.voucher_id=v.id) != 1)
                 OR (v.status='UNUSED' AND EXISTS(SELECT 1 FROM redemption_records r WHERE r.voucher_id=v.id))
         )) +
-        (SELECT COUNT(*) FROM campaign_stock_buckets b
+        (SELECT COUNT(*) FROM campaign_stock_buckets b JOIN campaigns c ON c.id=b.campaign_id
          LEFT JOIN (
             SELECT stock_bucket, SUM(status IN ('PENDING','UNKNOWN')) AS pending,
                    SUM(status='FULFILLED') AS fulfilled
             FROM fulfillment_orders WHERE campaign_id=#{campaignId} GROUP BY stock_bucket
          ) o ON o.stock_bucket=b.bucket_no
-         WHERE b.campaign_id=#{campaignId} AND
-           (b.reserved_stock!=COALESCE(o.pending,0) OR b.issued_stock!=COALESCE(o.fulfilled,0)))
+         WHERE b.campaign_id=#{campaignId} AND c.claim_engine_version=1 AND
+           (b.reserved_stock!=COALESCE(o.pending,0) OR b.issued_stock!=COALESCE(o.fulfilled,0))) +
+        (SELECT COUNT(*) FROM campaign_stock_buckets b JOIN campaigns c ON c.id=b.campaign_id
+         LEFT JOIN stock_unit_quotas q ON q.campaign_id=b.campaign_id AND q.bucket_no=b.bucket_no
+         WHERE b.campaign_id=#{campaignId} AND c.claim_engine_version=2 AND (
+            q.campaign_id IS NULL OR b.available_stock!=b.capacity OR b.reserved_stock!=0 OR b.issued_stock!=0
+            OR q.remaining_quota+q.next_unit_no-1!=b.capacity
+            OR (SELECT COUNT(*) FROM stock_units u WHERE u.campaign_id=b.campaign_id AND u.bucket_no=b.bucket_no)
+                !=q.next_unit_no-1
+            OR EXISTS(SELECT 1 FROM stock_units u WHERE u.campaign_id=b.campaign_id AND u.bucket_no=b.bucket_no
+                AND u.unit_no&gt;=q.next_unit_no)
+            OR (SELECT COALESCE(SUM(r.unit_count),0) FROM stock_unit_replenishments r
+                WHERE r.campaign_id=b.campaign_id AND r.bucket_no=b.bucket_no)!=q.next_unit_no-1
+         ))
     </select>
     <select id="databaseNow" resultType="java.time.Instant">SELECT UTC_TIMESTAMP(3)</select>
 </mapper>

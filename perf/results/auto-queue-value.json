@@ -1,0 +1,5923 @@
+{
+  "title": "普通本地活动自动切换排队的隔离对照实验",
+  "localDate": "2026-12-07",
+  "method": {
+    "purpose": "在同一到达计划下评估一次流量突发中，普通本地活动从直领单向转入现有热门处理的净收益。",
+    "isolation": "每批次新建独立 MySQL、Redis 和 RocketMQ。每轮新建同一规模活动与足够库存。API 一个进程，消费者独立进程，API 连接池 16、消费连接池 6、消费线程 4。",
+    "traffic": "所有策略保持相同开环计划且目标用户逐人不同。强突发 30/s × 5s、200/s × 10s、30/s × 10s；近阈值 70/85/70，时长同前；低流量三段均为 30/s。另有其他活动直领 30/s、本人查券 20/s、店员核销 10/s；本次没有供应商流量。各场目标库存等于总申请量，无客户重试。",
+    "policy": "direct 为普通直领固定窗口 100/秒；queued 预设排队、auto 在两个完整的连续秒内各有至少 80 位不同用户后升队，排队按分进程配置每秒补 1000 个令牌、容量 1000。directWide 仅对目标活动直领放宽至 1000/秒；autoSmall 仅把升队后的活动令牌桶调为每秒 100、容量 100。所有活动的用户额度不变。全局积压按 80 × 40s，消费者目标为每秒 80 条。",
+    "routing": "测试专用路由在单 API 实例内按实际抵达入口的登录用户计数、同秒去重，作用于同一活动 ID；经过实际 HTTP、Redis 准入、MySQL 事务，排队经过真实 RocketMQ 和独立消费进程。没有部署多实例路由状态同步，也没有自动降级回直领。",
+    "order": "主实验与补充实验分别启动和预热。在各自批次内强突发两轮分别按正序和逆序执行；近阈和低流量各一轮。rawRuns 中的数组顺序为实际执行顺序。",
+    "timing": "各段按计划到达时刻分组。planToVoucherCommitP95Ms 为已出券用户从计划到达到事务提交后记录的时间；直领用事务 afterCommit，排队用消费事务返回后的日志。successHttpP95Ms 为成功请求从实际 HTTP 调用开始至响应，未含发压线程调度；不能用两个 P95 相加还原。P95 按轮计算。",
+    "accounting": "每组每阶段分别记录计划、未发出、HTTP 限流、其他失败、成功与实发券数量。用实际券、订单、库存流水、原票据的查询结果和核销回执核对。consistent 表示逐笔及账务一致，限流和未发送单独统计。",
+    "limitations": "单机隔离压测。inflight=256，NOT_SENT 表示客户端已满而未发送。活动始终有足够库存。每秒 200 的结果以两轮衡量；低及近阈值各一轮。不同批次、固定场景顺序和临时系统抖动影响分位数。本实验没有分离尾延迟的具体成因，也不验证切回或多个活动同时升队。"
+  },
+  "resultsByPeak": [
+    {
+      "load": "surge",
+      "strategy": "direct",
+      "round": 1,
+      "switchMs": null,
+      "peakOffered": 2000,
+      "peakIssued": 1022,
+      "peak429": 978,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 41,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 23,
+      "allIssued": 1466,
+      "tailClaimCommitP95Ms": 33
+    },
+    {
+      "load": "surge",
+      "strategy": "auto",
+      "round": 1,
+      "switchMs": 7008,
+      "peakOffered": 2000,
+      "peakIssued": 1816,
+      "peak429": 184,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 20722,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 832,
+      "allIssued": 2266,
+      "tailClaimCommitP95Ms": 20208
+    },
+    {
+      "load": "surge",
+      "strategy": "queued",
+      "round": 1,
+      "switchMs": null,
+      "peakOffered": 2000,
+      "peakIssued": 2000,
+      "peak429": 0,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 23711,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 21,
+      "allIssued": 2450,
+      "tailClaimCommitP95Ms": 24152
+    },
+    {
+      "load": "surge",
+      "strategy": "queued",
+      "round": 2,
+      "switchMs": null,
+      "peakOffered": 2000,
+      "peakIssued": 2000,
+      "peak429": 0,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 20877,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 21,
+      "allIssued": 2450,
+      "tailClaimCommitP95Ms": 21637
+    },
+    {
+      "load": "surge",
+      "strategy": "auto",
+      "round": 2,
+      "switchMs": 7005,
+      "peakOffered": 2000,
+      "peakIssued": 1400,
+      "peak429": 178,
+      "peakNotSent": 422,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 16246,
+      "peakRedeemSuccess": 75,
+      "peakRedeemSuccessHttpP95Ms": 3022,
+      "allIssued": 1850,
+      "tailClaimCommitP95Ms": 15391
+    },
+    {
+      "load": "surge",
+      "strategy": "direct",
+      "round": 2,
+      "switchMs": null,
+      "peakOffered": 2000,
+      "peakIssued": 1015,
+      "peak429": 985,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 34,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 17,
+      "allIssued": 1461,
+      "tailClaimCommitP95Ms": 32
+    },
+    {
+      "load": "near",
+      "strategy": "direct",
+      "round": 1,
+      "switchMs": null,
+      "peakOffered": 850,
+      "peakIssued": 850,
+      "peak429": 0,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 32,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 16,
+      "allIssued": 1900,
+      "tailClaimCommitP95Ms": 31
+    },
+    {
+      "load": "near",
+      "strategy": "auto",
+      "round": 1,
+      "switchMs": 7004,
+      "peakOffered": 850,
+      "peakIssued": 850,
+      "peak429": 0,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 4562,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 17,
+      "allIssued": 1900,
+      "tailClaimCommitP95Ms": 5449
+    },
+    {
+      "load": "near",
+      "strategy": "queued",
+      "round": 1,
+      "switchMs": null,
+      "peakOffered": 850,
+      "peakIssued": 850,
+      "peak429": 0,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 10211,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 17,
+      "allIssued": 1900,
+      "tailClaimCommitP95Ms": 12028
+    },
+    {
+      "load": "low",
+      "strategy": "direct",
+      "round": 1,
+      "switchMs": null,
+      "peakOffered": 300,
+      "peakIssued": 300,
+      "peak429": 0,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 32,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 18,
+      "allIssued": 750,
+      "tailClaimCommitP95Ms": 32
+    },
+    {
+      "load": "low",
+      "strategy": "auto",
+      "round": 1,
+      "switchMs": null,
+      "peakOffered": 300,
+      "peakIssued": 300,
+      "peak429": 0,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 32,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 16,
+      "allIssued": 750,
+      "tailClaimCommitP95Ms": 629
+    },
+    {
+      "load": "low",
+      "strategy": "queued",
+      "round": 1,
+      "switchMs": null,
+      "peakOffered": 300,
+      "peakIssued": 300,
+      "peak429": 0,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 42,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 18,
+      "allIssued": 750,
+      "tailClaimCommitP95Ms": 43
+    },
+    {
+      "load": "surge",
+      "strategy": "directWide",
+      "round": 1,
+      "switchMs": null,
+      "peakOffered": 2000,
+      "peakIssued": 1896,
+      "peak429": 0,
+      "peakNotSent": 104,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 1296,
+      "peakRedeemSuccess": 94,
+      "peakRedeemSuccessHttpP95Ms": 1252,
+      "allIssued": 2346,
+      "tailClaimCommitP95Ms": 32
+    },
+    {
+      "load": "surge",
+      "strategy": "autoSmall",
+      "round": 1,
+      "switchMs": 7005,
+      "peakOffered": 2000,
+      "peakIssued": 1105,
+      "peak429": 895,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 7975,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 31,
+      "allIssued": 1554,
+      "tailClaimCommitP95Ms": 6694
+    },
+    {
+      "load": "surge",
+      "strategy": "autoSmall",
+      "round": 2,
+      "switchMs": 7000,
+      "peakOffered": 2000,
+      "peakIssued": 1115,
+      "peak429": 885,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 11866,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 20,
+      "allIssued": 1565,
+      "tailClaimCommitP95Ms": 11021
+    },
+    {
+      "load": "surge",
+      "strategy": "directWide",
+      "round": 2,
+      "switchMs": null,
+      "peakOffered": 2000,
+      "peakIssued": 2000,
+      "peak429": 0,
+      "peakNotSent": 0,
+      "peakOtherErrors": 0,
+      "peakClaimCommitP95Ms": 36,
+      "peakRedeemSuccess": 100,
+      "peakRedeemSuccessHttpP95Ms": 20,
+      "allIssued": 2450,
+      "tailClaimCommitP95Ms": 31
+    }
+  ],
+  "rawRuns": [
+    {
+      "scenario": "surge",
+      "strategy": "direct",
+      "round": 1,
+      "campaignId": 3,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 200,
+        "6": 199,
+        "7": 199,
+        "8": 201,
+        "9": 201,
+        "10": 197,
+        "11": 202,
+        "12": 199,
+        "13": 201,
+        "14": 199,
+        "15": 32,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2450,
+          "httpResponses": 2450,
+          "valid": 1466,
+          "429": 984,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 1466,
+            "429_RATE_LIMITED": 984
+          },
+          "httpResponseP95Ms": 33,
+          "successHttpP95Ms": 36,
+          "dispatchLagP95Ms": 15,
+          "direct201": 1466,
+          "queued202": 0,
+          "issued": 1466,
+          "planToVoucherCommitP95Ms": 39,
+          "acceptedToVoucherCommitP95Ms": null
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 33,
+          "successHttpP95Ms": 33,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 8,
+          "successHttpP95Ms": 8,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 22,
+          "successHttpP95Ms": 22,
+          "dispatchLagP95Ms": 15,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 29,
+            "successHttpP95Ms": 29,
+            "dispatchLagP95Ms": 15,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 35,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 29,
+            "successHttpP95Ms": 29,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 8,
+            "successHttpP95Ms": 8,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 2000,
+            "httpResponses": 2000,
+            "valid": 1022,
+            "429": 978,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 1022,
+              "429_RATE_LIMITED": 978
+            },
+            "httpResponseP95Ms": 34,
+            "successHttpP95Ms": 37,
+            "dispatchLagP95Ms": 15,
+            "direct201": 1022,
+            "queued202": 0,
+            "issued": 1022,
+            "planToVoucherCommitP95Ms": 41,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 35,
+            "successHttpP95Ms": 35,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 8,
+            "successHttpP95Ms": 8,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 294,
+            "429": 6,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 294,
+              "429_RATE_LIMITED": 6
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 15,
+            "direct201": 294,
+            "queued202": 0,
+            "issued": 294,
+            "planToVoucherCommitP95Ms": 33,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 0,
+        "hotMismatch": 0,
+        "queuedDecisions": 0,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 0,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 1466,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "surge",
+      "strategy": "auto",
+      "round": 1,
+      "campaignId": 6,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": 7008,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 199,
+        "6": 200,
+        "7": 199,
+        "8": 201,
+        "9": 199,
+        "10": 201,
+        "11": 199,
+        "12": 200,
+        "13": 200,
+        "14": 202,
+        "15": 30,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2450,
+          "httpResponses": 2450,
+          "valid": 2266,
+          "429": 184,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 365,
+            "202_OK": 1901,
+            "429_RATE_LIMITED": 184
+          },
+          "httpResponseP95Ms": 400,
+          "successHttpP95Ms": 415,
+          "dispatchLagP95Ms": 15,
+          "direct201": 365,
+          "queued202": 1901,
+          "issued": 2266,
+          "planToVoucherCommitP95Ms": 20573,
+          "acceptedToVoucherCommitP95Ms": 20788
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 711,
+          "successHttpP95Ms": 711,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 286,
+          "successHttpP95Ms": 286,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 593,
+          "successHttpP95Ms": 593,
+          "dispatchLagP95Ms": 14,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 26,
+            "successHttpP95Ms": 26,
+            "dispatchLagP95Ms": 15,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 20,
+            "successHttpP95Ms": 20,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 2000,
+            "httpResponses": 2000,
+            "valid": 1816,
+            "429": 184,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 215,
+              "202_OK": 1601,
+              "429_RATE_LIMITED": 184
+            },
+            "httpResponseP95Ms": 439,
+            "successHttpP95Ms": 453,
+            "dispatchLagP95Ms": 15,
+            "direct201": 215,
+            "queued202": 1601,
+            "issued": 1816,
+            "planToVoucherCommitP95Ms": 20722,
+            "acceptedToVoucherCommitP95Ms": 20880
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 1131,
+            "successHttpP95Ms": 1131,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 673,
+            "successHttpP95Ms": 673,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 832,
+            "successHttpP95Ms": 832,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 300
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 300,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 20208,
+            "acceptedToVoucherCommitP95Ms": 20194
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 28,
+            "successHttpP95Ms": 28,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 19,
+            "successHttpP95Ms": 19,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 1901,
+        "hotMismatch": 0,
+        "queuedDecisions": 1901,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 1901,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 2266,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "surge",
+      "strategy": "queued",
+      "round": 1,
+      "campaignId": 9,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 198,
+        "6": 201,
+        "7": 198,
+        "8": 202,
+        "9": 201,
+        "10": 199,
+        "11": 198,
+        "12": 202,
+        "13": 199,
+        "14": 202,
+        "15": 30,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2450,
+          "httpResponses": 2450,
+          "valid": 2450,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "202_OK": 2450
+          },
+          "httpResponseP95Ms": 21,
+          "successHttpP95Ms": 21,
+          "dispatchLagP95Ms": 16,
+          "direct201": 0,
+          "queued202": 2450,
+          "issued": 2450,
+          "planToVoucherCommitP95Ms": 23672,
+          "acceptedToVoucherCommitP95Ms": 23650
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 30,
+          "successHttpP95Ms": 30,
+          "dispatchLagP95Ms": 16
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 7,
+          "successHttpP95Ms": 7,
+          "dispatchLagP95Ms": 16
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 20,
+          "successHttpP95Ms": 20,
+          "dispatchLagP95Ms": 16,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 150
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 16,
+            "direct201": 0,
+            "queued202": 150,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 42,
+            "acceptedToVoucherCommitP95Ms": 15
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 16
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 16
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 16,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 2000,
+            "httpResponses": 2000,
+            "valid": 2000,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 2000
+            },
+            "httpResponseP95Ms": 21,
+            "successHttpP95Ms": 21,
+            "dispatchLagP95Ms": 16,
+            "direct201": 0,
+            "queued202": 2000,
+            "issued": 2000,
+            "planToVoucherCommitP95Ms": 23711,
+            "acceptedToVoucherCommitP95Ms": 23680
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 33,
+            "successHttpP95Ms": 33,
+            "dispatchLagP95Ms": 16
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 8,
+            "successHttpP95Ms": 8,
+            "dispatchLagP95Ms": 16
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 21,
+            "successHttpP95Ms": 21,
+            "dispatchLagP95Ms": 16,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 300
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 16,
+            "direct201": 0,
+            "queued202": 300,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 24152,
+            "acceptedToVoucherCommitP95Ms": 24130
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 16
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 16
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 18,
+            "successHttpP95Ms": 18,
+            "dispatchLagP95Ms": 16,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 2450,
+        "hotMismatch": 0,
+        "queuedDecisions": 2450,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 2450,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 2450,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "surge",
+      "strategy": "queued",
+      "round": 2,
+      "campaignId": 12,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 200,
+        "6": 198,
+        "7": 202,
+        "8": 199,
+        "9": 200,
+        "10": 201,
+        "11": 197,
+        "12": 203,
+        "13": 198,
+        "14": 199,
+        "15": 33,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2450,
+          "httpResponses": 2450,
+          "valid": 2450,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "202_OK": 2450
+          },
+          "httpResponseP95Ms": 20,
+          "successHttpP95Ms": 20,
+          "dispatchLagP95Ms": 15,
+          "direct201": 0,
+          "queued202": 2450,
+          "issued": 2450,
+          "planToVoucherCommitP95Ms": 21020,
+          "acceptedToVoucherCommitP95Ms": 20992
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 30,
+          "successHttpP95Ms": 30,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 7,
+          "successHttpP95Ms": 7,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 21,
+          "successHttpP95Ms": 21,
+          "dispatchLagP95Ms": 15,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 150
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 150,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 41,
+            "acceptedToVoucherCommitP95Ms": 14
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 2000,
+            "httpResponses": 2000,
+            "valid": 2000,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 2000
+            },
+            "httpResponseP95Ms": 20,
+            "successHttpP95Ms": 20,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 2000,
+            "issued": 2000,
+            "planToVoucherCommitP95Ms": 20877,
+            "acceptedToVoucherCommitP95Ms": 20851
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 32,
+            "successHttpP95Ms": 32,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 21,
+            "successHttpP95Ms": 21,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 300
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 300,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 21637,
+            "acceptedToVoucherCommitP95Ms": 21615
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 28,
+            "successHttpP95Ms": 28,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 18,
+            "successHttpP95Ms": 18,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 2450,
+        "hotMismatch": 0,
+        "queuedDecisions": 2450,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 2450,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 2450,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "surge",
+      "strategy": "auto",
+      "round": 2,
+      "campaignId": 15,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": 7005,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 200,
+        "6": 198,
+        "7": 202,
+        "8": 198,
+        "9": 199,
+        "10": 139,
+        "11": 2,
+        "12": 11,
+        "13": 229,
+        "14": 197,
+        "15": 33,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2028,
+          "httpResponses": 2028,
+          "valid": 1850,
+          "429": 178,
+          "notSent": 422,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 370,
+            "202_OK": 1480,
+            "429_RATE_LIMITED": 178,
+            "NOT_SENT": 422
+          },
+          "httpResponseP95Ms": 2488,
+          "successHttpP95Ms": 2534,
+          "dispatchLagP95Ms": 15,
+          "direct201": 370,
+          "queued202": 1480,
+          "issued": 1850,
+          "planToVoucherCommitP95Ms": 15950,
+          "acceptedToVoucherCommitP95Ms": 15418
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 687,
+          "httpResponses": 687,
+          "valid": 678,
+          "429": 0,
+          "notSent": 63,
+          "otherErrors": 9,
+          "outcomes": {
+            "201_OK": 678,
+            "503_SYSTEM_BUSY": 9,
+            "NOT_SENT": 63
+          },
+          "httpResponseP95Ms": 2646,
+          "successHttpP95Ms": 2390,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 456,
+          "httpResponses": 456,
+          "valid": 450,
+          "429": 0,
+          "notSent": 44,
+          "otherErrors": 6,
+          "outcomes": {
+            "200_OK": 450,
+            "503_SYSTEM_BUSY": 6,
+            "NOT_SENT": 44
+          },
+          "httpResponseP95Ms": 2247,
+          "successHttpP95Ms": 11,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 228,
+          "httpResponses": 228,
+          "valid": 225,
+          "429": 0,
+          "notSent": 22,
+          "otherErrors": 3,
+          "outcomes": {
+            "200_OK": 225,
+            "503_SYSTEM_BUSY": 3,
+            "NOT_SENT": 22
+          },
+          "httpResponseP95Ms": 2545,
+          "successHttpP95Ms": 2349,
+          "dispatchLagP95Ms": 15,
+          "matchedClerkReceipts": 225
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 16,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 16
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 1578,
+            "httpResponses": 1578,
+            "valid": 1400,
+            "429": 178,
+            "notSent": 422,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 220,
+              "202_OK": 1180,
+              "429_RATE_LIMITED": 178,
+              "NOT_SENT": 422
+            },
+            "httpResponseP95Ms": 2612,
+            "successHttpP95Ms": 2643,
+            "dispatchLagP95Ms": 15,
+            "direct201": 220,
+            "queued202": 1180,
+            "issued": 1400,
+            "planToVoucherCommitP95Ms": 16246,
+            "acceptedToVoucherCommitP95Ms": 15425
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 237,
+            "httpResponses": 237,
+            "valid": 228,
+            "429": 0,
+            "notSent": 63,
+            "otherErrors": 9,
+            "outcomes": {
+              "201_OK": 228,
+              "503_SYSTEM_BUSY": 9,
+              "NOT_SENT": 63
+            },
+            "httpResponseP95Ms": 3470,
+            "successHttpP95Ms": 3470,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 156,
+            "httpResponses": 156,
+            "valid": 150,
+            "429": 0,
+            "notSent": 44,
+            "otherErrors": 6,
+            "outcomes": {
+              "200_OK": 150,
+              "503_SYSTEM_BUSY": 6,
+              "NOT_SENT": 44
+            },
+            "httpResponseP95Ms": 2985,
+            "successHttpP95Ms": 2620,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 78,
+            "httpResponses": 78,
+            "valid": 75,
+            "429": 0,
+            "notSent": 22,
+            "otherErrors": 3,
+            "outcomes": {
+              "200_OK": 75,
+              "503_SYSTEM_BUSY": 3,
+              "NOT_SENT": 22
+            },
+            "httpResponseP95Ms": 3024,
+            "successHttpP95Ms": 3022,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 75
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 300
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 300,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 15391,
+            "acceptedToVoucherCommitP95Ms": 15367
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 26,
+            "successHttpP95Ms": 26,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 18,
+            "successHttpP95Ms": 18,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 1480,
+        "hotMismatch": 0,
+        "queuedDecisions": 1480,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 1480,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 225,
+        "ticketQueryMismatch": 0,
+        "issued": 1850,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "surge",
+      "strategy": "direct",
+      "round": 2,
+      "campaignId": 18,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 198,
+        "6": 201,
+        "7": 200,
+        "8": 199,
+        "9": 201,
+        "10": 199,
+        "11": 201,
+        "12": 201,
+        "13": 198,
+        "14": 201,
+        "15": 31,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2450,
+          "httpResponses": 2450,
+          "valid": 1461,
+          "429": 989,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 1461,
+            "429_RATE_LIMITED": 989
+          },
+          "httpResponseP95Ms": 26,
+          "successHttpP95Ms": 28,
+          "dispatchLagP95Ms": 15,
+          "direct201": 1461,
+          "queued202": 0,
+          "issued": 1461,
+          "planToVoucherCommitP95Ms": 33,
+          "acceptedToVoucherCommitP95Ms": null
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 26,
+          "successHttpP95Ms": 26,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 7,
+          "successHttpP95Ms": 7,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 17,
+          "successHttpP95Ms": 17,
+          "dispatchLagP95Ms": 15,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 2000,
+            "httpResponses": 2000,
+            "valid": 1015,
+            "429": 985,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 1015,
+              "429_RATE_LIMITED": 985
+            },
+            "httpResponseP95Ms": 26,
+            "successHttpP95Ms": 31,
+            "dispatchLagP95Ms": 15,
+            "direct201": 1015,
+            "queued202": 0,
+            "issued": 1015,
+            "planToVoucherCommitP95Ms": 34,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 27,
+            "successHttpP95Ms": 27,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 296,
+            "429": 4,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 296,
+              "429_RATE_LIMITED": 4
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15,
+            "direct201": 296,
+            "queued202": 0,
+            "issued": 296,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 0,
+        "hotMismatch": 0,
+        "queuedDecisions": 0,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 0,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 1461,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "near",
+      "strategy": "direct",
+      "round": 1,
+      "campaignId": 21,
+      "waves": [
+        {
+          "rate": 70,
+          "seconds": 5
+        },
+        {
+          "rate": 85,
+          "seconds": 10
+        },
+        {
+          "rate": 70,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 70,
+        "1": 70,
+        "2": 70,
+        "3": 70,
+        "4": 70,
+        "5": 84,
+        "6": 86,
+        "7": 85,
+        "8": 85,
+        "9": 84,
+        "10": 86,
+        "11": 84,
+        "12": 86,
+        "13": 85,
+        "14": 84,
+        "15": 71,
+        "16": 70,
+        "17": 70,
+        "18": 70,
+        "19": 70,
+        "20": 70,
+        "21": 70,
+        "22": 70,
+        "23": 70,
+        "24": 70
+      },
+      "all": {
+        "hot": {
+          "planned": 1900,
+          "sent": 1900,
+          "httpResponses": 1900,
+          "valid": 1900,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 1900
+          },
+          "httpResponseP95Ms": 299,
+          "successHttpP95Ms": 299,
+          "dispatchLagP95Ms": 15,
+          "direct201": 1900,
+          "queued202": 0,
+          "issued": 1900,
+          "planToVoucherCommitP95Ms": 309,
+          "acceptedToVoucherCommitP95Ms": null
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 392,
+          "successHttpP95Ms": 392,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 205,
+          "successHttpP95Ms": 205,
+          "dispatchLagP95Ms": 14
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 358,
+          "successHttpP95Ms": 358,
+          "dispatchLagP95Ms": 14,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 350,
+            "sent": 350,
+            "httpResponses": 350,
+            "valid": 350,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 350
+            },
+            "httpResponseP95Ms": 1162,
+            "successHttpP95Ms": 1162,
+            "dispatchLagP95Ms": 15,
+            "direct201": 350,
+            "queued202": 0,
+            "issued": 350,
+            "planToVoucherCommitP95Ms": 1156,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 1116,
+            "successHttpP95Ms": 1116,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 964,
+            "successHttpP95Ms": 964,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 1112,
+            "successHttpP95Ms": 1112,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 850,
+            "sent": 850,
+            "httpResponses": 850,
+            "valid": 850,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 850
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15,
+            "direct201": 850,
+            "queued202": 0,
+            "issued": 850,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 700,
+            "sent": 700,
+            "httpResponses": 700,
+            "valid": 700,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 700
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15,
+            "direct201": 700,
+            "queued202": 0,
+            "issued": 700,
+            "planToVoucherCommitP95Ms": 31,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 0,
+        "hotMismatch": 0,
+        "queuedDecisions": 0,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 0,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 1900,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "near",
+      "strategy": "auto",
+      "round": 1,
+      "campaignId": 24,
+      "waves": [
+        {
+          "rate": 70,
+          "seconds": 5
+        },
+        {
+          "rate": 85,
+          "seconds": 10
+        },
+        {
+          "rate": 70,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": 7004,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 70,
+        "1": 70,
+        "2": 70,
+        "3": 70,
+        "4": 70,
+        "5": 85,
+        "6": 84,
+        "7": 85,
+        "8": 86,
+        "9": 84,
+        "10": 86,
+        "11": 85,
+        "12": 84,
+        "13": 86,
+        "14": 85,
+        "15": 70,
+        "16": 70,
+        "17": 70,
+        "18": 70,
+        "19": 70,
+        "20": 70,
+        "21": 70,
+        "22": 70,
+        "23": 70,
+        "24": 70
+      },
+      "all": {
+        "hot": {
+          "planned": 1900,
+          "sent": 1900,
+          "httpResponses": 1900,
+          "valid": 1900,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 519,
+            "202_OK": 1381
+          },
+          "httpResponseP95Ms": 21,
+          "successHttpP95Ms": 21,
+          "dispatchLagP95Ms": 15,
+          "direct201": 519,
+          "queued202": 1381,
+          "issued": 1900,
+          "planToVoucherCommitP95Ms": 4776,
+          "acceptedToVoucherCommitP95Ms": 5123
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 24,
+          "successHttpP95Ms": 24,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 6,
+          "successHttpP95Ms": 6,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 17,
+          "successHttpP95Ms": 17,
+          "dispatchLagP95Ms": 15,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 350,
+            "sent": 350,
+            "httpResponses": 350,
+            "valid": 350,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 350
+            },
+            "httpResponseP95Ms": 22,
+            "successHttpP95Ms": 22,
+            "dispatchLagP95Ms": 15,
+            "direct201": 350,
+            "queued202": 0,
+            "issued": 350,
+            "planToVoucherCommitP95Ms": 30,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 22,
+            "successHttpP95Ms": 22,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 850,
+            "sent": 850,
+            "httpResponses": 850,
+            "valid": 850,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 169,
+              "202_OK": 681
+            },
+            "httpResponseP95Ms": 22,
+            "successHttpP95Ms": 22,
+            "dispatchLagP95Ms": 15,
+            "direct201": 169,
+            "queued202": 681,
+            "issued": 850,
+            "planToVoucherCommitP95Ms": 4562,
+            "acceptedToVoucherCommitP95Ms": 4616
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 700,
+            "sent": 700,
+            "httpResponses": 700,
+            "valid": 700,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 700
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 700,
+            "issued": 700,
+            "planToVoucherCommitP95Ms": 5449,
+            "acceptedToVoucherCommitP95Ms": 5433
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 1381,
+        "hotMismatch": 0,
+        "queuedDecisions": 1381,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 1381,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 1900,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "near",
+      "strategy": "queued",
+      "round": 1,
+      "campaignId": 27,
+      "waves": [
+        {
+          "rate": 70,
+          "seconds": 5
+        },
+        {
+          "rate": 85,
+          "seconds": 10
+        },
+        {
+          "rate": 70,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 69,
+        "1": 71,
+        "2": 70,
+        "3": 70,
+        "4": 70,
+        "5": 85,
+        "6": 84,
+        "7": 86,
+        "8": 84,
+        "9": 86,
+        "10": 85,
+        "11": 85,
+        "12": 85,
+        "13": 85,
+        "14": 85,
+        "15": 70,
+        "16": 70,
+        "17": 70,
+        "18": 70,
+        "19": 70,
+        "20": 70,
+        "21": 70,
+        "22": 69,
+        "23": 71,
+        "24": 69,
+        "25": 1
+      },
+      "all": {
+        "hot": {
+          "planned": 1900,
+          "sent": 1900,
+          "httpResponses": 1900,
+          "valid": 1900,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "202_OK": 1900
+          },
+          "httpResponseP95Ms": 167,
+          "successHttpP95Ms": 167,
+          "dispatchLagP95Ms": 15,
+          "direct201": 0,
+          "queued202": 1900,
+          "issued": 1900,
+          "planToVoucherCommitP95Ms": 10211,
+          "acceptedToVoucherCommitP95Ms": 10189
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 585,
+          "successHttpP95Ms": 585,
+          "dispatchLagP95Ms": 14
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 158,
+          "successHttpP95Ms": 158,
+          "dispatchLagP95Ms": 14
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 547,
+          "successHttpP95Ms": 547,
+          "dispatchLagP95Ms": 14,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 350,
+            "sent": 350,
+            "httpResponses": 350,
+            "valid": 350,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 350
+            },
+            "httpResponseP95Ms": 787,
+            "successHttpP95Ms": 787,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 350,
+            "issued": 350,
+            "planToVoucherCommitP95Ms": 4118,
+            "acceptedToVoucherCommitP95Ms": 4091
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 1429,
+            "successHttpP95Ms": 1429,
+            "dispatchLagP95Ms": 14
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 917,
+            "successHttpP95Ms": 917,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 1202,
+            "successHttpP95Ms": 1202,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 850,
+            "sent": 850,
+            "httpResponses": 850,
+            "valid": 850,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 850
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 850,
+            "issued": 850,
+            "planToVoucherCommitP95Ms": 10211,
+            "acceptedToVoucherCommitP95Ms": 10189
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 14
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 700,
+            "sent": 700,
+            "httpResponses": 700,
+            "valid": 700,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 700
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 700,
+            "issued": 700,
+            "planToVoucherCommitP95Ms": 12028,
+            "acceptedToVoucherCommitP95Ms": 12005
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 1900,
+        "hotMismatch": 0,
+        "queuedDecisions": 1900,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 1900,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 1900,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "low",
+      "strategy": "direct",
+      "round": 1,
+      "campaignId": 30,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 30,
+        "6": 30,
+        "7": 30,
+        "8": 30,
+        "9": 30,
+        "10": 30,
+        "11": 30,
+        "12": 30,
+        "13": 30,
+        "14": 30,
+        "15": 30,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 24,
+          "successHttpP95Ms": 24,
+          "dispatchLagP95Ms": 15,
+          "direct201": 750,
+          "queued202": 0,
+          "issued": 750,
+          "planToVoucherCommitP95Ms": 32,
+          "acceptedToVoucherCommitP95Ms": null
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 23,
+          "successHttpP95Ms": 23,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 6,
+          "successHttpP95Ms": 6,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 17,
+          "successHttpP95Ms": 17,
+          "dispatchLagP95Ms": 15,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 31,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15,
+            "direct201": 300,
+            "queued202": 0,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 18,
+            "successHttpP95Ms": 18,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15,
+            "direct201": 300,
+            "queued202": 0,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 0,
+        "hotMismatch": 0,
+        "queuedDecisions": 0,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 0,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 750,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "low",
+      "strategy": "auto",
+      "round": 1,
+      "campaignId": 33,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 30,
+        "6": 30,
+        "7": 30,
+        "8": 30,
+        "9": 30,
+        "10": 30,
+        "11": 30,
+        "12": 30,
+        "13": 30,
+        "14": 30,
+        "15": 30,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 283,
+          "successHttpP95Ms": 283,
+          "dispatchLagP95Ms": 15,
+          "direct201": 750,
+          "queued202": 0,
+          "issued": 750,
+          "planToVoucherCommitP95Ms": 281,
+          "acceptedToVoucherCommitP95Ms": null
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 283,
+          "successHttpP95Ms": 283,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 51,
+          "successHttpP95Ms": 51,
+          "dispatchLagP95Ms": 14
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 262,
+          "successHttpP95Ms": 262,
+          "dispatchLagP95Ms": 14,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 22,
+            "successHttpP95Ms": 22,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15,
+            "direct201": 300,
+            "queued202": 0,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 633,
+            "successHttpP95Ms": 633,
+            "dispatchLagP95Ms": 15,
+            "direct201": 300,
+            "queued202": 0,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 629,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 608,
+            "successHttpP95Ms": 608,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 400,
+            "successHttpP95Ms": 400,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 551,
+            "successHttpP95Ms": 551,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 0,
+        "hotMismatch": 0,
+        "queuedDecisions": 0,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 0,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 750,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "low",
+      "strategy": "queued",
+      "round": 1,
+      "campaignId": 36,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "workerRate": 80,
+        "autoDistinctPerSecond": 80,
+        "directPerSecond": 100,
+        "queuedBurst": 1000,
+        "budgetSeconds": 40,
+        "queuedPerSecond": 1000,
+        "budgetServiceRate": 80,
+        "workerProcess": "separate",
+        "autoConsecutiveCompletedSeconds": 2,
+        "inflight": 256
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 30,
+        "6": 30,
+        "7": 30,
+        "8": 30,
+        "9": 30,
+        "10": 30,
+        "11": 30,
+        "12": 30,
+        "13": 30,
+        "14": 30,
+        "15": 30,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "202_OK": 750
+          },
+          "httpResponseP95Ms": 15,
+          "successHttpP95Ms": 15,
+          "dispatchLagP95Ms": 16,
+          "direct201": 0,
+          "queued202": 750,
+          "issued": 750,
+          "planToVoucherCommitP95Ms": 42,
+          "acceptedToVoucherCommitP95Ms": 15
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 25,
+          "successHttpP95Ms": 25,
+          "dispatchLagP95Ms": 16
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 6,
+          "successHttpP95Ms": 6,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 17,
+          "successHttpP95Ms": 17,
+          "dispatchLagP95Ms": 15,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 150
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 16,
+            "direct201": 0,
+            "queued202": 150,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 41,
+            "acceptedToVoucherCommitP95Ms": 15
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 16
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 16,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 300
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 16,
+            "direct201": 0,
+            "queued202": 300,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 42,
+            "acceptedToVoucherCommitP95Ms": 15
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 16
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 18,
+            "successHttpP95Ms": 18,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 300
+            },
+            "httpResponseP95Ms": 15,
+            "successHttpP95Ms": 15,
+            "dispatchLagP95Ms": 16,
+            "direct201": 0,
+            "queued202": 300,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 43,
+            "acceptedToVoucherCommitP95Ms": 16
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 26,
+            "successHttpP95Ms": 26,
+            "dispatchLagP95Ms": 16
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "queuedAccepted": 750,
+        "hotMismatch": 0,
+        "queuedDecisions": 750,
+        "hotAccounting": true,
+        "queuedCommitLogRows": 750,
+        "backgroundMismatch": 0,
+        "clerkDbReceipts": 250,
+        "ticketQueryMismatch": 0,
+        "issued": 750,
+        "clerkMismatch": 0,
+        "clerkAccounting": true
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "surge",
+      "strategy": "directWide",
+      "round": 1,
+      "campaignId": 3,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "inflight": 256,
+        "userLimitPerWindow": 2,
+        "queuedBurst": 1000,
+        "autoDistinctPerSecond": 80,
+        "queuedPerSecond": 1000,
+        "directPerSecond": 1000,
+        "autoConsecutiveCompletedSeconds": 2,
+        "rateLimiterEnabled": true,
+        "workerProcess": "separate",
+        "budgetSeconds": 40,
+        "workerRate": 80,
+        "backgroundDirectPerSecond": 100,
+        "budgetServiceRate": 80,
+        "directWindowMs": 1000
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 199,
+        "6": 201,
+        "7": 198,
+        "8": 135,
+        "9": 161,
+        "10": 201,
+        "11": 199,
+        "12": 201,
+        "13": 198,
+        "14": 203,
+        "15": 30,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2346,
+          "httpResponses": 2346,
+          "valid": 2346,
+          "429": 0,
+          "notSent": 104,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 2346,
+            "NOT_SENT": 104
+          },
+          "httpResponseP95Ms": 1270,
+          "successHttpP95Ms": 1270,
+          "dispatchLagP95Ms": 14,
+          "direct201": 2346,
+          "queued202": 0,
+          "issued": 2346,
+          "planToVoucherCommitP95Ms": 1263,
+          "acceptedToVoucherCommitP95Ms": null
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 734,
+          "httpResponses": 734,
+          "valid": 734,
+          "429": 0,
+          "notSent": 16,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 734,
+            "NOT_SENT": 16
+          },
+          "httpResponseP95Ms": 613,
+          "successHttpP95Ms": 613,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 488,
+          "httpResponses": 488,
+          "valid": 488,
+          "429": 0,
+          "notSent": 12,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 488,
+            "NOT_SENT": 12
+          },
+          "httpResponseP95Ms": 421,
+          "successHttpP95Ms": 421,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 244,
+          "httpResponses": 244,
+          "valid": 244,
+          "429": 0,
+          "notSent": 6,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 244,
+            "NOT_SENT": 6
+          },
+          "httpResponseP95Ms": 457,
+          "successHttpP95Ms": 457,
+          "dispatchLagP95Ms": 15,
+          "matchedClerkReceipts": 244
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 29,
+            "successHttpP95Ms": 29,
+            "dispatchLagP95Ms": 15,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 34,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 28,
+            "successHttpP95Ms": 28,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 21,
+            "successHttpP95Ms": 21,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 1896,
+            "httpResponses": 1896,
+            "valid": 1896,
+            "429": 0,
+            "notSent": 104,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 1896,
+              "NOT_SENT": 104
+            },
+            "httpResponseP95Ms": 1305,
+            "successHttpP95Ms": 1305,
+            "dispatchLagP95Ms": 14,
+            "direct201": 1896,
+            "queued202": 0,
+            "issued": 1896,
+            "planToVoucherCommitP95Ms": 1296,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 284,
+            "httpResponses": 284,
+            "valid": 284,
+            "429": 0,
+            "notSent": 16,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 284,
+              "NOT_SENT": 16
+            },
+            "httpResponseP95Ms": 1301,
+            "successHttpP95Ms": 1301,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 188,
+            "httpResponses": 188,
+            "valid": 188,
+            "429": 0,
+            "notSent": 12,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 188,
+              "NOT_SENT": 12
+            },
+            "httpResponseP95Ms": 1217,
+            "successHttpP95Ms": 1217,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 94,
+            "httpResponses": 94,
+            "valid": 94,
+            "429": 0,
+            "notSent": 6,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 94,
+              "NOT_SENT": 6
+            },
+            "httpResponseP95Ms": 1252,
+            "successHttpP95Ms": 1252,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 94
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 15,
+            "direct201": 300,
+            "queued202": 0,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 32,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 19,
+            "successHttpP95Ms": 19,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "clerkAccounting": true,
+        "clerkMismatch": 0,
+        "issued": 2346,
+        "ticketQueryMismatch": 0,
+        "clerkDbReceipts": 244,
+        "backgroundMismatch": 0,
+        "queuedCommitLogRows": 0,
+        "hotAccounting": true,
+        "queuedDecisions": 0,
+        "hotMismatch": 0,
+        "queuedAccepted": 0
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "surge",
+      "strategy": "autoSmall",
+      "round": 1,
+      "campaignId": 6,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "inflight": 256,
+        "userLimitPerWindow": 2,
+        "queuedBurst": 100,
+        "autoDistinctPerSecond": 80,
+        "queuedPerSecond": 100,
+        "directPerSecond": 100,
+        "autoConsecutiveCompletedSeconds": 2,
+        "rateLimiterEnabled": true,
+        "workerProcess": "separate",
+        "budgetSeconds": 40,
+        "workerRate": 80,
+        "backgroundDirectPerSecond": 100,
+        "budgetServiceRate": 80,
+        "directWindowMs": 1000
+      },
+      "switchAfterStartMs": 7005,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 197,
+        "6": 201,
+        "7": 199,
+        "8": 202,
+        "9": 199,
+        "10": 201,
+        "11": 199,
+        "12": 200,
+        "13": 201,
+        "14": 199,
+        "15": 32,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2450,
+          "httpResponses": 2450,
+          "valid": 1554,
+          "429": 896,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 355,
+            "202_OK": 1199,
+            "429_RATE_LIMITED": 896
+          },
+          "httpResponseP95Ms": 37,
+          "successHttpP95Ms": 41,
+          "dispatchLagP95Ms": 14,
+          "direct201": 355,
+          "queued202": 1199,
+          "issued": 1554,
+          "planToVoucherCommitP95Ms": 7742,
+          "acceptedToVoucherCommitP95Ms": 7950
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 38,
+          "successHttpP95Ms": 38,
+          "dispatchLagP95Ms": 14
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 10,
+          "successHttpP95Ms": 10,
+          "dispatchLagP95Ms": 14
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 26,
+          "successHttpP95Ms": 26,
+          "dispatchLagP95Ms": 14,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 31,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 19,
+            "successHttpP95Ms": 19,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 2000,
+            "httpResponses": 2000,
+            "valid": 1105,
+            "429": 895,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 205,
+              "202_OK": 900,
+              "429_RATE_LIMITED": 895
+            },
+            "httpResponseP95Ms": 39,
+            "successHttpP95Ms": 44,
+            "dispatchLagP95Ms": 14,
+            "direct201": 205,
+            "queued202": 900,
+            "issued": 1105,
+            "planToVoucherCommitP95Ms": 7975,
+            "acceptedToVoucherCommitP95Ms": 8059
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 47,
+            "successHttpP95Ms": 47,
+            "dispatchLagP95Ms": 14
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 11,
+            "successHttpP95Ms": 11,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 31,
+            "successHttpP95Ms": 31,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 299,
+            "429": 1,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 299,
+              "429_RATE_LIMITED": 1
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 14,
+            "direct201": 0,
+            "queued202": 299,
+            "issued": 299,
+            "planToVoucherCommitP95Ms": 6694,
+            "acceptedToVoucherCommitP95Ms": 6675
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 27,
+            "successHttpP95Ms": 27,
+            "dispatchLagP95Ms": 14
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 18,
+            "successHttpP95Ms": 18,
+            "dispatchLagP95Ms": 13,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "clerkAccounting": true,
+        "clerkMismatch": 0,
+        "issued": 1554,
+        "ticketQueryMismatch": 0,
+        "clerkDbReceipts": 250,
+        "backgroundMismatch": 0,
+        "queuedCommitLogRows": 1199,
+        "hotAccounting": true,
+        "queuedDecisions": 1199,
+        "hotMismatch": 0,
+        "queuedAccepted": 1199
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "surge",
+      "strategy": "autoSmall",
+      "round": 2,
+      "campaignId": 9,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "inflight": 256,
+        "userLimitPerWindow": 2,
+        "queuedBurst": 100,
+        "autoDistinctPerSecond": 80,
+        "queuedPerSecond": 100,
+        "directPerSecond": 100,
+        "autoConsecutiveCompletedSeconds": 2,
+        "rateLimiterEnabled": true,
+        "workerProcess": "separate",
+        "budgetSeconds": 40,
+        "workerRate": 80,
+        "backgroundDirectPerSecond": 100,
+        "budgetServiceRate": 80,
+        "directWindowMs": 1000
+      },
+      "switchAfterStartMs": 7000,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 198,
+        "6": 201,
+        "7": 199,
+        "8": 201,
+        "9": 199,
+        "10": 201,
+        "11": 199,
+        "12": 201,
+        "13": 201,
+        "14": 198,
+        "15": 32,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 18,
+        "22": 42,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2450,
+          "httpResponses": 2450,
+          "valid": 1565,
+          "429": 885,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 366,
+            "202_OK": 1199,
+            "429_RATE_LIMITED": 885
+          },
+          "httpResponseP95Ms": 28,
+          "successHttpP95Ms": 393,
+          "dispatchLagP95Ms": 15,
+          "direct201": 366,
+          "queued202": 1199,
+          "issued": 1565,
+          "planToVoucherCommitP95Ms": 11555,
+          "acceptedToVoucherCommitP95Ms": 11993
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 2115,
+          "successHttpP95Ms": 2115,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 1713,
+          "successHttpP95Ms": 1713,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 2194,
+          "successHttpP95Ms": 2194,
+          "dispatchLagP95Ms": 15,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 15,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 33,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 25,
+            "successHttpP95Ms": 25,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 16,
+            "successHttpP95Ms": 16,
+            "dispatchLagP95Ms": 13,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 2000,
+            "httpResponses": 2000,
+            "valid": 1115,
+            "429": 885,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 216,
+              "202_OK": 899,
+              "429_RATE_LIMITED": 885
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 26,
+            "dispatchLagP95Ms": 15,
+            "direct201": 216,
+            "queued202": 899,
+            "issued": 1115,
+            "planToVoucherCommitP95Ms": 11866,
+            "acceptedToVoucherCommitP95Ms": 12132
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 29,
+            "successHttpP95Ms": 29,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 20,
+            "successHttpP95Ms": 20,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "202_OK": 300
+            },
+            "httpResponseP95Ms": 1752,
+            "successHttpP95Ms": 1752,
+            "dispatchLagP95Ms": 15,
+            "direct201": 0,
+            "queued202": 300,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 11021,
+            "acceptedToVoucherCommitP95Ms": 10996
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 2633,
+            "successHttpP95Ms": 2633,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 2237,
+            "successHttpP95Ms": 2237,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 2540,
+            "successHttpP95Ms": 2540,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "clerkAccounting": true,
+        "clerkMismatch": 0,
+        "issued": 1565,
+        "ticketQueryMismatch": 0,
+        "clerkDbReceipts": 250,
+        "backgroundMismatch": 0,
+        "queuedCommitLogRows": 1199,
+        "hotAccounting": true,
+        "queuedDecisions": 1199,
+        "hotMismatch": 0,
+        "queuedAccepted": 1199
+      },
+      "consistent": true
+    },
+    {
+      "scenario": "surge",
+      "strategy": "directWide",
+      "round": 2,
+      "campaignId": 12,
+      "waves": [
+        {
+          "rate": 30,
+          "seconds": 5
+        },
+        {
+          "rate": 200,
+          "seconds": 10
+        },
+        {
+          "rate": 30,
+          "seconds": 10
+        }
+      ],
+      "config": {
+        "inflight": 256,
+        "userLimitPerWindow": 2,
+        "queuedBurst": 1000,
+        "autoDistinctPerSecond": 80,
+        "queuedPerSecond": 1000,
+        "directPerSecond": 1000,
+        "autoConsecutiveCompletedSeconds": 2,
+        "rateLimiterEnabled": true,
+        "workerProcess": "separate",
+        "budgetSeconds": 40,
+        "workerRate": 80,
+        "backgroundDirectPerSecond": 100,
+        "budgetServiceRate": 80,
+        "directWindowMs": 1000
+      },
+      "switchAfterStartMs": null,
+      "observedDistinctArrivalsPerSecond": {
+        "0": 30,
+        "1": 30,
+        "2": 30,
+        "3": 30,
+        "4": 30,
+        "5": 198,
+        "6": 202,
+        "7": 197,
+        "8": 202,
+        "9": 199,
+        "10": 201,
+        "11": 200,
+        "12": 198,
+        "13": 202,
+        "14": 201,
+        "15": 30,
+        "16": 30,
+        "17": 30,
+        "18": 30,
+        "19": 30,
+        "20": 30,
+        "21": 30,
+        "22": 30,
+        "23": 30,
+        "24": 30
+      },
+      "all": {
+        "hot": {
+          "planned": 2450,
+          "sent": 2450,
+          "httpResponses": 2450,
+          "valid": 2450,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 2450
+          },
+          "httpResponseP95Ms": 31,
+          "successHttpP95Ms": 31,
+          "dispatchLagP95Ms": 14,
+          "direct201": 2450,
+          "queued202": 0,
+          "issued": 2450,
+          "planToVoucherCommitP95Ms": 35,
+          "acceptedToVoucherCommitP95Ms": null
+        },
+        "direct": {
+          "planned": 750,
+          "sent": 750,
+          "httpResponses": 750,
+          "valid": 750,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "201_OK": 750
+          },
+          "httpResponseP95Ms": 29,
+          "successHttpP95Ms": 29,
+          "dispatchLagP95Ms": 15
+        },
+        "read": {
+          "planned": 500,
+          "sent": 500,
+          "httpResponses": 500,
+          "valid": 500,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 500
+          },
+          "httpResponseP95Ms": 7,
+          "successHttpP95Ms": 7,
+          "dispatchLagP95Ms": 15
+        },
+        "redeem": {
+          "planned": 250,
+          "sent": 250,
+          "httpResponses": 250,
+          "valid": 250,
+          "429": 0,
+          "notSent": 0,
+          "otherErrors": 0,
+          "outcomes": {
+            "200_OK": 250
+          },
+          "httpResponseP95Ms": 19,
+          "successHttpP95Ms": 19,
+          "dispatchLagP95Ms": 14,
+          "matchedClerkReceipts": 250
+        }
+      },
+      "phasesByPlannedArrival": {
+        "before": {
+          "hot": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15,
+            "direct201": 150,
+            "queued202": 0,
+            "issued": 150,
+            "planToVoucherCommitP95Ms": 31,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 150,
+            "sent": 150,
+            "httpResponses": 150,
+            "valid": 150,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 150
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 50,
+            "sent": 50,
+            "httpResponses": 50,
+            "valid": 50,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 50
+            },
+            "httpResponseP95Ms": 18,
+            "successHttpP95Ms": 18,
+            "dispatchLagP95Ms": 15,
+            "matchedClerkReceipts": 50
+          }
+        },
+        "peak": {
+          "hot": {
+            "planned": 2000,
+            "sent": 2000,
+            "httpResponses": 2000,
+            "valid": 2000,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 2000
+            },
+            "httpResponseP95Ms": 32,
+            "successHttpP95Ms": 32,
+            "dispatchLagP95Ms": 14,
+            "direct201": 2000,
+            "queued202": 0,
+            "issued": 2000,
+            "planToVoucherCommitP95Ms": 36,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 31,
+            "successHttpP95Ms": 31,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 7,
+            "successHttpP95Ms": 7,
+            "dispatchLagP95Ms": 14
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 20,
+            "successHttpP95Ms": 20,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        },
+        "after": {
+          "hot": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 23,
+            "successHttpP95Ms": 23,
+            "dispatchLagP95Ms": 15,
+            "direct201": 300,
+            "queued202": 0,
+            "issued": 300,
+            "planToVoucherCommitP95Ms": 31,
+            "acceptedToVoucherCommitP95Ms": null
+          },
+          "direct": {
+            "planned": 300,
+            "sent": 300,
+            "httpResponses": 300,
+            "valid": 300,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "201_OK": 300
+            },
+            "httpResponseP95Ms": 24,
+            "successHttpP95Ms": 24,
+            "dispatchLagP95Ms": 15
+          },
+          "read": {
+            "planned": 200,
+            "sent": 200,
+            "httpResponses": 200,
+            "valid": 200,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 200
+            },
+            "httpResponseP95Ms": 6,
+            "successHttpP95Ms": 6,
+            "dispatchLagP95Ms": 15
+          },
+          "redeem": {
+            "planned": 100,
+            "sent": 100,
+            "httpResponses": 100,
+            "valid": 100,
+            "429": 0,
+            "notSent": 0,
+            "otherErrors": 0,
+            "outcomes": {
+              "200_OK": 100
+            },
+            "httpResponseP95Ms": 17,
+            "successHttpP95Ms": 17,
+            "dispatchLagP95Ms": 14,
+            "matchedClerkReceipts": 100
+          }
+        }
+      },
+      "facts": {
+        "backgroundAccounting": true,
+        "clerkAccounting": true,
+        "clerkMismatch": 0,
+        "issued": 2450,
+        "ticketQueryMismatch": 0,
+        "clerkDbReceipts": 250,
+        "backgroundMismatch": 0,
+        "queuedCommitLogRows": 0,
+        "hotAccounting": true,
+        "queuedDecisions": 0,
+        "hotMismatch": 0,
+        "queuedAccepted": 0
+      },
+      "consistent": true
+    }
+  ]
+}

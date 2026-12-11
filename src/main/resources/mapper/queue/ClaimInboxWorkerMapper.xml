@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper">
+    <select id="dueCampaigns" resultType="long">
+        SELECT campaign_id FROM claim_inbox FORCE INDEX (ix_claim_inbox_due)
+        WHERE status='PENDING' AND available_at&lt;=UTC_TIMESTAMP(3)
+        GROUP BY campaign_id ORDER BY MIN(available_at),campaign_id LIMIT #{limit}
+    </select>
+    <select id="lockDue" resultType="com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper$Pending">
+        SELECT claim_id,user_id,slot_id,accepted_at
+        FROM claim_inbox FORCE INDEX (ix_claim_inbox_campaign_due)
+        WHERE campaign_id=#{campaignId} AND status='PENDING' AND available_at&lt;=UTC_TIMESTAMP(3)
+        ORDER BY available_at,claim_id LIMIT #{limit} FOR UPDATE SKIP LOCKED
+    </select>
+    <sql id="claimIds">
+        <foreach collection="claims" item="claim" open="(" separator="," close=")">#{claim.claimId}</foreach>
+    </sql>
+    <update id="finish">
+        UPDATE claim_inbox SET status='DONE' WHERE campaign_id=#{campaignId} AND status='PENDING'
+        AND claim_id IN <include refid="claimIds"/>
+    </update>
+    <update id="release">
+        UPDATE claim_inbox_slots SET occupied=0 WHERE campaign_id=#{campaignId} AND occupied=1
+        AND slot_id IN
+        <foreach collection="claims" item="claim" open="(" separator="," close=")">#{claim.slotId}</foreach>
+    </update>
+    <update id="retryLater">
+        UPDATE claim_inbox SET available_at=TIMESTAMPADD(MICROSECOND,20000,UTC_TIMESTAMP(3))
+        WHERE campaign_id=#{campaignId} AND status='PENDING' AND claim_id IN <include refid="claimIds"/>
+    </update>
+</mapper>

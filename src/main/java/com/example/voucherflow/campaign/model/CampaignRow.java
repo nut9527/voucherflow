@@ -1,14 +1,18 @@
 package com.example.voucherflow.campaign.model;
 
+import java.time.Instant;
+
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
-import java.time.Instant;
 
 /** 活动持久化模型，保存活动规则以及可用、预留、已发放库存。 */
 @TableName("campaigns")
 public class CampaignRow {
+    public static final int COUNTED_ENGINE = 1;
+    public static final int UNIT_POOL_ENGINE = 2;
+
     @TableId(type = IdType.AUTO)
     private Long id;
 
@@ -21,6 +25,33 @@ public class CampaignRow {
     // 库存守恒：总库存 = 可用库存 + 预留库存 + 已发放库存。
     private int totalStock;
     private int stockBucketCount;
+    private int localLedgerVersion = 1;
+    private int claimEngineVersion = COUNTED_ENGINE;
+    private ClaimDispatch claimDispatch = ClaimDispatch.BROKER;
+
+    public int getClaimEngineVersion() {
+        return claimEngineVersion;
+    }
+
+    public void setClaimEngineVersion(int claimEngineVersion) {
+        this.claimEngineVersion = claimEngineVersion;
+    }
+
+    public ClaimDispatch getClaimDispatch() {
+        return claimDispatch;
+    }
+
+    public void setClaimDispatch(ClaimDispatch claimDispatch) {
+        this.claimDispatch = claimDispatch;
+    }
+
+    public int getLocalLedgerVersion() {
+        return localLedgerVersion;
+    }
+
+    public void setLocalLedgerVersion(int localLedgerVersion) {
+        this.localLedgerVersion = localLedgerVersion;
+    }
 
     public int getStockBucketCount() {
         return stockBucketCount;

@@ -67,14 +67,16 @@
 | `endAt` | UTC Instant | 必填，领取结束，不包含此时刻 |
 | `redeemEndAt` | UTC Instant | 必填，核销截止，不包含此时刻 |
 | `claimMode` | string | 可选，`DIRECT`（默认）或 `QUEUED`，发布后固定 |
+| `claimEngineVersion` | integer | 创建时默认 `1`。`2` 启用库存单元引擎，仅适用于排队本地券活动。发布后固定 |
+| `claimDispatch` | string | 创建时默认 `BROKER`。`SQL_INBOX` 仅适用于 `QUEUED`、`LOCAL` 且 `claimEngineVersion=2` 的活动。编辑草稿时省略可保留现有值，发布后固定 |
 | `fulfillmentMode` | string | `LOCAL` 或 `SUPPLIER` |
 | `supplierId`、`productCode`、`contractVersion` | string / null | `LOCAL` 必须为空；`SUPPLIER` 必须完整配置 |
 
 窗口满足 `startAt < endAt <= redeemEndAt`。`SUPPLIER` 发布需要启用供应商能力，并匹配服务端登记的供应商与协议。模拟器对应 `supplierId=simulator`、`contractVersion=v1`，商品代码由活动指定。
 
-公开列表支持可选正整数查询参数 `storeId`，按门店筛选后再按游标分页。列表项包含 `id`、`name`、`storeId`、`totalStock`、`status`、`phase`、`startAt`、`endAt`。详情增加 `description`、`redeemEndAt`、`claimMode`、`fulfillmentMode`、`redeemableItem`、`usageRules`。发布后门店、商品和规则均冻结。`phase` 为 `NOT_STARTED`、`CLAIMABLE`、`ENDED` 或 `DISABLED`。
+公开列表支持可选正整数查询参数 `storeId`，按门店筛选后再按游标分页。列表项包含 `id`、`name`、`storeId`、`totalStock`、`status`、`phase`、`startAt`、`endAt`。详情增加 `description`、`redeemEndAt`、`claimMode`、`claimEngineVersion`、`claimDispatch`、`fulfillmentMode`、`redeemableItem`、`usageRules`。发布后门店、商品和规则均冻结。`phase` 为 `NOT_STARTED`、`CLAIMABLE`、`ENDED` 或 `DISABLED`。
 
-管理详情包含 `id`、`name`、`description`、`totalStock`、`availableStock`、`reservedStock`、`issuedStock`、`status`、三个窗口时间、履约模式及配置、`createdBy`、`createdAt`、`updatedAt`。公开接口不返回剩余库存与管理信息。
+管理详情包含 `id`、`name`、`description`、`totalStock`、`availableStock`、`reservedStock`、`issuedStock`、`status`、三个窗口时间、领取与履约配置（含 `claimEngineVersion` 和 `claimDispatch`）、`createdBy`、`createdAt`、`updatedAt`。公开接口不返回剩余库存与管理信息。
 
 创建产生 `DRAFT`，草稿仅管理入口可见。只有草稿可以编辑。升级前的草稿须先补全门店、兑换商品和规则才能首次发布。发布变为 `ACTIVE` 并冻结配置。重复发布 `ACTIVE` 活动返回原资源。停用将 `ACTIVE` 变为 `DISABLED`，重复停用返回原资源；停用不删除历史订单、券或流水。
 
@@ -82,15 +84,21 @@
 
 `POST /api/campaigns/{id}/claim` 由 USER 携带会话和 CSRF token 调用，无请求体。服务端从会话读取用户身份。
 
+启用领取限流时，同一用户在同一活动先受固定窗口限制。通过后，`DIRECT` 检查该活动的固定窗口余额，`QUEUED` 从该活动的令牌桶取一个令牌。Broker 路径随后检查全局积压和本活动的份额、等待时间。SQL 待办路径检查有界受理队列和本活动在 MySQL 中的可用名额。新申请触发额度限制时返回 `429 RATE_LIMITED`，客户端按 `Retry-After` 的秒数等待后再提交。已受理的顾客仍可查询原领取编号。[部署额度](operations.md#启停与环境)
+
 | 领取方式 | HTTP | data |
 | --- | --- | --- |
 | DIRECT + LOCAL | 首次完成 201 | `orderId`、`campaignId`、`fulfillmentStatus=FULFILLED`、`voucherId`、`replayed=false` |
 | DIRECT + SUPPLIER | 首次受理 202 | 已预留库存，返回 `orderId`、`campaignId`、`fulfillmentStatus=PENDING`、`voucherId=null`、`replayed=false` |
 | DIRECT 重复领取 | 200 | 同一订单的当前状态，`replayed=true` |
-| QUEUED | 202 | 已收到 Broker 确认，返回 `claimId`、`status=QUEUED`、`ticket` |
-| QUEUED 活动结束或停用，且已有领取结果 | 200 | 返回该用户已持久化的领取结果 |
+| QUEUED | 202 | Broker 已确认接收，或 MySQL 持久待办事务已提交，返回 `claimId`、`status=QUEUED`、`ticket` |
+| QUEUED 活动结束或停用，且已有领取决定 | 200 | 返回该用户已持久化的领取决定。已受理且仍待处理时可返回原 202 凭据 |
 
-排队入口按用户与活动确定 `claimId`。收到排队回执后，使用原会话查询，并将 `data.ticket` 放入请求头。尚在排队时可按 `Retry-After` 轮询。
+排队入口按用户与活动确定 `claimId`。轮询客户端收到 `202` 后，按 `Retry-After` 等待，再用原会话查询，将 `data.ticket` 放入请求头。默认首次等待 1 秒。Broker 路径启用 `VF_CLAIM_INITIAL_POLL_BACKOFF=true` 后，新确认的申请按队列位置提示 1–3 秒，无法取得位置或重放受理回执时提示 1 秒。后续状态为 `QUEUED` 时，Broker 路径可按 1–5 秒动态提示，SQL 路径提示 1 秒。开启状态缓存时，组件按当前用户和领取编号读取 Redis，缓存失效后合并同一领取的回源查询。已提交终态缓存 10 分钟，排队及供应商处理中状态最多缓存 2 秒。`PROCESSING` 可转查订单，收到 `FULFILLED`、`REJECTED` 或 `FAILED` 即结束轮询。
+
+启用库存单元引擎的管理 API 可在排队本地活动草稿上设置 `claimEngineVersion` 为 `2`。省略时使用版本 `1`。发放引擎在发布后固定，版本 `2` 的顾客继续使用相同的领取回执、票据和核销接口。[启用与回退步骤](operations.md#库存单元引擎试运行)
+
+`SQL_INBOX` 活动在发布时分配持久待办名额。受理事务一次写入占用名额和待办，提交后才返回 202。相同用户重复申请沿用同一领取编号。停用活动后，Worker 继续为已受理的待办写入决定。试点部署需分别开启 SQL 入口和 Worker。[试点开关与回退](operations.md#sql-持久待办试运行)
 
 ```http
 GET /api/me/claims/{claimId}
@@ -106,7 +114,11 @@ X-Claim-Ticket: <ticket>
 | `FAILED` | 供应商明确拒绝，返回 `orderId`，预留库存已释放。 |
 | `REJECTED` | 申请未建单，`reason` 返回业务原因，例如 `OUT_OF_STOCK`、`CAMPAIGN_ENDED`。 |
 
-排队决定以消费者取得库存时的活动状态和时间窗口为准。若排队期间活动结束或停用，申请可进入 `REJECTED`。领取结果写入后，无凭据也可通过 `GET /api/me/claims/by-campaign/{campaignId}` 查本人的结果。发送响应丢失且该查询返回 404 时，客户端可用原会话再次提交同一活动。数据库对用户和活动组合做唯一约束。
+排队决定以 Worker 取得库存时的活动状态和时间窗口为准。若排队期间活动结束或停用，申请可进入 `REJECTED`。如果响应丢失或返回 `503 RESULT_UNKNOWN`，可以用原会话请求 `GET /api/me/claims/by-campaign/{campaignId}`，无需票据。该地址可查本人的已提交决定，也可查到已受理的 SQL 待办并返回 `QUEUED`。查询返回 404 后可用原会话重试同一活动，数据库按活动与用户去重。
+
+启用 `VF_CLAIM_RESULT_WAIT_ENABLED=true` 的入口 API 在 `202` 回执中提供 `data.resultWaitUrl`。客户端可立即使用原会话和 `X-Claim-Ticket` 请求 `GET /api/me/claims/{claimId}/wait`，服务端异步等待最多 1.5 秒。收到 `QUEUED` 或 `PROCESSING` 时，按这次响应的 `Retry-After` 继续查询同一笔。等待 API 和处理该活动的 Worker 同时开启此配置时，Worker 可在提交后通知等待者。收到 `FULFILLED` 后可调用本人单券详情取核销码。
+
+普通查询和等待地址均接受 `?includeVoucher=true`。领取状态为 `FULFILLED` 时，这次响应同时返回 `data.voucher`，字段与本人单券详情一致，包含核销码。服务端用当前登录身份核对券、订单与领取编号，响应使用 `Cache-Control: no-store, private`。
 
 ## 履约订单
 
@@ -120,9 +132,9 @@ X-Claim-Ticket: <ticket>
 | GET | `/admin/claims/{claimId}` | ADMIN | 排队领取的活动、订单、拒绝原因、券与核销回执 |
 | GET | `/admin/fulfillments/{id}/timeline` | ADMIN | 订单摘要与最近 200 条履约记录 |
 
-订单包含 `orderId`、`campaignId`、`campaignName`、`fulfillmentStatus`、`voucherId`、`expiresAt`、`createdAt`、`completedAt`。供应商订单的 `PENDING` 和 `UNKNOWN` 均表示尚无可核销券。查询他人订单返回 404。
+订单包含 `orderId`、`campaignId`、`campaignName`、`fulfillmentStatus`、`voucherId`、`expiresAt`、`createdAt`、`completedAt`。本地券在领取事务提交后可查，订单和券一起生效；`completedAt` 由插入已完成订单的 SQL 赋值，可能早于事务提交返回。供应商订单的 `PENDING` 和 `UNKNOWN` 均表示尚无可核销券。查询他人订单返回 404。
 
-管理员凭 `claimId` 查询已落库的结果。`status=REJECTED` 时 `reason` 给出拒绝原因，`orderId` 为空。已建单时 `status` 为履约状态，`orderId` 可继续查询履约时间线。出券后返回 `voucherId`，核销后 `redemption` 包含回执编号、门店、操作人和时间。消费者尚未提交结果时返回 404。
+管理员凭 `claimId` 查询持久结果。已受理且未决定的 SQL 待办返回 `QUEUED`，此时 `orderId` 为空。`REJECTED` 时返回拒绝原因，已建单时可按 `orderId` 查询履约时间线。出券后返回 `voucherId`，核销后 `redemption` 包含回执编号、门店、操作人和时间。没有持久决定或 SQL 待办时返回 404。仅由 Broker 确认、尚未处理的领取也属于这种情况。
 
 运营可按 `waitSeconds` 和 `lastStep` 定位停滞阶段，在时间线上查看任务执行、供应商回执、券和修复命令。`nextAction=START_RECONCILIATION` 时按活动创建对账任务，`PREVIEW_REPAIR` 时按 `diffId` 查看可执行操作，`REVIEW_MANUALLY` 时查看对应 `diffRunId` 的差异证据。`NONE` 表示当前无需处理。
 
@@ -203,7 +215,7 @@ X-Claim-Ticket: <ticket>
 | 503 | `RATE_LIMIT_UNAVAILABLE` | 限流依赖不可用，按 `Retry-After` 重试 |
 | 503 | `SYSTEM_BUSY` | 暂时无法执行或供应商已停止接单 |
 | 503 | `SUPPLIER_CAPACITY` | 供应商活动的预留容量已满 |
-| 503 | `RESULT_UNKNOWN` | 提交结果待确认，按活动查询原单 |
+| 503 | `RESULT_UNKNOWN` | 提交结果待确认，按活动查询原领取。直领可查询原订单，排队可查询本人领取编号或原决定 |
 | 500 | `INTERNAL_ERROR` | 未预期的服务异常，可用 traceId 定位 |
 
 `GET /actuator/health/liveness` 与 `GET /actuator/health/readiness` 为公开探针，使用 Actuator 响应结构；正常返回 `{"status":"UP"}`。`GET /actuator/health` 仅管理员可访问。

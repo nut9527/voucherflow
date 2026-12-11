@@ -25,11 +25,20 @@ function Invoke-ProjectMaven {
     foreach ($name in $runtime.Keys) {
         $original[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
     }
+    $setProcessVariable = {
+        param([string]$VariableName, $Value)
+        if ($null -eq $Value) {
+            # PowerShell 可将传入 .NET 的 null 转成空字符串，Spring 会将空值当作显式配置。
+            Remove-Item -LiteralPath "Env:$VariableName" -ErrorAction SilentlyContinue
+        } else {
+            [Environment]::SetEnvironmentVariable($VariableName, $Value, 'Process')
+        }
+    }
 
     Push-Location $projectRoot
     try {
         foreach ($name in $runtime.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $runtime[$name], 'Process')
+            & $setProcessVariable $name $runtime[$name]
         }
         & (Join-Path $projectRoot 'mvnw.cmd') --batch-mode --no-transfer-progress "-Dmaven.repo.local=$repository" @MavenArguments | Out-Host
         $exitCode = $LASTEXITCODE
@@ -37,7 +46,7 @@ function Invoke-ProjectMaven {
     finally {
         Pop-Location
         foreach ($name in $original.Keys) {
-            [Environment]::SetEnvironmentVariable($name, $original[$name], 'Process')
+            & $setProcessVariable $name $original[$name]
         }
     }
 

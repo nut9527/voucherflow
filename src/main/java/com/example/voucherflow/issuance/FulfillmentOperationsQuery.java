@@ -109,6 +109,11 @@ public class FulfillmentOperationsQuery {
                 LEFT JOIN user_vouchers v ON v.order_id=o.id
                 LEFT JOIN redemption_records r ON r.voucher_id=v.id
                 WHERE c.claim_id=:id
+                UNION ALL
+                SELECT i.campaign_id,NULL,'QUEUED',NULL,NULL,NULL,NULL,NULL,NULL
+                FROM claim_inbox i
+                WHERE i.claim_id=:id AND i.status='PENDING'
+                  AND NOT EXISTS(SELECT 1 FROM claim_results decision WHERE decision.claim_id=i.claim_id)
                 """)
                 .param("id", id.toString())
                 .query(

@@ -1,0 +1,17 @@
+# Overlay after compose.claim-workers.yaml for the measured 16 + 2 × 3 connection budget.
+x-claim-options: &claim-options
+  VF_CLAIM_STATUS_CACHE_ENABLED: "${VF_CLAIM_STATUS_CACHE_ENABLED:-true}"
+  VF_LOCAL_SINGLE_LEDGER: "${VF_LOCAL_SINGLE_LEDGER:-true}"
+
+services:
+  app:
+    environment:
+      <<: *claim-options
+      VF_WRITE_ISOLATION_ENABLED: "${VF_WRITE_ISOLATION_ENABLED:-true}"
+  claim-worker:
+    scale: 2
+    environment:
+      <<: *claim-options
+      VF_CLAIM_WORKER_BUCKET_GROUPS: "${VF_CLAIM_WORKER_BUCKET_GROUPS:-true}"
+      VF_CLAIM_WORKER_RATE: "${VF_CLAIM_WORKER_RATE:-100}"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "${VF_WORKER_DB_CONNECTIONS:-3}"

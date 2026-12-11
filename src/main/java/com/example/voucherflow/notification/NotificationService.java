@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class NotificationService {
+    public static final String ISSUED_CONTENT = "权益已发放，可在券包中查看。";
     private final JdbcTemplate jdbc;
     private final CurrentUser currentUser;
 
@@ -31,7 +32,7 @@ public class NotificationService {
                 userId,
                 orderId,
                 voucherId,
-                voucherId == null ? "权益发放未完成，预留名额已释放。" : "权益已发放，可在券包中查看。");
+                voucherId == null ? "权益发放未完成，预留名额已释放。" : ISSUED_CONTENT);
     }
 
     public PageResult<Summary> ownedPage(PageQuery query) {

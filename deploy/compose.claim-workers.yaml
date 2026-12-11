@@ -1,10 +1,11 @@
-# Layer over compose.yaml and compose.container.yaml to run consumers with a separate DB pool.
+# 与 compose.yaml、compose.container.yaml 叠加使用，让消费者在独立进程中使用自己的数据库连接池。
 services:
   app:
     environment:
       VF_SESSION_STORE: redis
       VF_CLAIM_CONSUMER_ENABLED: "false"
-      VF_CLAIM_CAMPAIGN_LIMIT: "${VF_CLAIM_CAMPAIGN_LIMIT:-1000}"
+      VF_CLAIM_QUEUED_RATE: "${VF_CLAIM_QUEUED_RATE:-1000}"
+      VF_CLAIM_QUEUED_BURST: "${VF_CLAIM_QUEUED_BURST:-1000}"
       SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "${VF_API_DB_CONNECTIONS:-16}"
   claim-worker:
     extends:
@@ -15,6 +16,10 @@ services:
     environment:
       VF_SESSION_STORE: redis
       VF_CLAIM_CONSUMER_ENABLED: "true"
+      VF_CLAIM_RESULT_WAIT_SUBSCRIBE_ENABLED: "false"
+      VF_WRITE_ISOLATION_ENABLED: "false"
+      VF_CLAIM_QUEUED_RATE: "${VF_CLAIM_QUEUED_RATE:-1000}"
+      VF_CLAIM_QUEUED_BURST: "${VF_CLAIM_QUEUED_BURST:-1000}"
       VF_CLAIM_CONSUMER_THREADS: "${VF_CLAIM_CONSUMER_THREADS:-4}"
       SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "${VF_WORKER_DB_CONNECTIONS:-6}"
       VOUCHERFLOW_FULFILLMENT_WORKERENABLED: "false"

@@ -24,6 +24,7 @@ public interface LocalStatsMapper {
             long reserves,
             long confirms,
             long releases,
+            long localIssues,
             long availableDelta,
             long reservedDelta,
             long issuedDelta) {}

@@ -29,6 +29,12 @@
     <select id="findOwned" resultType="com.example.voucherflow.redemption.model.VoucherRow">
         <include refid="view"/> WHERE v.id=#{id} AND v.user_id=#{userId}
     </select>
+    <select id="findOwnedBatch" resultType="com.example.voucherflow.redemption.model.VoucherRow">
+        <include refid="view"/> WHERE
+        <foreach collection="owners" item="owner" separator=" OR ">
+            (v.id=#{owner.voucherId} AND v.user_id=#{owner.userId})
+        </foreach>
+    </select>
     <select id="findOwnedPage" resultType="com.example.voucherflow.redemption.model.VoucherRow">
         <include refid="view"/> WHERE v.user_id=#{userId} AND v.id&gt;#{afterId} ORDER BY v.id LIMIT #{limit}
     </select>

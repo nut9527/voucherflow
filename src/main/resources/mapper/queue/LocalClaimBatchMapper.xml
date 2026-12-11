@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.voucherflow.queue.mapper.LocalClaimBatchMapper">
+    <sql id="users">
+        <foreach collection="claims" item="c" open="(" separator="," close=")">#{c.userId}</foreach>
+    </sql>
+    <insert id="insertClaims">
+        INSERT INTO claim_results(claim_id,campaign_id,user_id) VALUES
+        <foreach collection="claims" item="c" separator=",">(#{c.claimId},#{campaignId},#{c.userId})</foreach>
+    </insert>
+    <insert id="insertRejections">
+        INSERT INTO claim_results(claim_id,campaign_id,user_id,rejection,decided_at) VALUES
+        <foreach collection="claims" item="c" separator=",">
+            (#{c.claimId},#{campaignId},#{c.userId},#{reason},UTC_TIMESTAMP(3))
+        </foreach>
+    </insert>
+    <insert id="insertOrders">
+        INSERT INTO fulfillment_orders(request_no,campaign_id,stock_bucket,user_id,fulfillment_mode,
+            expires_at,created_at,status,revision,completed_at,job_state) VALUES
+        <foreach collection="orders" item="o" separator=",">
+            (#{o.requestNo},#{campaign.id},#{o.bucket},#{o.userId},'LOCAL',#{campaign.redeemEndAt},
+             UTC_TIMESTAMP(3),'FULFILLED',1,UTC_TIMESTAMP(3),'DONE')
+        </foreach>
+    </insert>
+    <select id="anyExistingOrder" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM fulfillment_orders WHERE campaign_id=#{campaignId} AND user_id IN <include refid="users"/>)
+    </select>
+    <!-- 同活动同用户只有一单，按业务唯一键取真实订单号。 -->
+    <update id="linkDecisions">
+        UPDATE claim_results r JOIN fulfillment_orders o ON o.campaign_id=r.campaign_id AND o.user_id=r.user_id
+        SET r.order_id=o.id, r.decided_at=UTC_TIMESTAMP(3)
+        WHERE r.campaign_id=#{campaignId} AND r.user_id IN <include refid="users"/>
+    </update>
+</mapper>

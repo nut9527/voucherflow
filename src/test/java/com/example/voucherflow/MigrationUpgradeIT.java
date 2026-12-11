@@ -154,7 +154,8 @@ class MigrationUpgradeIT {
                     SELECT o.status,o.job_state,c.available_stock,c.reserved_stock,c.issued_stock,
                       (SELECT COUNT(*) FROM stock_ledger WHERE campaign_id=1) AS ledger_count,
                       (SELECT COUNT(*) FROM user_vouchers) AS voucher_count,
-                      (SELECT upper_order_id FROM reconciliation_runs WHERE campaign_id=1) AS scan_boundary
+                      (SELECT upper_order_id FROM reconciliation_runs WHERE campaign_id=1) AS scan_boundary,
+                      (SELECT local_ledger_version FROM campaigns WHERE id=1) AS ledger_version
                     FROM fulfillment_orders o JOIN campaign_stock_totals c ON c.campaign_id=o.campaign_id WHERE o.id=1
                     """)) {
                     assertThat(rows.next()).isTrue();
@@ -166,6 +167,7 @@ class MigrationUpgradeIT {
                     assertThat(rows.getInt(6)).isEqualTo(2);
                     assertThat(rows.getInt(7)).isEqualTo(1);
                     assertThat(rows.getLong(8)).isEqualTo(1);
+                    assertThat(rows.getInt(9)).isEqualTo(1);
                 }
                 try (var rows =
                         sql.executeQuery(
@@ -216,9 +218,10 @@ class MigrationUpgradeIT {
                     assertThat(rows.getObject(4)).isNull();
                     assertThat(rows.next()).isFalse();
                 }
-                try (var rows = sql.executeQuery("SELECT DISTINCT claim_mode FROM campaigns")) {
+                try (var rows = sql.executeQuery("SELECT DISTINCT claim_mode,claim_dispatch FROM campaigns")) {
                     assertThat(rows.next()).isTrue();
                     assertThat(rows.getString(1)).isEqualTo("DIRECT");
+                    assertThat(rows.getString(2)).isEqualTo("BROKER");
                     assertThat(rows.next()).isFalse();
                 }
                 try (var rows =

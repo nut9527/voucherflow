@@ -4,6 +4,7 @@ import com.example.voucherflow.campaign.cache.CacheProperties;
 import com.example.voucherflow.campaign.cache.CampaignDetailCache;
 import com.example.voucherflow.campaign.cache.CampaignMetadata;
 import com.example.voucherflow.campaign.mapper.CampaignMapper;
+import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.campaign.model.ClaimMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
@@ -24,7 +25,9 @@ public class CampaignReadService {
     private final Clock clock;
     private final Counter databaseReads;
     private final BoundedSingleFlight<Long, Optional<CampaignMetadata>> flights;
-    private final ConcurrentLruCache<Long, ClaimMode> publishedModes;
+    private final ConcurrentLruCache<Long, ClaimRoute> publishedRoutes;
+
+    public record ClaimRoute(ClaimMode mode, ClaimDispatch dispatch) {}
 
     public CampaignReadService(
             CampaignMapper mapper,
@@ -43,12 +46,32 @@ public class CampaignReadService {
                         config.dbConcurrency(),
                         config.waitTimeout(),
                         config.coalescingEnabled());
-        publishedModes = new ConcurrentLruCache<>(config.maxKeys(), id -> detail(id).claimMode());
+        publishedRoutes = new ConcurrentLruCache<>(config.maxKeys(), id -> {
+            var published = detail(id);
+            return new ClaimRoute(published.claimMode(), published.claimDispatch());
+        });
     }
 
     /** 发布后的领取方式不可修改。活动状态与库存仍由领取事务判定。 */
     public ClaimMode claimMode(long id) {
-        return publishedModes.get(id);
+        return claimRoute(id).mode();
+    }
+
+    public ClaimRoute claimRoute(long id) {
+        return publishedRoutes.get(id);
+    }
+
+    public String detailCacheKey(long id) {
+        return config.enabled() ? CampaignDetailCache.key(id) : null;
+    }
+
+    /** 解码准入脚本读到的同一份详情；缺失或损坏时仍按原有有界回源流程处理。 */
+    public CampaignDtos.Detail admittedDetail(long id, String snapshot) {
+        if (snapshot != null && config.enabled()) {
+            var cached = cache.decode(id, snapshot);
+            if (cached.isPresent()) return detail(Optional.ofNullable(cached.get().metadata()));
+        }
+        return detail(id);
     }
 
     /** 优先使用缓存；缓存未命中时由同键共享加载过程查询数据库。 */

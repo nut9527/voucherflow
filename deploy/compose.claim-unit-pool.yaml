@@ -1,0 +1,39 @@
+# 在 compose.claim-workers.yaml 之后叠加。入口按已配置的活动 ID 路由到 claim-hot-api。
+services:
+  app:
+    environment:
+      VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED: "${VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED:-false}"
+  claim-hot-api:
+    extends:
+      file: deploy/compose.container.yaml
+      service: app
+    build: !reset null
+    ports: !override
+      - "127.0.0.1:${VF_HOT_API_PORT:-8082}:8080"
+    environment:
+      VF_SESSION_STORE: redis
+      VF_CLAIM_CONSUMER_ENABLED: "false"
+      VF_CLAIM_UNIT_POOL_PRODUCER_ENABLED: "true"
+      VF_CLAIM_STATUS_CACHE_ENABLED: "true"
+      VF_WRITE_ISOLATION_ENABLED: "false"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "${VF_HOT_API_DB_CONNECTIONS:-6}"
+      VOUCHERFLOW_FULFILLMENT_WORKERENABLED: "false"
+  claim-unit-worker:
+    extends:
+      file: deploy/compose.container.yaml
+      service: app
+    build: !reset null
+    ports: !reset []
+    environment:
+      VF_SESSION_STORE: redis
+      VF_CLAIM_PRODUCER_ENABLED: "false"
+      VF_CLAIM_WORKER_ENGINE: UNIT_POOL
+      VF_CLAIM_CONSUMER_ENABLED: "true"
+      VF_CLAIM_WORKER_BATCH_SIZE: "${VF_UNIT_WORKER_BATCH_SIZE:-1}"
+      VF_CLAIM_WORKER_RECEIVE_BATCH_SIZE: "${VF_UNIT_WORKER_RECEIVE_BATCH_SIZE:-8}"
+      VF_CLAIM_CONSUMER_THREADS: "${VF_UNIT_WORKER_THREADS:-4}"
+      VF_CLAIM_WORKER_RATE: "${VF_UNIT_WORKER_RATE:-80}"
+      VF_CLAIM_STATUS_CACHE_ENABLED: "true"
+      VF_WRITE_ISOLATION_ENABLED: "false"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "${VF_UNIT_WORKER_DB_CONNECTIONS:-8}"
+      VOUCHERFLOW_FULFILLMENT_WORKERENABLED: "false"

@@ -20,6 +20,7 @@ public record LocalStats(
         long reserveCount,
         long confirmCount,
         long releaseCount,
+        long localIssueCount,
         long brokenLinks,
         Map<String, Long> differences,
         boolean consistent,

@@ -35,19 +35,54 @@ mybatis-plus:
     default-statement-timeout: 5
 
 voucherflow:
+  inventory:
+    local-buckets: ${VF_LOCAL_BUCKETS:8}
+    single-ledger: ${VF_LOCAL_SINGLE_LEDGER:false}
+  write-isolation:
+    enabled: ${VF_WRITE_ISOLATION_ENABLED:false}
+    redeem-connections: ${VF_REDEEM_CONNECTIONS:2}
+    direct-concurrency: ${VF_DIRECT_CONCURRENCY:8}
   session-store: ${VF_SESSION_STORE:jdbc}
   cache:
     enabled: ${VF_CACHE_ENABLED:false}
   rate-limit:
     enabled: ${VF_RATE_LIMIT_ENABLED:false}
     campaign-limit: ${VF_CLAIM_CAMPAIGN_LIMIT:100}
+    queued-rate: ${VF_CLAIM_QUEUED_RATE:100}
+    queued-burst: ${VF_CLAIM_QUEUED_BURST:100}
   messaging:
     enabled: ${VF_MESSAGING_ENABLED:false}
+    producer-enabled: ${VF_CLAIM_PRODUCER_ENABLED:true}
+    unit-pool-producer-enabled: ${VF_CLAIM_UNIT_POOL_PRODUCER_ENABLED:false}
     consumer-enabled: ${VF_CLAIM_CONSUMER_ENABLED:true}
+    worker-engine: ${VF_CLAIM_WORKER_ENGINE:COUNTER}
     consumer-threads: ${VF_CLAIM_CONSUMER_THREADS:4}
-    worker-rate: ${VF_CLAIM_WORKER_RATE:65}
-    service-rate: ${VF_CLAIM_SERVICE_RATE:65}
+    worker-rate: ${VF_CLAIM_WORKER_RATE:80}
+    worker-batch-size: ${VF_CLAIM_WORKER_BATCH_SIZE:1}
+    worker-bucket-groups: ${VF_CLAIM_WORKER_BUCKET_GROUPS:false}
+    worker-receive-batch-size: ${VF_CLAIM_WORKER_RECEIVE_BATCH_SIZE:8}
+    service-rate: ${VF_CLAIM_SERVICE_RATE:80}
+    initial-poll-backoff: ${VF_CLAIM_INITIAL_POLL_BACKOFF:false}
+    status-cache-enabled: ${VF_CLAIM_STATUS_CACHE_ENABLED:false}
+    status-db-concurrency: ${VF_CLAIM_STATUS_DB_CONCURRENCY:4}
+    result-wait-enabled: ${VF_CLAIM_RESULT_WAIT_ENABLED:false}
+    result-wait-subscribe-enabled: ${VF_CLAIM_RESULT_WAIT_SUBSCRIBE_ENABLED:true}
+    result-wait-max-concurrent: ${VF_CLAIM_RESULT_WAIT_MAX_CONCURRENT:1200}
+    result-wait-read-threads: ${VF_CLAIM_RESULT_WAIT_READ_THREADS:8}
+    result-wait-read-queue: ${VF_CLAIM_RESULT_WAIT_READ_QUEUE:256}
+    result-voucher-batch-size: ${VF_CLAIM_RESULT_VOUCHER_BATCH_SIZE:1}
+    inbox-producer-enabled: ${VF_CLAIM_INBOX_PRODUCER_ENABLED:false}
+    inbox-capacity-per-campaign: ${VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN:512}
+    inbox-admission-batch-size: ${VF_CLAIM_INBOX_ADMISSION_BATCH_SIZE:16}
+    inbox-admission-batch-window-ms: ${VF_CLAIM_INBOX_ADMISSION_BATCH_WINDOW_MS:5}
+    inbox-worker-enabled: ${VF_CLAIM_INBOX_WORKER_ENABLED:false}
+    inbox-worker-parallelism: ${VF_CLAIM_INBOX_WORKER_PARALLELISM:2}
+    inbox-worker-batch-size: ${VF_CLAIM_INBOX_WORKER_BATCH_SIZE:24}
     queue-budget: ${VF_CLAIM_QUEUE_BUDGET:40s}
+    feedback:
+      mode: ${VF_CLAIM_FEEDBACK_MODE:observe}
+      campaigns: ${VF_CLAIM_FEEDBACK_CAMPAIGNS:}
+      max-rate: ${VF_CLAIM_FEEDBACK_MAX_RATE:320}
     ticket-secret: ${VF_CLAIM_TICKET_SECRET:}
     endpoints: ${VF_MQ_ENDPOINTS:127.0.0.1:8081}
   reconciliation:

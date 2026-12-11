@@ -1,5 +1,9 @@
 package com.example.voucherflow.inventory;
 
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
 import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.CampaignStatus;
 import com.example.voucherflow.common.BusinessException;
@@ -8,15 +12,11 @@ import com.example.voucherflow.fulfillment.FulfillmentProperties;
 import com.example.voucherflow.inventory.mapper.InventoryMapper;
 import com.example.voucherflow.inventory.mapper.LedgerMapper;
 import com.example.voucherflow.inventory.model.LedgerType;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
 /** 在调用方事务中变更库存并记录流水，使库存变动与订单结果共同提交。 */
 @Service
-@Transactional(
-        propagation = Propagation.MANDATORY,
-        noRollbackFor = {BusinessException.class, ReservationNotAcquiredException.class})
+@Transactional(propagation = Propagation.MANDATORY, noRollbackFor = { BusinessException.class,
+        ReservationNotAcquiredException.class })
 public class InventoryService {
     private final InventoryMapper inventory;
     private final LedgerMapper ledger;
@@ -65,20 +65,29 @@ public class InventoryService {
 
     /** 本地券在领取事务内签发，一次更新即可将可用库存转为已发库存。 */
     public int issueLocalInCurrentTransaction(CampaignRow campaign, long userId) {
-        int preferred =
-                Math.floorMod(
-                        userId, Math.min(campaign.getStockBucketCount(), campaign.getTotalStock()));
-        if (inventory.issueLocal(campaign, preferred) == 1) {
+        int preferred = preferredBucket(campaign, userId);
+        if (inventory.issueLocal(campaign, preferred, 1) == 1) {
             return preferred;
         }
         // READ COMMITTED 下每次重新选有余额的桶。只对实际扣减的主键加锁。
         while (true) {
-            int remaining =
-                    inventory
-                            .remainingBucket(campaign)
-                            .orElseThrow(ReservationNotAcquiredException::new);
-            if (inventory.issueLocal(campaign, remaining) == 1) return remaining;
+            int remaining = inventory
+                    .remainingBucket(campaign)
+                    .orElseThrow(ReservationNotAcquiredException::new);
+            if (inventory.issueLocal(campaign, remaining, 1) == 1)
+                return remaining;
         }
+    }
+
+    public static int preferredBucket(CampaignRow campaign, long userId) {
+        return Math.floorMod(userId, Math.min(campaign.getStockBucketCount(), campaign.getTotalStock()));
+    }
+
+    /** 不足整批时由上层回滚已扣的其他桶，然后逐笔选择剩余库存。 */
+    public boolean tryIssueBucketInCurrentTransaction(CampaignRow campaign, int bucket, int quantity) {
+        if (quantity < 1)
+            throw new IllegalArgumentException("Quantity must be positive");
+        return inventory.issueLocal(campaign, bucket, quantity) == 1;
     }
 
     /** 对账按订单分别核对预留与确认流水，合并库存更新后仍需各记一笔。 */

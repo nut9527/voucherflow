@@ -17,13 +17,25 @@ public final class BoundedSingleFlight<K, V> {
     private final Semaphore keys;
     private final Semaphore database;
     private final Duration timeout;
+    private final long permitWaitNanos;
     private final boolean coalescing;
 
     public BoundedSingleFlight(
             int maxKeys, int dbConcurrency, Duration timeout, boolean coalescing) {
+        this(maxKeys, dbConcurrency, timeout, coalescing, Duration.ZERO);
+    }
+
+    public BoundedSingleFlight(int maxKeys, int dbConcurrency, Duration timeout, boolean coalescing,
+            Duration permitWait) {
+        this(maxKeys, new Semaphore(dbConcurrency), timeout, coalescing, permitWait);
+    }
+
+    public BoundedSingleFlight(int maxKeys, Semaphore database, Duration timeout, boolean coalescing,
+            Duration permitWait) {
         this.keys = new Semaphore(maxKeys);
-        this.database = new Semaphore(dbConcurrency);
+        this.database = database;
         this.timeout = timeout;
+        this.permitWaitNanos = permitWait.toNanos();
         this.coalescing = coalescing;
     }
 
@@ -61,7 +73,10 @@ public final class BoundedSingleFlight<K, V> {
 
     // 即使关闭同键请求合并，所有回源操作仍受数据库并发额度约束。
     private V query(Supplier<V> loader) {
-        if (!database.tryAcquire()) {
+        try {
+            if (!database.tryAcquire(permitWaitNanos, TimeUnit.NANOSECONDS)) throw busy();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
             throw busy();
         }
         try {

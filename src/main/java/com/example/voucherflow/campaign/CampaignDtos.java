@@ -2,6 +2,7 @@ package com.example.voucherflow.campaign;
 
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.CampaignStatus;
+import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.campaign.model.ClaimMode;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import jakarta.validation.constraints.Max;
@@ -29,9 +30,31 @@ public final class CampaignDtos {
             @NotNull @Min(1) Long storeId,
             @NotBlank @Size(max = 128) String redeemableItem,
             @NotBlank @Size(max = 1000) String usageRules,
-            ClaimMode claimMode) {
+            ClaimMode claimMode,
+            @Min(1) @Max(2) Integer claimEngineVersion,
+            ClaimDispatch claimDispatch) {
         public DraftRequest {
             if (claimMode == null) claimMode = ClaimMode.DIRECT;
+        }
+
+        public DraftRequest(
+                String name, String description, int totalStock, Instant startAt, Instant endAt,
+                Instant redeemEndAt, FulfillmentMode fulfillmentMode, String supplierId, String productCode,
+                String contractVersion, Long storeId, String redeemableItem, String usageRules,
+                ClaimMode claimMode, Integer claimEngineVersion) {
+            this(name, description, totalStock, startAt, endAt, redeemEndAt, fulfillmentMode,
+                    supplierId, productCode, contractVersion, storeId, redeemableItem, usageRules,
+                    claimMode, claimEngineVersion, null);
+        }
+
+        public DraftRequest(
+                String name, String description, int totalStock, Instant startAt, Instant endAt,
+                Instant redeemEndAt, FulfillmentMode fulfillmentMode, String supplierId, String productCode,
+                String contractVersion, Long storeId, String redeemableItem, String usageRules,
+                ClaimMode claimMode) {
+            this(name, description, totalStock, startAt, endAt, redeemEndAt, fulfillmentMode,
+                    supplierId, productCode, contractVersion, storeId, redeemableItem, usageRules,
+                    claimMode, null, null);
         }
     }
 
@@ -61,7 +84,9 @@ public final class CampaignDtos {
             String storeId,
             String redeemableItem,
             String usageRules,
-            ClaimMode claimMode) {}
+            ClaimMode claimMode,
+            int claimEngineVersion,
+            ClaimDispatch claimDispatch) {}
 
     public record AdminDetail(
             String id,
@@ -85,5 +110,7 @@ public final class CampaignDtos {
             String storeId,
             String redeemableItem,
             String usageRules,
-            ClaimMode claimMode) {}
+            ClaimMode claimMode,
+            int claimEngineVersion,
+            ClaimDispatch claimDispatch) {}
 }

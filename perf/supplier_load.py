@@ -1,4 +1,4 @@
-"""Run the existing k6 claim driver against a disposable supplier stack. Python 3.10+."""
+"""使用现有的 k6 领券脚本压测临时供应商环境。需要 Python 3.10 或更高版本。"""
 
 import argparse
 from collections import Counter

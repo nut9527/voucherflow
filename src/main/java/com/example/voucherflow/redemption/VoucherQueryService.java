@@ -9,6 +9,9 @@ import com.example.voucherflow.redemption.mapper.VoucherMapper;
 import com.example.voucherflow.redemption.model.VoucherRow;
 import com.example.voucherflow.redemption.model.VoucherStatus;
 import java.time.Clock;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
 
@@ -26,10 +29,26 @@ public class VoucherQueryService {
     }
 
     public VoucherDtos.Detail ownedDetail(long id) {
+        return ownedDetailForUser(id, currentUser.requireUserId());
+    }
+
+    /** 调用方须传入已完成鉴权的持券人，供异步请求复用本人券详情。 */
+    public VoucherDtos.Detail ownedDetailForUser(long id, long authenticatedUserId) {
         return detail(
-                vouchers.findOwned(id, currentUser.requireUserId())
+                vouchers.findOwned(id, authenticatedUserId)
                         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND)),
                 true);
+    }
+
+    /** 已鉴权的券号与持券人逐一配对，供同一批异步响应查询。 */
+    public Map<VoucherOwnerKey, VoucherDtos.Detail> ownedDetailsForUsers(List<VoucherOwnerKey> owners) {
+        Map<VoucherOwnerKey, VoucherDtos.Detail> result = new HashMap<>();
+        if (!owners.isEmpty()) {
+            for (var row : vouchers.findOwnedBatch(owners)) {
+                result.put(new VoucherOwnerKey(row.getId(), row.getUserId()), detail(row, true));
+            }
+        }
+        return result;
     }
 
     public PageResult<VoucherDtos.Detail> ownedPage(PageQuery page) {

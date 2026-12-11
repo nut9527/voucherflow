@@ -3,6 +3,7 @@ package com.example.voucherflow.redemption;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.identity.CurrentUser;
+import com.example.voucherflow.infrastructure.RedemptionPool;
 import com.example.voucherflow.redemption.mapper.RedemptionMapper;
 import com.example.voucherflow.redemption.mapper.VoucherMapper;
 import com.example.voucherflow.redemption.model.RedemptionRow;
@@ -11,6 +12,7 @@ import com.example.voucherflow.redemption.model.VoucherStatus;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.TransactionCallback;
 
 /** 在同一事务内核销券并生成回执，重复核销返回首次回执。 */
 @Service
@@ -34,7 +36,7 @@ public class RedemptionService {
     /** 管理员按券 ID 核销历史通用券，门店券由所属门店的店员凭码核销。 */
     public VoucherDtos.RedemptionReceipt redeem(long voucherId) {
         long adminId = currentUser.requireAdminId();
-        return tx.execute(
+        return redeemInTransaction(
                 status -> {
                     var voucher =
                             vouchers.lockById(voucherId)
@@ -48,7 +50,7 @@ public class RedemptionService {
 
     public VoucherDtos.RedemptionReceipt redeemByCode(String code) {
         long clerkId = currentUser.requireClerkId();
-        return tx.execute(
+        return redeemInTransaction(
                 status -> {
                     Long storeId = redemptions.clerkStore(clerkId);
                     if (storeId == null) {
@@ -63,6 +65,11 @@ public class RedemptionService {
                     }
                     return redeemLocked(voucher, clerkId);
                 });
+    }
+
+    private VoucherDtos.RedemptionReceipt redeemInTransaction(
+            TransactionCallback<VoucherDtos.RedemptionReceipt> action) {
+        return RedemptionPool.forRedemption(() -> tx.execute(action));
     }
 
     private VoucherDtos.RedemptionReceipt redeemLocked(VoucherRow voucher, long operatorId) {

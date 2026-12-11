@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.example.voucherflow.campaign.CampaignDtos;
 import com.example.voucherflow.campaign.CampaignService;
 import com.example.voucherflow.campaign.cache.CampaignCacheInvalidator;
+import com.example.voucherflow.campaign.cache.CampaignDetailCache;
 import com.example.voucherflow.campaign.model.CampaignStatus;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
@@ -86,8 +87,9 @@ class CampaignCacheIT extends MySqlIntegrationTest {
         long id = draft();
         campaigns.publish(id);
         campaigns.publicDetail(id);
-        String key = "vf:campaign:detail:v1:" + id;
+        String key = CampaignDetailCache.key(id);
         String cached = redis.opsForValue().get(key);
+        assertThat(cached).isNotNull();
         transaction.executeWithoutResult(
                 status -> {
                     jdbc.update("UPDATE campaigns SET name='uncommitted' WHERE id=?", id);

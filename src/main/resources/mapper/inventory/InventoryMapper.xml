@@ -3,7 +3,7 @@
 <mapper namespace="com.example.voucherflow.inventory.mapper.InventoryMapper">
 
     <sql id="openWindow">
-        AND #{campaign.status}='ACTIVE' AND #{campaign.startAt}&lt;=UTC_TIMESTAMP(3)
+        AND #{campaign.claimEngineVersion}=1 AND #{campaign.status}='ACTIVE' AND #{campaign.startAt}&lt;=UTC_TIMESTAMP(3)
         AND #{campaign.endAt}&gt;UTC_TIMESTAMP(3)
     </sql>
     <update id="reserve">
@@ -14,8 +14,8 @@
     </update>
     <update id="issueLocal">
         UPDATE campaign_stock_buckets
-        SET available_stock=available_stock-1, issued_stock=issued_stock+1
-        WHERE campaign_id=#{campaign.id} AND bucket_no=#{bucket} AND available_stock&gt;0
+        SET available_stock=available_stock-#{quantity}, issued_stock=issued_stock+#{quantity}
+        WHERE campaign_id=#{campaign.id} AND bucket_no=#{bucket} AND available_stock&gt;=#{quantity}
           <include refid="openWindow"/>
     </update>
     <select id="remainingBucket" resultType="int">

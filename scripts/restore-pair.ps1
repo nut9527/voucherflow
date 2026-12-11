@@ -87,14 +87,7 @@ MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u "$MYSQL_USER" -D "$1" -e "SELECT COUN
         if ($LASTEXITCODE -ne 0) { throw 'Isolated recovery broker did not start.' }
         & (Join-Path $PSScriptRoot 'mq-bootstrap.ps1') -ComposeFiles $files -Project $project
         if ($LASTEXITCODE -ne 0) { throw 'Isolated recovery messaging bootstrap failed.' }
-        if ($accepted.Count) {
-            $replies = @($accepted | ForEach-Object {
-                "ZADD vf:{claim-queue}:accepted $([long]$_.acceptedAtMs) $([guid]$_.id)"
-            } | docker @compose exec -T redis redis-cli -e --raw)
-            if ($LASTEXITCODE -ne 0 -or $replies.Count -ne $accepted.Count -or @($replies -ne '1').Count) {
-                throw 'Isolated queue admission index differs from the snapshot.'
-            }
-        }
+        Restore-RecoveryAcceptedClaims -ComposeArguments $compose -Claims $accepted
         [ordered]@{ run = $Run; mainTables = $manifest.main.tables.Count; supplierTables = $manifest.supplier.tables.Count; checksumsMatch = $true } |
             ConvertTo-Json | Set-Content -LiteralPath (Join-Path $directory 'prepared.json') -Encoding utf8NoBOM
     } elseif ($Action -eq 'Start') {

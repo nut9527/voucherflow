@@ -1,4 +1,4 @@
--- Apply limits in order. Rejection at the user limit leaves the campaign budget untouched.
+-- 按顺序检查各级额度。请求若被用户限流拦下，就不会占用活动额度。
 local window = tonumber(ARGV[1])
 for i, key in ipairs(KEYS) do
     local count = redis.call('INCR', key)

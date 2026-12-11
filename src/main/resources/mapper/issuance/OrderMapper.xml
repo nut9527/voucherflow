@@ -8,13 +8,17 @@
         v.id AS voucher_id, o.expires_at, o.created_at, o.completed_at
     </sql>
     <sql id="viewFrom">fulfillment_orders o JOIN campaigns c ON c.id=o.campaign_id LEFT JOIN user_vouchers v ON v.order_id=o.id</sql>
-    <!-- 供应商订单提交后即可领取执行。 -->
+    <!-- 本地订单与券同事务提交，直接记录终态。供应商订单提交后交由 Worker 执行。 -->
     <insert id="insert" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO fulfillment_orders(request_no,campaign_id,stock_bucket,user_id,fulfillment_mode,supplier_id,product_code,
-            status,revision,expires_at,created_at,request_fingerprint,idempotency_deadline_at,contract_version,subject_ref,job_state)
+            expires_at,created_at,request_fingerprint,idempotency_deadline_at,contract_version,subject_ref,
+            status,revision,completed_at,job_state)
         VALUES(#{requestNo},#{campaignId},#{stockBucket},#{userId},#{fulfillmentMode},#{supplierId},#{productCode},
-            'PENDING',0,#{expiresAt},UTC_TIMESTAMP(3),#{requestFingerprint},#{idempotencyDeadlineAt},#{contractVersion},#{subjectRef},
-            CASE WHEN #{fulfillmentMode}='SUPPLIER' THEN 'READY' ELSE 'DONE' END)
+            #{expiresAt},UTC_TIMESTAMP(3),#{requestFingerprint},#{idempotencyDeadlineAt},#{contractVersion},#{subjectRef},
+            <choose>
+                <when test="fulfillmentMode.name() == 'LOCAL'">'FULFILLED',1,UTC_TIMESTAMP(3),'DONE'</when>
+                <otherwise>'PENDING',0,NULL,'READY'</otherwise>
+            </choose>)
     </insert>
     <select id="lockById" resultType="com.example.voucherflow.issuance.model.OrderRow">
         SELECT * FROM fulfillment_orders WHERE id=#{id} FOR UPDATE

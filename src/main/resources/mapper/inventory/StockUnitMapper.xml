@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.voucherflow.inventory.mapper.StockUnitMapper">
+    <insert id="initializeQuotas">
+        INSERT INTO stock_unit_quotas(campaign_id,bucket_no,remaining_quota)
+        SELECT campaign_id,bucket_no,capacity FROM campaign_stock_buckets WHERE campaign_id=#{campaignId}
+    </insert>
+    <select id="refillCandidates" resultType="com.example.voucherflow.inventory.mapper.StockUnitMapper$Bucket">
+        SELECT q.campaign_id, q.bucket_no
+        FROM campaigns c JOIN stock_unit_bucket_totals q ON q.campaign_id=c.id
+        WHERE c.claim_engine_version=2 AND c.status='ACTIVE' AND c.end_at&gt;UTC_TIMESTAMP(3)
+            AND ((#{broker} AND c.claim_dispatch='BROKER') OR (#{inbox} AND c.claim_dispatch='SQL_INBOX'))
+            AND q.remaining_quota&gt;0 AND q.available_units&lt;#{lowWater}
+        ORDER BY q.campaign_id,q.bucket_no LIMIT #{limit}
+    </select>
+    <select id="lockQuota" resultType="com.example.voucherflow.inventory.mapper.StockUnitMapper$Quota">
+        SELECT remaining_quota,next_unit_no FROM stock_unit_quotas
+        WHERE campaign_id=#{bucket.campaignId} AND bucket_no=#{bucket.bucketNo} FOR UPDATE SKIP LOCKED
+    </select>
+    <select id="batchExists" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM stock_unit_replenishments
+            WHERE campaign_id=#{bucket.campaignId} AND bucket_no=#{bucket.bucketNo} AND batch_id=#{batchId})
+    </select>
+    <select id="availableUnits" resultType="int">
+        SELECT COUNT(*) FROM stock_units
+        WHERE campaign_id=#{bucket.campaignId} AND bucket_no=#{bucket.bucketNo} AND is_available=1
+    </select>
+    <update id="advanceQuota">
+        UPDATE stock_unit_quotas
+        SET remaining_quota=remaining_quota-#{count},next_unit_no=next_unit_no+#{count}
+        WHERE campaign_id=#{bucket.campaignId} AND bucket_no=#{bucket.bucketNo} AND remaining_quota&gt;=#{count}
+    </update>
+    <insert id="insertBatch">
+        INSERT INTO stock_unit_replenishments(campaign_id,bucket_no,batch_id,first_unit_no,unit_count)
+        VALUES (#{bucket.campaignId},#{bucket.bucketNo},#{batchId},#{firstUnitNo},#{count})
+    </insert>
+    <insert id="insertUnits">
+        INSERT INTO stock_units(campaign_id,bucket_no,unit_no)
+        WITH RECURSIVE numbers(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM numbers WHERE n+1&lt;#{count})
+        SELECT #{bucket.campaignId},#{bucket.bucketNo},#{firstUnitNo}+n FROM numbers
+    </insert>
+    <select id="lockAvailable" resultType="com.example.voucherflow.inventory.StockUnitPool$Unit">
+        SELECT bucket_no,unit_no FROM stock_units FORCE INDEX (ix_stock_unit_available)
+        WHERE campaign_id=#{campaignId} AND is_available=1
+        <choose>
+            <when test="fallback">AND bucket_no&lt;&gt;#{preferredBucket}</when>
+            <otherwise>AND bucket_no=#{preferredBucket}</otherwise>
+        </choose>
+        ORDER BY bucket_no,unit_no LIMIT #{count} FOR UPDATE SKIP LOCKED
+    </select>
+    <update id="consume">
+        UPDATE (
+            <foreach collection="assignments" item="a" separator=" UNION ALL ">
+                SELECT CAST(#{a.unit.bucketNo} AS UNSIGNED) AS bucket_no,
+                    CAST(#{a.unit.unitNo} AS SIGNED) AS unit_no,CAST(#{a.userId} AS SIGNED) AS user_id
+            </foreach>
+        ) a STRAIGHT_JOIN stock_units u FORCE INDEX (PRIMARY)
+            ON u.campaign_id=#{campaignId} AND u.bucket_no=a.bucket_no AND u.unit_no=a.unit_no
+        STRAIGHT_JOIN fulfillment_orders o FORCE INDEX (uk_order_campaign_user)
+            ON o.campaign_id=u.campaign_id AND o.user_id=a.user_id
+            AND o.stock_bucket=u.bucket_no AND o.fulfillment_mode='LOCAL' AND o.status='FULFILLED'
+        SET u.order_id=o.id
+        WHERE u.is_available=1
+    </update>
+    <select id="hasRemaining" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM stock_unit_quotas WHERE campaign_id=#{campaignId} AND remaining_quota&gt;0)
+            OR EXISTS(SELECT 1 FROM stock_units WHERE campaign_id=#{campaignId} AND is_available=1)
+    </select>
+</mapper>

@@ -10,6 +10,9 @@
         <result column="redeemable_item" property="redeemableItem"/>
         <result column="usage_rules" property="usageRules"/>
         <result column="stock_bucket_count" property="stockBucketCount"/>
+        <result column="local_ledger_version" property="localLedgerVersion"/>
+        <result column="claim_engine_version" property="claimEngineVersion"/>
+        <result column="claim_dispatch" property="claimDispatch"/>
         <result column="total_stock" property="totalStock"/>
         <result column="available_stock" property="availableStock"/>
         <result column="reserved_stock" property="reservedStock"/>
@@ -30,10 +33,10 @@
 
     <insert id="insertDraft" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO campaigns
-            (name,description,total_stock,stock_bucket_count,status,
+            (name,description,total_stock,stock_bucket_count,local_ledger_version,claim_engine_version,claim_dispatch,status,
              start_at,end_at,redeem_end_at,claim_mode,fulfillment_mode,supplier_id,product_code,contract_version,
              store_id,redeemable_item,usage_rules,created_by,created_at,updated_at)
-        VALUES (#{name},#{description},#{totalStock},#{stockBucketCount},'DRAFT',
+        VALUES (#{name},#{description},#{totalStock},#{stockBucketCount},#{localLedgerVersion},#{claimEngineVersion},#{claimDispatch},'DRAFT',
                 #{startAt},#{endAt},#{redeemEndAt},#{claimMode},#{fulfillmentMode},#{supplierId},#{productCode},
                 #{contractVersion},#{storeId},#{redeemableItem},#{usageRules},#{createdBy},UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
     </insert>
@@ -43,7 +46,9 @@
         SET name=#{params.name},description=#{params.description},
             total_stock=#{params.totalStock},
             start_at=#{params.startAt},end_at=#{params.endAt},redeem_end_at=#{params.redeemEndAt},
-            claim_mode=#{params.claimMode},fulfillment_mode=#{params.fulfillmentMode},supplier_id=#{params.supplierId},
+            claim_mode=#{params.claimMode},
+            claim_engine_version=#{params.claimEngineVersion},claim_dispatch=#{params.claimDispatch},
+            fulfillment_mode=#{params.fulfillmentMode},supplier_id=#{params.supplierId},
             product_code=#{params.productCode},contract_version=#{params.contractVersion},
             store_id=#{params.storeId},redeemable_item=#{params.redeemableItem},usage_rules=#{params.usageRules},
             updated_at=UTC_TIMESTAMP(3)
@@ -64,6 +69,10 @@
     <select id="shareById" resultMap="campaign">
         SELECT * FROM campaigns WHERE id=#{id} FOR SHARE
     </select>
+    <select id="localQueueBucketCount" resultType="int">
+        SELECT LEAST(stock_bucket_count,total_stock) FROM campaigns
+        WHERE id=#{id} AND status!='DRAFT' AND fulfillment_mode='LOCAL' AND claim_mode='QUEUED'
+    </select>
     <insert id="initializeBuckets">
         INSERT INTO campaign_stock_buckets(campaign_id,bucket_no,capacity,available_stock)
         WITH RECURSIVE numbers(n) AS (SELECT 0 UNION ALL SELECT n+1 FROM numbers WHERE n&lt;31),
@@ -76,12 +85,19 @@
         )
         SELECT id,n,quota,quota FROM stock
     </insert>
+    <insert id="initializeInboxSlots">
+        INSERT INTO claim_inbox_slots(campaign_id,slot_id) VALUES
+        <foreach collection="slots" item="slot" separator=",">
+            (#{campaignId},#{slot})
+        </foreach>
+    </insert>
     <!-- 行锁将同一活动的管理操作与库存变化串行化，锁在调用方事务结束时释放。 -->
     <select id="lockById" resultMap="campaign">
         SELECT * FROM campaigns WHERE id=#{id} FOR UPDATE
     </select>
     <update id="publishDraft">
-        UPDATE campaigns SET status='ACTIVE',updated_at=UTC_TIMESTAMP(3)
+        UPDATE campaigns SET status='ACTIVE',local_ledger_version=IF(claim_engine_version=2,2,local_ledger_version),
+            updated_at=UTC_TIMESTAMP(3)
         WHERE id=#{id} AND status='DRAFT'
     </update>
     <update id="disableActive">

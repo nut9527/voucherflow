@@ -66,11 +66,11 @@ public class LocalReconciliationService {
         differences.put("issuedOrders", issued - orders.fulfilled());
         differences.put("issuedVouchers", issued - vouchers.vouchers());
         differences.put(
-                "availableLedger", available - (total - ledger.reserves() + ledger.releases()));
+                "availableLedger", available - (total - ledger.reserves() - ledger.localIssues() + ledger.releases()));
         differences.put(
                 "reservedLedger",
                 reserved - (ledger.reserves() - ledger.confirms() - ledger.releases()));
-        differences.put("issuedLedger", issued - ledger.confirms());
+        differences.put("issuedLedger", issued - ledger.confirms() - ledger.localIssues());
         differences.put("usedReceipts", vouchers.used() - redemptions);
         // 流水条数推导库存之外，再按实际增量复算，检查流水的数值是否与业务动作一致。
         differences.put("availableDelta", available - total - ledger.availableDelta());
@@ -95,6 +95,7 @@ public class LocalReconciliationService {
                 ledger.reserves(),
                 ledger.confirms(),
                 ledger.releases(),
+                ledger.localIssues(),
                 broken,
                 differences,
                 consistent,

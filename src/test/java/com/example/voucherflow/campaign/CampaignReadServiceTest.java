@@ -7,6 +7,7 @@ import com.example.voucherflow.campaign.cache.*;
 import com.example.voucherflow.campaign.mapper.CampaignMapper;
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.CampaignStatus;
+import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
@@ -38,7 +39,26 @@ class CampaignReadServiceTest {
                     null,
                     null,
                     null,
-                    com.example.voucherflow.campaign.model.ClaimMode.DIRECT);
+                    com.example.voucherflow.campaign.model.ClaimMode.DIRECT,
+                    1,
+                    ClaimDispatch.BROKER);
+
+    @Test
+    void admittedSnapshotUsesTheCurrentPhaseWithoutASecondRedisRead() {
+        when(cache.decode(7, "snapshot")).thenReturn(Optional.of(CampaignCacheEntry.of(Optional.of(metadata))));
+        assertThat(service(true, start.plusSeconds(60)).admittedDetail(7, "snapshot").phase())
+                .isEqualTo(CampaignPhase.ENDED);
+        verify(cache, never()).get(7);
+        verifyNoInteractions(mapper);
+    }
+
+    @Test
+    void malformedAdmittedSnapshotReusesTheNormalCacheFallback() {
+        when(cache.get(7)).thenReturn(Optional.of(CampaignCacheEntry.of(Optional.of(metadata))));
+        assertThat(service(true, start).admittedDetail(7, "bad").phase()).isEqualTo(CampaignPhase.CLAIMABLE);
+        verify(cache).decode(7, "bad");
+        verifyNoInteractions(mapper);
+    }
 
     @Test
     void lateLeaderRechecksCacheBeforeDatabase() {
@@ -89,7 +109,7 @@ class CampaignReadServiceTest {
                         Optional.of(CampaignCacheEntry.of(Optional.of(metadata))));
         assertThatThrownBy(() -> service.claimMode(7)).isInstanceOf(BusinessException.class);
         assertThat(service.claimMode(7)).isEqualTo(metadata.claimMode());
-        assertThat(service.claimMode(7)).isEqualTo(metadata.claimMode());
+        assertThat(service.claimRoute(7)).isEqualTo(new CampaignReadService.ClaimRoute(metadata.claimMode(), metadata.claimDispatch()));
         verify(cache, times(2)).get(7);
     }
 

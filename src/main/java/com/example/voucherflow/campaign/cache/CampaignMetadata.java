@@ -4,6 +4,7 @@ import com.example.voucherflow.campaign.CampaignDtos;
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.CampaignStatus;
+import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.campaign.model.ClaimMode;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import java.time.Clock;
@@ -24,9 +25,12 @@ public record CampaignMetadata(
         Long storeId,
         String redeemableItem,
         String usageRules,
-        ClaimMode claimMode) {
+        ClaimMode claimMode,
+        Integer claimEngineVersion,
+        ClaimDispatch claimDispatch) {
     public CampaignMetadata {
         if (claimMode == null) claimMode = ClaimMode.DIRECT;
+        if (claimEngineVersion == null || claimEngineVersion == 0) claimEngineVersion = CampaignRow.COUNTED_ENGINE;
         if (id < 1
                 || name == null
                 || description == null
@@ -37,6 +41,7 @@ public record CampaignMetadata(
                 || endAt == null
                 || redeemEndAt == null
                 || fulfillmentMode == null
+                || claimDispatch == null
                 || !startAt.isBefore(endAt)
                 || endAt.isAfter(redeemEndAt)) {
             throw new IllegalArgumentException("Invalid public campaign metadata");
@@ -57,7 +62,9 @@ public record CampaignMetadata(
                 row.getStoreId(),
                 row.getRedeemableItem(),
                 row.getUsageRules(),
-                row.getClaimMode());
+                row.getClaimMode(),
+                row.getClaimEngineVersion(),
+                row.getClaimDispatch());
     }
 
     /** 每次读取重新计算阶段，让缓存中的活动可以随时间进入领取期或结束。 */
@@ -85,6 +92,8 @@ public record CampaignMetadata(
                 Objects.toString(storeId, null),
                 redeemableItem,
                 usageRules,
-                claimMode);
+                claimMode,
+                claimEngineVersion,
+                claimDispatch);
     }
 }

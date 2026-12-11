@@ -3,6 +3,8 @@ package com.example.voucherflow.campaign;
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.CampaignStatus;
+import com.example.voucherflow.campaign.model.ClaimDispatch;
+import com.example.voucherflow.campaign.model.ClaimMode;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
@@ -14,6 +16,12 @@ import org.springframework.stereotype.Component;
 @Component
 public class CampaignPolicy {
     public void validateDraft(CampaignDtos.DraftRequest request) {
+        Integer version = request.claimEngineVersion();
+        if (version != null && version != CampaignRow.COUNTED_ENGINE
+                && (version != CampaignRow.UNIT_POOL_ENGINE || request.claimMode() != ClaimMode.QUEUED
+                        || request.fulfillmentMode() != FulfillmentMode.LOCAL)) {
+            throw new BusinessException(ErrorCode.VALIDATION_ERROR, "库存单元引擎只可用于排队领取的本地活动");
+        }
         if (!validStoreTerms(request.storeId(), request.redeemableItem(), request.usageRules())) {
             throw new BusinessException(ErrorCode.VALIDATION_ERROR, "请指定门店、兑换商品和使用规则");
         }
@@ -51,6 +59,15 @@ public class CampaignPolicy {
                 row.getContractVersion());
         if (row.getFulfillmentMode() == FulfillmentMode.SUPPLIER && !supplierEnabled) {
             throw new BusinessException(ErrorCode.INVALID_CAMPAIGN_STATE, "供应商履约尚未启用");
+        }
+        validateDispatch(row.getClaimDispatch(), row.getClaimMode(), row.getFulfillmentMode(),
+                row.getClaimEngineVersion(), ErrorCode.INVALID_CAMPAIGN_STATE);
+    }
+
+    void validateDispatch(ClaimDispatch dispatch, ClaimMode mode, FulfillmentMode fulfillment, int engine, ErrorCode error) {
+        if (dispatch == ClaimDispatch.SQL_INBOX && (mode != ClaimMode.QUEUED || fulfillment != FulfillmentMode.LOCAL
+                || engine != CampaignRow.UNIT_POOL_ENGINE)) {
+            throw new BusinessException(error, "MySQL 持久待办只可用于采用库存单元引擎的排队本地活动");
         }
     }
 

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper">
+    <select id="previouslyAccepted" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM claim_inbox WHERE claim_id = #{claimId}
+                      AND campaign_id = #{campaignId} AND user_id = #{userId})
+    </select>
+
+    <select id="existing" resultType="com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper$Existing">
+        SELECT user_id, claim_id FROM claim_inbox WHERE campaign_id = #{campaignId} AND user_id IN
+        <foreach collection="userIds" item="user" open="(" close=")" separator=",">#{user}</foreach>
+    </select>
+
+    <select id="lockFreeSlots" resultType="int">
+        SELECT slot_id FROM claim_inbox_slots WHERE campaign_id = #{campaignId} AND occupied = FALSE
+        ORDER BY slot_id LIMIT #{limit} FOR UPDATE SKIP LOCKED
+    </select>
+
+    <update id="occupySlots">
+        UPDATE claim_inbox_slots SET occupied = TRUE WHERE campaign_id = #{campaignId} AND occupied = FALSE AND slot_id IN
+        <foreach collection="slots" item="slot" open="(" close=")" separator=",">#{slot}</foreach>
+    </update>
+
+    <insert id="insert">
+        INSERT INTO claim_inbox (claim_id, campaign_id, user_id, slot_id, accepted_at, status, available_at) VALUES
+        <foreach collection="rows" item="row" separator=",">
+            (#{row.claimId}, #{campaignId}, #{row.userId}, #{row.slotId}, UTC_TIMESTAMP(3), 'PENDING', UTC_TIMESTAMP(3))
+        </foreach>
+    </insert>
+</mapper>

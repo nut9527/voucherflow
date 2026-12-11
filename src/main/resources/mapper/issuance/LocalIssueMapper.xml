@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.voucherflow.issuance.mapper.LocalIssueMapper">
+    <sql id="selectedOrders">
+        o.campaign_id=#{campaign.id} AND o.user_id IN
+        <foreach collection="users" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </sql>
+    <insert id="insertLedger">
+        INSERT INTO stock_ledger(order_id,campaign_id,stock_bucket,entry_type,delta_available,delta_reserved,delta_issued)
+        <choose>
+            <when test="campaign.localLedgerVersion == 2">
+                SELECT o.id,o.campaign_id,o.stock_bucket,'LOCAL_ISSUE',-1,0,1
+                FROM fulfillment_orders o WHERE <include refid="selectedOrders"/>
+            </when>
+            <otherwise>
+                SELECT o.id,o.campaign_id,NULL,e.entry_type,e.da,e.dr,e.di FROM fulfillment_orders o
+                CROSS JOIN (SELECT 'RESERVE' AS entry_type,-1 AS da,1 AS dr,0 AS di
+                            UNION ALL SELECT 'CONFIRM',0,-1,1) e
+                WHERE <include refid="selectedOrders"/> ORDER BY o.user_id,e.da
+            </otherwise>
+        </choose>
+    </insert>
+    <sql id="issueVouchers">
+        INSERT INTO user_vouchers(order_id,campaign_id,user_id,status,issued_at,expires_at,store_id,redemption_code)
+        SELECT o.id,o.campaign_id,o.user_id,'UNUSED',UTC_TIMESTAMP(3),o.expires_at,#{campaign.storeId},
+               IF(#{campaign.storeId} IS NULL,NULL,LOWER(HEX(RANDOM_BYTES(16))))
+        FROM fulfillment_orders o WHERE <include refid="selectedOrders"/>
+    </sql>
+    <insert id="insertSingleVoucher" useGeneratedKeys="true" keyProperty="voucher.id"><include refid="issueVouchers"/></insert>
+    <insert id="insertVouchers"><include refid="issueVouchers"/></insert>
+    <insert id="insertNotifications">
+        INSERT INTO notifications(user_id,order_id,voucher_id,channel,content)
+        SELECT o.user_id,o.id,v.id,'IN_APP',#{content} FROM fulfillment_orders o
+        JOIN user_vouchers v ON v.order_id=o.id WHERE <include refid="selectedOrders"/>
+    </insert>
+</mapper>

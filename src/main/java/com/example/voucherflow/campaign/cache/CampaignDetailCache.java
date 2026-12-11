@@ -34,6 +34,15 @@ public class CampaignDetailCache {
                 count("miss");
                 return Optional.empty();
             }
+            return decode(id, value);
+        } catch (RuntimeException ex) {
+            count("error");
+            return Optional.empty();
+        }
+    }
+
+    public Optional<CampaignCacheEntry> decode(long id, String value) {
+        try {
             var entry = json.readValue(value, CampaignCacheEntry.class);
             if (entry == null || (entry.metadata() != null && entry.metadata().id() != id)) {
                 throw new IllegalArgumentException("Campaign cache identity mismatch");
@@ -79,7 +88,8 @@ public class CampaignDetailCache {
         metrics.counter("voucherflow.cache.requests", "outcome", outcome).increment();
     }
 
-    private String key(long id) {
-        return "vf:campaign:detail:v1:" + id;
+    public static String key(long id) {
+        // 领取分发方式参与路由，旧进程填入的活动详情无法提供这个字段。
+        return "vf:campaign:detail:v3:" + id;
     }
 }
