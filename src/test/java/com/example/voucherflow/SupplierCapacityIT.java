@@ -186,6 +186,34 @@ class SupplierCapacityIT extends MySqlIntegrationTest {
     }
 
     @Test
+    void retryBacklogLeavesCapacityForNewIssuesAcrossPolls() throws Exception {
+        long retry = order(), waiting = order(), fresh = order();
+        jdbc.update(
+                """
+                UPDATE fulfillment_orders SET attempt_count=1,issue_attempts=1,next_action='QUERY',
+                    status='UNKNOWN',next_run_at='2000-01-01' WHERE id IN (?,?)
+                """,
+                retry,
+                waiting);
+        try (var remote = new Remote(true);
+                var worker = new ManagedWorker()) {
+            worker.value.tick();
+            assertThat(remote.started.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(store.find(retry).jobState()).isEqualTo("RUNNING");
+            assertThat(store.find(fresh).jobState()).isEqualTo("RUNNING");
+            assertThat(store.find(waiting).jobState()).isEqualTo("READY");
+            assertThat(store.find(waiting).attemptCount()).isEqualTo(1);
+            remote.release.countDown();
+            await(() -> worker.slots().availablePermits() == 2, Duration.ofSeconds(5));
+            assertThat(remote.queries.get()).isEqualTo(1);
+            assertThat(remote.issues.get()).isEqualTo(1);
+            worker.value.tick();
+            await(() -> "FULFILLED".equals(store.find(waiting).status()), Duration.ofSeconds(5));
+            assertThat(remote.queries.get()).isEqualTo(2);
+        }
+    }
+
+    @Test
     void rejectedSubmissionAndClaimFailureReturnPermitsAndPersistRecoverableTask()
             throws Exception {
         long id = order();
@@ -196,7 +224,7 @@ class SupplierCapacityIT extends MySqlIntegrationTest {
                                     "injected claim failure"))
                     .doCallRealMethod()
                     .when(jobs)
-                    .claim(2);
+                    .claim(2, 1);
             assertThatThrownBy(rejected.value::tick)
                     .isInstanceOf(org.springframework.dao.DataAccessResourceFailureException.class);
             assertThat(rejected.slots().availablePermits()).isEqualTo(2);

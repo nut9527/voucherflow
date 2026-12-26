@@ -122,10 +122,30 @@ function Assert-Milestone {
 # 恰好 2 秒本人见券、95% 准时且恰好 5 秒排空的轮次通过。
 Assert-Milestone (New-Result | ConvertTo-Json -Depth 8 | ConvertFrom-Json)
 Assert-Milestone (New-Result 60)
+$regular = New-Result
+$regular.warmup.overlap = $false
+Assert-Milestone $regular
+$regular.warmup.count = 50
+Assert-Milestone $regular '常规预热 200 笔'
+$regular.scenario = 'soldout'
+$regular.targetMet = $true
+if (@(Get-QueueMilestoneFailures -Result $regular -BurstRate 200 -BurstSeconds 10).Count) {
+    throw '通用验收不应限制常规预热数量'
+}
+$regular.warmup.overlap = $true
+if (-not @(Get-QueueMilestoneFailures -Result $regular -BurstRate 200 -BurstSeconds 10).Count) {
+    throw '通用验收应排除重叠预热'
+}
 $sql = New-Result
 $sql.claimDispatch = 'SQL_INBOX'
 $sql.inboxAudit = @{rows=6000; pending=0; occupied=0; missingDecision=0}
 $sql.environment.rocketMqFlushDiskType = $null
+Assert-Milestone $sql
+$sql.environment.issueValues = $true
+Assert-Milestone $sql '逐单对账'
+$sql.localIssueAudit = @{complete=$false}
+Assert-Milestone $sql '逐单对账'
+$sql.localIssueAudit.complete = $true
 Assert-Milestone $sql
 $sql.inboxAudit.occupied = 1
 Assert-Milestone $sql '待办名额的账目未闭环'
@@ -154,6 +174,8 @@ $jitter.hotSendsBySecond.'9' = 630
 Assert-Milestone $jitter
 
 $failures = [ordered]@{
+    '零预热诊断' = { param($row) $row.warmup.count = 0; '常规预热 200 笔' }
+    '重叠预热诊断' = { param($row) $row.warmup.overlap = $true; '常规预热 200 笔' }
     '实际发起 P95' = { param($row) $row.hotDelivery.actualSendToCommit.p95Ms = 2001; 'actualSendToCommit 的 P95' }
     '计划到达 P95' = { param($row) $row.hotDelivery.planToCommit.p95Ms = 2001; 'planToCommit 的 P95' }
     '状态已到但详情迟到' = { param($row) $row.hotDelivery.planToDetail.p95Ms = 2001; 'planToDetail 的 P95' }
@@ -222,6 +244,13 @@ function Assert-Series {
 }
 Assert-Series $series
 Assert-Series $series[0..2] '60 秒窗口'
+$series[5].warmup.count = 0
+Assert-Series $series '常规预热 200 笔'
+$series[5].warmup.count = 200
+foreach ($row in $series) { $row.warmup.overlap = $true }
+Assert-Series $series '常规预热 200 笔'
+foreach ($row in $series) { $row.warmup.overlap = $false }
+Assert-Series $series
 $series[5].round = 2
 Assert-Series $series '独立启动'
 $series[5].round = 1
@@ -244,5 +273,44 @@ foreach ($row in $series) { $row.resultProtocol = 'wait-with-voucher' }
 Assert-Series $series
 $series[5].warmup.resultsEnabled = $true
 Assert-Series $series '相同的结果预热配置'
+$series[5].warmup.resultsEnabled = $false
+foreach ($row in $series) {
+    $row.claimDispatch = 'SQL_INBOX'
+    $row.inboxAdmissionBatchSize = 16
+    $row.inboxAdmissionBatchWindowMs = 5
+}
+Assert-Series $series
+$series[2].inboxAdmissionBatchWindowMs = 3
+Assert-Series $series 'SQL 受理批量和收集窗口'
+$series[2].inboxAdmissionBatchWindowMs = 5
+$series[3].inboxAdmissionBatchSize = 8
+Assert-Series $series 'SQL 受理批量和收集窗口'
+$series[3].inboxAdmissionBatchSize = 16
+foreach ($row in $series) { $row.inboxAdmissionBatchSize = 17 }
+Assert-Series $series 'SQL 受理批量和收集窗口'
+foreach ($row in $series) {
+    $row.environment.integratedClaimFlow = $true
+    $row.environment.flowPeersVerified = $true
+    $row.environment.resultVoucherBatchSize = 32
+    $row.environment.directPermitScope = 'transaction'
+    $row.workerBatchSize = 32
+}
+foreach ($size in 16,17,32) {
+    foreach ($row in $series) { $row.inboxAdmissionBatchSize = $size }
+    Assert-Series $series
+}
+$series[2].workerBatchSize = 24
+Assert-Series $series '联合候选'
+$series[2].workerBatchSize = 32
+$series[2].environment.integratedClaimFlow = $false
+Assert-Series $series '联合候选'
+$series[2].environment.integratedClaimFlow = $true
+foreach ($row in $series) { $row.inboxAdmissionBatchSize = 33 }
+Assert-Series $series 'SQL 受理批量和收集窗口'
+foreach ($row in $series) { $row.inboxAdmissionBatchSize = 16 }
+foreach ($row in $series) { $row.inboxAdmissionBatchWindowMs = 0 }
+Assert-Series $series
+foreach ($row in $series) { $row.Remove('inboxAdmissionBatchWindowMs') }
+Assert-Series $series 'SQL 受理批量和收集窗口'
 
 Write-Output '两秒本人见券验收断言通过'

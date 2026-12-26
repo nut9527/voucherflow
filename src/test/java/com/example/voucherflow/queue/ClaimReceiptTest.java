@@ -25,6 +25,7 @@ import com.example.voucherflow.campaign.CampaignReadService;
 import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.ClaimMode;
+import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.ApiResponse;
 import com.example.voucherflow.identity.CurrentUser;
 import com.example.voucherflow.infrastructure.RocketMqRuntime;
@@ -61,7 +62,8 @@ class ClaimReceiptTest {
                 var id = ClaimCommand.idFor(campaign, owner);
                 when(user.requireUserId()).thenReturn(owner);
                 when(campaigns.claimRoute(campaign))
-                                .thenReturn(new CampaignReadService.ClaimRoute(ClaimMode.QUEUED, ClaimDispatch.BROKER));
+                                .thenReturn(new CampaignReadService.ClaimRoute(
+                                                ClaimMode.QUEUED, ClaimDispatch.BROKER, FulfillmentMode.LOCAL));
                 var detail = mock(CampaignDtos.Detail.class);
                 when(campaigns.detail(campaign)).thenReturn(detail);
                 when(detail.phase()).thenReturn(CampaignPhase.CLAIMABLE);

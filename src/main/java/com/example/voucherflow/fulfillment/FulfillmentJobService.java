@@ -20,7 +20,8 @@ public class FulfillmentJobService {
             String attemptId,
             String token,
             String action,
-            boolean manual) {}
+            boolean manual,
+            boolean retry) {}
 
     public FulfillmentJobService(
             SupplierStore store, FulfillmentJobStore jobs, FulfillmentProperties properties) {
@@ -32,8 +33,22 @@ public class FulfillmentJobService {
     /** 在订单锁内确定本次发放或查单，记录尝试并取得租约。执行器在事务提交后调用供应商。 */
     @Transactional
     public List<Execution> claim(int slots) {
+        return claim(slots, slots);
+    }
+
+    @Transactional
+    public List<Execution> claim(int slots, int retrySlots) {
         List<Execution> claimed = new ArrayList<>();
-        for (var order : jobs.lockDue(slots)) {
+        boolean skippedRetry = claimDue(slots, retrySlots, claimed);
+        if (skippedRetry && retrySlots > 0) {
+            claimDue(slots - claimed.size(), 0, claimed);
+        }
+        return claimed;
+    }
+
+    private boolean claimDue(int slots, int retrySlots, List<Execution> claimed) {
+        boolean skippedRetry = false;
+        for (var order : jobs.lockDue(slots, retrySlots == 0)) {
             boolean manual = order.manualCredits() > 0;
             var now = store.now();
             boolean exhausted =
@@ -52,12 +67,19 @@ public class FulfillmentJobService {
             } else if ("ISSUE".equals(action) && !jobs.canStartIssue(order.id(), true)) {
                 action = "QUERY";
             }
+            boolean retry = order.attemptCount() > 0 || "QUERY".equals(action);
+            if (retry && retrySlots == 0) {
+                skippedRetry = true;
+                continue;
+            }
+            if (retry) retrySlots--;
             String token = UUID.randomUUID().toString();
             String attemptId = UUID.randomUUID().toString();
             jobs.startAttempt(order.id(), attemptId, token, action, manual);
-            claimed.add(new Execution(store.find(order.id()), attemptId, token, action, manual));
+            claimed.add(
+                    new Execution(store.find(order.id()), attemptId, token, action, manual, retry));
         }
-        return claimed;
+        return skippedRetry;
     }
 
     @Transactional

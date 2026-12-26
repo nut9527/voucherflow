@@ -59,6 +59,15 @@ public final class SessionApi {
     public JsonNode call(
             String method, String path, Object body, int status, Map<String, String> headers)
             throws Exception {
+        var response = exchange(method, path, body, headers, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode())
+                .withFailMessage("%s %s: %s", method, path, response.body())
+                .isEqualTo(status);
+        return JSON.readTree(response.body()).path("data");
+    }
+
+    public <T> HttpResponse<T> exchange(String method, String path, Object body,
+            Map<String, String> headers, HttpResponse.BodyHandler<T> handler) throws Exception {
         var request =
                 HttpRequest.newBuilder(URI.create(base + path))
                         .header(csrfHeader, csrfToken)
@@ -71,10 +80,6 @@ public final class SessionApi {
                                         : HttpRequest.BodyPublishers.ofString(
                                                 JSON.writeValueAsString(body)));
         headers.forEach(request::header);
-        var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        assertThat(response.statusCode())
-                .withFailMessage("%s %s: %s", method, path, response.body())
-                .isEqualTo(status);
-        return JSON.readTree(response.body()).path("data");
+        return client.send(request.build(), handler);
     }
 }

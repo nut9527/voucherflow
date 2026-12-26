@@ -8,6 +8,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.example.voucherflow.campaign.CampaignDtos;
 import com.example.voucherflow.campaign.CampaignService;
@@ -15,6 +16,7 @@ import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.common.PageQuery;
+import com.example.voucherflow.fulfillment.FulfillmentProperties;
 import com.example.voucherflow.fulfillment.ReceiptEvidence;
 import com.example.voucherflow.fulfillment.SupplierEvidenceService;
 import com.example.voucherflow.identity.LoginPrincipal;
@@ -26,14 +28,19 @@ import com.example.voucherflow.reconciliation.ReconciliationDtos.DiffDetail;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RepairReceipt;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RepairRequest;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RunRequest;
+import com.example.voucherflow.reconciliation.ReconciliationProperties;
 import com.example.voucherflow.reconciliation.ReconciliationService;
 import com.example.voucherflow.reconciliation.ReconciliationStore;
 import com.example.voucherflow.reconciliation.ReconciliationWorker;
 import com.example.voucherflow.reconciliation.RepairOperation;
 import com.example.voucherflow.reconciliation.RepairService;
 import com.example.voucherflow.support.MySqlIntegrationTest;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,6 +50,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 /** 验证对账扫描的游标、租约与账目快照，以及修复命令的幂等审计和事务回滚。 */
 @TestPropertySource(
@@ -64,6 +72,8 @@ class ReconciliationIT extends MySqlIntegrationTest {
     @Autowired ReconciliationService service;
     @Autowired RepairService repairs;
     @Autowired TransactionTemplate tx;
+    @Autowired ObjectMapper json;
+    @Autowired ReconciliationProperties properties;
 
     @AfterEach
     void clear() {
@@ -143,6 +153,92 @@ class ReconciliationIT extends MySqlIntegrationTest {
                 .isInstanceOfSatisfying(
                         BusinessException.class,
                         e -> assertThat(e.code()).isEqualTo(ErrorCode.COMMAND_CONFLICT));
+    }
+
+    @Test
+    void localScannerSkipsReadyAndExpiredSupplierRunsWithoutBlockingLocalWork() {
+        var localOnly =
+                new ReconciliationStore(jdbc, tx, json, properties, new FulfillmentProperties());
+        long supplierRun = store.create(campaign(1, FulfillmentMode.SUPPLIER));
+        long localRun = store.create(campaign());
+        var localLease = localOnly.claim().orElseThrow();
+        assertThat(localLease.id()).isEqualTo(localRun);
+        worker.process(localLease);
+        assertThat(store.run(supplierRun).state()).isEqualTo("READY");
+        var abandoned = store.claim().orElseThrow();
+        jdbc.update(
+                "UPDATE reconciliation_runs SET lease_until=TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)) WHERE id=?",
+                abandoned.id());
+        assertThat(localOnly.claim()).isEmpty();
+        worker.tick();
+        assertThat(store.run(supplierRun).state()).isEqualTo("COMPLETED");
+    }
+
+    @Test
+    void secondScannerResumesFromCommittedPageAfterFirstIsInterruptedDuringSupplierQuery()
+            throws Exception {
+        long campaign = campaign(3, FulfillmentMode.SUPPLIER);
+        long last = 0;
+        for (int i = 0; i < 3; i++) {
+            String username = "handoff-" + UUID.randomUUID();
+            jdbc.update(
+                    "INSERT INTO users(username,password_hash,role) VALUES(?,'unused','USER')",
+                    username);
+            login(username, Role.USER);
+            last = Long.parseLong(claims.claim(campaign).orderId());
+            when(supplier.observe(last)).thenReturn(new ReceiptEvidence(0, "ACCEPTED", 1L, null));
+        }
+        long run = store.create(campaign);
+        worker.tick();
+        var checkpoint = store.run(run);
+        assertThat(checkpoint.scannedCount()).isEqualTo(2);
+        var enteredQuery = new CountDownLatch(1);
+        when(supplier.observe(last))
+                .thenAnswer(
+                        invocation -> {
+                            enteredQuery.countDown();
+                            Thread.sleep(10000);
+                            throw new AssertionError("Expected scanner interruption");
+                        })
+                .thenReturn(new ReceiptEvidence(0, "SUCCEEDED", 2L, "issued"));
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var interrupted = executor.submit(() -> worker.process(store.claim().orElseThrow()));
+            assertThat(enteredQuery.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(interrupted.cancel(true)).isTrue();
+        }
+        assertThat(store.run(run).lastSeenId()).isEqualTo(checkpoint.lastSeenId());
+        assertThat(store.diffs(run, 0, 10)).hasSize(2);
+
+        var enabled = new FulfillmentProperties();
+        enabled.setEnabled(true);
+        var peerStore = new ReconciliationStore(jdbc, tx, json, properties, enabled);
+        var peer =
+                new ReconciliationWorker(
+                        peerStore,
+                        supplier,
+                        local,
+                        new DifferenceClassifier(),
+                        tx,
+                        json,
+                        properties,
+                        Clock.systemUTC());
+        peer.tick();
+        assertThat(peerStore.run(run).state()).isEqualTo("RUNNING");
+        // 缩短测试租期，仍由数据库时钟决定何时允许接管。
+        jdbc.update(
+                "UPDATE reconciliation_runs SET lease_until=TIMESTAMPADD(SECOND,1,UTC_TIMESTAMP(3)) WHERE id=?",
+                run);
+        Thread.sleep(1100);
+        peer.tick();
+        var completed = peerStore.run(run);
+        assertThat(completed.state()).isEqualTo("COMPLETED");
+        assertThat(completed.scannedCount()).isEqualTo(3);
+        assertThat(completed.lastSeenId()).isEqualTo(Long.toString(last));
+        var diffs = peerStore.diffs(run, 0, 10);
+        assertThat(diffs).hasSize(3);
+        assertThat(diffs.getLast().diffType()).isEqualTo("REMOTE_SUCCESS_LOCAL_OPEN");
+        verify(supplier, times(2)).observe(last);
+        verify(local, times(1)).inspect(campaign);
     }
 
     @Test

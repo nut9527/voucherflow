@@ -2,9 +2,13 @@ package com.example.voucherflow.issuance;
 
 import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.issuance.mapper.LocalIssueMapper;
+import com.example.voucherflow.issuance.mapper.LocalIssueMapper.IssuedOrder;
+import com.example.voucherflow.issuance.mapper.LocalIssueMapper.IssuedVoucher;
+import com.example.voucherflow.issuance.model.OrderRow;
 import com.example.voucherflow.notification.NotificationService;
 import com.example.voucherflow.redemption.model.VoucherRow;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -13,9 +17,30 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class LocalIssueWriter {
     private final LocalIssueMapper mapper;
+    private final boolean values;
 
-    public LocalIssueWriter(LocalIssueMapper mapper) {
+    public LocalIssueWriter(LocalIssueMapper mapper,
+            @Value("${voucherflow.messaging.issue-values:false}") boolean values) {
         this.mapper = mapper;
+        this.values = values;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public long issueOrder(CampaignRow campaign, OrderRow order) {
+        if (!values) return issue(campaign, List.of(order.getUserId()));
+        return write(campaign, List.of(new IssuedOrder(order.getId(), order.getUserId(), order.getStockBucket())));
+    }
+
+    public boolean usesValues() {
+        return values;
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<IssuedOrder> issueInbox(CampaignRow campaign, List<Long> users) {
+        var orders = mapper.issuedOrders(campaign, users);
+        checkRows(orders.size(), users.size());
+        write(campaign, orders);
+        return orders;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -33,6 +58,24 @@ public class LocalIssueWriter {
         }
         checkRows(mapper.insertNotifications(campaign, users, NotificationService.ISSUED_CONTENT), size);
         return voucherId;
+    }
+
+    private Long write(CampaignRow campaign, List<IssuedOrder> orders) {
+        int size = orders.size();
+        checkRows(mapper.writeLedger(campaign, orders), size * (campaign.getLocalLedgerVersion() == 2 ? 1 : 2));
+        List<IssuedVoucher> vouchers;
+        if (size == 1) {
+            var voucher = new VoucherRow();
+            checkRows(mapper.writeSingleVoucher(campaign, orders, voucher), 1);
+            var order = orders.getFirst();
+            vouchers = List.of(new IssuedVoucher(voucher.getId(), order.id(), order.userId()));
+        } else {
+            checkRows(mapper.writeVouchers(campaign, orders), size);
+            vouchers = mapper.issuedVouchers(orders);
+            checkRows(vouchers.size(), size);
+        }
+        checkRows(mapper.writeNotifications(campaign, vouchers, NotificationService.ISSUED_CONTENT), size);
+        return size == 1 ? vouchers.getFirst().id() : null;
     }
 
     private static void checkRows(int actual, int expected) {

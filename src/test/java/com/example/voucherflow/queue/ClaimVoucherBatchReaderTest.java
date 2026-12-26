@@ -15,9 +15,24 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
 
 class ClaimVoucherBatchReaderTest {
+    @Test
+    void asynchronousReadersCanFillThirtyTwoSlotsWithoutWaitingForEarlierResults() throws Exception {
+        var keys = LongStream.range(1, 33).mapToObj(id -> new VoucherOwnerKey(id, id + 100)).toList();
+        var queried = new AtomicReference<List<VoucherOwnerKey>>();
+        try (var reader = new ClaimVoucherBatchReader(32, Duration.ofMillis(300), 1, owners -> {
+            queried.set(owners);
+            return Map.of();
+        })) {
+            var responses = keys.stream().map(reader::readAsync).toList();
+            for (var response : responses) assertThat(response.get(1, SECONDS)).isNull();
+            assertThat(queried.get()).containsExactlyElementsOf(keys);
+        }
+    }
+
     @Test
     void coalescesPairsWithoutSharingTheVoucherWithAnotherOwner() throws Exception {
         var owned = new VoucherOwnerKey(91, 8);

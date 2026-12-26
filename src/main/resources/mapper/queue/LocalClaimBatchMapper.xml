@@ -8,6 +8,12 @@
         INSERT INTO claim_results(claim_id,campaign_id,user_id) VALUES
         <foreach collection="claims" item="c" separator=",">(#{c.claimId},#{campaignId},#{c.userId})</foreach>
     </insert>
+    <insert id="insertDecisions">
+        INSERT INTO claim_results(claim_id,campaign_id,user_id,order_id,decided_at) VALUES
+        <foreach collection="claims" item="c" separator=",">
+            (#{c.claimId},#{campaignId},#{c.userId},#{c.orderId},UTC_TIMESTAMP(3))
+        </foreach>
+    </insert>
     <insert id="insertRejections">
         INSERT INTO claim_results(claim_id,campaign_id,user_id,rejection,decided_at) VALUES
         <foreach collection="claims" item="c" separator=",">

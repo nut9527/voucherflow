@@ -8,6 +8,8 @@ import org.springframework.beans.factory.InitializingBean;
 
 import com.zaxxer.hikari.HikariDataSource;
 
+import io.micrometer.core.instrument.MeterRegistry;
+
 /**
  * Reserves part of this instance's configured connection budget for redemption
  * transactions.
@@ -40,6 +42,12 @@ public class RedemptionPool extends HikariDataSource implements InitializingBean
         cashiers = pool;
     }
 
+    // The reserved pool is private and is not instrumented by Spring's DataSource
+    // binder.
+    void observeRedemptions(MeterRegistry metrics) {
+        if (cashiers != null) HttpConnectionMetrics.bind(cashiers, metrics);
+    }
+
     public static <T> T forRedemption(Supplier<T> action) {
         if (Boolean.TRUE.equals(REDEEMING.get()))
             return action.get();
@@ -55,7 +63,20 @@ public class RedemptionPool extends HikariDataSource implements InitializingBean
     public Connection getConnection() throws SQLException {
         if (cashiers != null && Boolean.TRUE.equals(REDEEMING.get()))
             return cashiers.getConnection();
-        return super.getConnection();
+        var timing = DirectClaimTiming.current();
+        if (timing == null)
+            return super.getConnection();
+        var pool = getHikariPoolMXBean();
+        if (pool != null) timing.pool(pool.getActiveConnections(), pool.getThreadsAwaitingConnection());
+        Connection connection;
+        long start = System.nanoTime();
+        try {
+            connection = super.getConnection();
+        } finally {
+            timing.borrowed(System.nanoTime() - start);
+        }
+        timing.firstConnection(connection);
+        return connection;
     }
 
     @Override

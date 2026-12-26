@@ -12,14 +12,22 @@ $files = @('compose.yaml', 'deploy/compose.container.yaml')
 $compose = @(Get-ProjectComposeArguments -ComposeFiles $files) + @('--profile', 'linux')
 $destination = Join-Path $root ".local/recovery/$Run/snapshot"
 if (Test-Path -LiteralPath $destination) { throw 'Snapshot already exists; choose a new run.' }
-$workers = @(docker ps --filter 'label=com.docker.compose.project=voucherflow-local' --filter 'label=com.docker.compose.service=claim-worker' --format '{{.ID}}')
-if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect claim workers.' }
+# 源环境可能使用不同的 Compose 组合。按角色记录运行中的实例，保留缩容或手工暂停的状态。
+function Get-RunningClaimWriters {
+    foreach ($role in @('claim-hot-api', 'claim-inbox-worker', 'claim-worker', 'claim-unit-worker')) {
+        $ids = @(docker ps --quiet --no-trunc --filter 'status=running' `
+            --filter 'label=com.docker.compose.project=voucherflow-local' --filter "label=com.docker.compose.service=$role")
+        if ($LASTEXITCODE -ne 0) { throw "Cannot inspect $role instances." }
+        foreach ($id in $ids) { [pscustomobject]@{ role = $role; id = $id } }
+    }
+}
+$claimWriters = @(Get-RunningClaimWriters)
 $running = @(docker @compose ps --status running --services)
 if ($LASTEXITCODE -ne 0 -or 'app' -notin $running -or 'supplier' -notin $running) {
     throw 'The source app and supplier services must both be running.'
 }
 $artifacts = Get-RecoveryArtifacts $compose
-New-Item -ItemType Directory -Path $destination -Force | Out-Null
+$restartClaimIds = @()
 $pendingOrder = $null
 try {
     # 可选地暂停供应商并创建待履约订单，作为恢复后续跑的验收样本。
@@ -53,19 +61,34 @@ try {
         if (!$durable) { throw 'The new order did not reach durable worker registration.' }
     }
     # 先停止两端写入，再读取清单与导出数据，使两个数据库处于同一业务边界。
-    if ($workers.Count) {
-        docker stop -t 45 @workers
-        if ($LASTEXITCODE -ne 0) { throw 'Claim workers did not stop.' }
+    if ($claimWriters.Count) {
+        $restartClaimIds = @($claimWriters.id)
+        docker stop -t 45 @restartClaimIds
+        if ($LASTEXITCODE -ne 0) { throw 'Claim writers did not stop.' }
     }
     docker @compose stop -t 45 app supplier
     if ($LASTEXITCODE -ne 0) { throw 'Source writers did not stop cleanly.' }
     $active = @(docker @compose ps --status running --services)
-    if ($LASTEXITCODE -ne 0 -or 'app' -in $active -or 'supplier' -in $active) { throw 'Cannot confirm source writers are stopped.' }
+    if ($LASTEXITCODE -ne 0 -or 'app' -in $active -or 'supplier' -in $active -or @(Get-RunningClaimWriters).Count) {
+        throw 'Cannot confirm source writers are stopped.'
+    }
     $main = Get-RecoveryDatabaseManifest $compose mysql voucherflow
+    # 成对恢复只重放 Broker 积压。V17 之前的快照没有 SQL 待办表。
+    $sqlInbox = $null
+    if ('claim_inbox' -in $main.tables.table) {
+        $sqlInbox = Invoke-RecoverySql $compose mysql voucherflow @'
+SELECT JSON_OBJECT('pending', (SELECT COUNT(*) FROM claim_inbox WHERE status='PENDING'),
+                   'occupied', (SELECT COUNT(*) FROM claim_inbox_slots WHERE occupied=TRUE))
+'@ | ConvertFrom-Json
+        if ($sqlInbox.pending -ne 0 -or $sqlInbox.occupied -ne 0) {
+            throw "Drain the SQL inbox before paired recovery (pending=$($sqlInbox.pending), occupied=$($sqlInbox.occupied))."
+        }
+    }
     $supplier = Get-RecoveryDatabaseManifest $compose supplier-db vf_supplier
     $orders = @(Get-RecoveryOrders $compose voucherflow)
     $accepted = @(Get-RecoveryAcceptedClaims $compose)
     $undecided = $accepted.Count - (Get-RecoveryDecisionCount $compose voucherflow $accepted)
+    New-Item -ItemType Directory -Path $destination -Force | Out-Null
     # Broker 停止后连同 commitlog、重试和消费位点归档，覆盖已受理但尚未落库的领取。
     if ('broker' -in $running) {
         docker @compose stop -t 45 broker
@@ -89,7 +112,10 @@ try {
         $dumps[$service] = [ordered]@{ file = "$service.sql"; sha256 = $backup.Hash }
     }
     [ordered]@{
-        run = $Run; sourceProject = 'voucherflow-local'; writersStopped = @('app', 'supplier'); claimWorkersStopped = $workers.Count
+        run = $Run; sourceProject = 'voucherflow-local'
+        writersStopped = @('app', 'supplier') + @($claimWriters | Select-Object -ExpandProperty role -Unique)
+        claimWorkersStopped = @($claimWriters | Where-Object role -ne 'claim-hot-api').Count
+        sqlInbox = $sqlInbox
         main = $main; supplier = $supplier; orders = $orders; pendingOrderId = $pendingOrder.orderId
         dumps = $dumps
         artifacts = $artifacts
@@ -100,11 +126,12 @@ try {
     # 快照结束后恢复原环境服务运行。
     $restart = @('broker','supplier','app') | Where-Object { $_ -in $running }
     docker @compose start @restart
-    if ($LASTEXITCODE -ne 0) { throw 'Snapshot ended, but source writer restart failed.' }
-    if ($workers.Count) {
-        docker start @workers
-        if ($LASTEXITCODE -ne 0) { throw 'Claim workers did not restart.' }
+    $restartFailed = $LASTEXITCODE -ne 0
+    if ($restartClaimIds.Count) {
+        docker start @restartClaimIds
+        if ($LASTEXITCODE -ne 0) { throw 'Claim writers did not restart.' }
     }
+    if ($restartFailed) { throw 'Snapshot ended, but source writer restart failed.' }
     Wait-RecoveryHealth 'http://127.0.0.1:8090/actuator/health'
     Wait-RecoveryHealth 'http://127.0.0.1:8080/actuator/health/readiness'
 }

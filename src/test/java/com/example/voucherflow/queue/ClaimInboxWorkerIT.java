@@ -4,15 +4,30 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.example.voucherflow.campaign.CampaignDtos.DraftRequest;
 import com.example.voucherflow.campaign.CampaignService;
 import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.campaign.model.ClaimMode;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
+import com.example.voucherflow.common.BusinessException;
+import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.identity.LoginPrincipal;
 import com.example.voucherflow.identity.model.Role;
+import com.example.voucherflow.inventory.StockUnitPool;
+import com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper;
+import com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper.Owner;
+import com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper.ReceiptRow;
 import com.example.voucherflow.support.MySqlIntegrationTest;
+import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -26,13 +41,20 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.util.ContentCachingResponseWrapper;
 
 @TestPropertySource(properties = {
     "voucherflow.inventory.local-buckets=1",
+    "voucherflow.inventory.unit-pool-low-water=1",
+    "voucherflow.inventory.unit-pool-target=2",
     "voucherflow.inventory.unit-pool-publication-enabled=true",
     "voucherflow.messaging.inbox-producer-enabled=true",
+    "voucherflow.messaging.inbox-sellout-enabled=true",
     "voucherflow.messaging.ticket-secret=inbox-worker-test-secret-at-least-32-bytes",
     "voucherflow.messaging.inbox-capacity-per-campaign=2"
 })
@@ -42,6 +64,176 @@ class ClaimInboxWorkerIT extends MySqlIntegrationTest {
     @Autowired private ClaimInboxProcessor processor;
     @Autowired private ClaimDecisions decisions;
     @Autowired private TransactionTemplate transaction;
+
+    @Test
+    void ownerPairsAndSealedMarkersComeFromOneReadWithoutCrossCampaignMatches(
+            @Autowired ClaimInboxAdmissionMapper receipts) {
+        long sealed = publish(1), open = publish(2);
+        long first = user(), second = user();
+        var issued = admission.submit(sealed, first);
+        assertThat(processor.process(sealed, 1)).isOne();
+        admission.submit(sealed, second);
+        assertThat(processor.process(sealed, 1)).isOne();
+        var pending = admission.submit(open, second);
+
+        // 未查询 (sealed, second)，不能因另一个活动查询了这位用户就带出其历史收据。
+        var owners = List.of(new Owner(sealed, first), new Owner(open, first), new Owner(open, second));
+        assertThat(receipts.receiptsAndSellouts(owners, List.of(sealed, open))).containsExactlyInAnyOrder(
+                new ReceiptRow(sealed, first, issued.toString()),
+                new ReceiptRow(open, second, pending.toString()),
+                new ReceiptRow(sealed, null, null));
+        assertThat(receipts.receiptsAndSellouts(List.of(new Owner(open, first)), List.of(open))).isEmpty();
+        assertThat(processor.process(open, 1)).isOne();
+    }
+
+    @Test
+    void rollbackCannotPublishSelloutAndThrottledRetriesRecoverPendingAndDoneReceipts() {
+        long campaign = publish(1);
+        long owner = user(), rejected = user(), pending = user(), newcomer = user();
+        UUID issued = admission.submit(campaign, owner);
+        assertThat(processor.process(campaign, 1)).isOne();
+        UUID refused = admission.submit(campaign, rejected);
+        assertThat(jdbc.update("UPDATE claim_inbox_slots SET occupied=0 WHERE campaign_id=? AND occupied=1",
+                campaign)).isOne();
+        assertThatThrownBy(() -> processor.process(campaign, 1)).isInstanceOf(IllegalStateException.class);
+        assertThat(count("claim_inbox_sellouts", "1=1", campaign)).isZero();
+        assertThat(admission.recoverAfterThrottle(campaign, newcomer)).isFalse();
+        assertThat(admission.sealed(campaign)).isFalse();
+        assertThat(jdbc.update("""
+                UPDATE claim_inbox_slots s JOIN claim_inbox i ON i.campaign_id=s.campaign_id AND i.slot_id=s.slot_id
+                SET s.occupied=1 WHERE i.claim_id=?
+                """, refused.toString())).isOne();
+        UUID waiting = admission.submit(campaign, pending);
+        assertThat(jdbc.update("UPDATE claim_inbox SET available_at=UTC_TIMESTAMP(3)+INTERVAL 1 MINUTE WHERE claim_id=?",
+                waiting.toString())).isOne();
+        assertThat(processor.process(campaign, 1)).isOne();
+        assertThat(count("claim_inbox_sellouts", "1=1", campaign)).isOne();
+        assertThat(admission.recoverAfterThrottle(campaign, pending)).isTrue();
+        assertThat(admission.sealed(campaign)).isTrue();
+        assertThat(admission.submit(campaign, owner)).isEqualTo(issued);
+        assertThat(admission.submit(campaign, rejected)).isEqualTo(refused);
+        assertThat(admission.submit(campaign, pending)).isEqualTo(waiting);
+        assertThat(admission.previouslyAccepted(campaign, newcomer)).isFalse();
+        assertThatThrownBy(() -> admission.submit(campaign, newcomer)).isInstanceOfSatisfying(
+                BusinessException.class, error -> assertThat(error.code()).isEqualTo(ErrorCode.OUT_OF_STOCK));
+        assertThatThrownBy(() -> admission.recoverAfterThrottle(campaign, newcomer)).isInstanceOfSatisfying(
+                BusinessException.class, error -> assertThat(error.code()).isEqualTo(ErrorCode.OUT_OF_STOCK));
+        assertThat(jdbc.update("UPDATE claim_inbox SET available_at=UTC_TIMESTAMP(3) WHERE claim_id=?",
+                waiting.toString())).isOne();
+        assertThat(processor.process(campaign, 1)).isOne();
+        assertThat(count("claim_inbox", "status='DONE'", campaign)).isEqualTo(3);
+        assertThat(count("claim_inbox_slots", "occupied=1", campaign)).isZero();
+        assertThat(count("claim_results", "rejection='OUT_OF_STOCK'", campaign)).isEqualTo(2);
+        assertThat(count("user_vouchers", "1=1", campaign)).isOne();
+    }
+
+    @Test
+    void skippedLockedUnitAndUnallocatedQuotaDoNotProveSellout(@Autowired StockUnitPool stock) {
+        long campaign = publish(3);
+        admission.submit(campaign, user());
+        assertThat(processor.process(campaign, 1)).isOne();
+        admission.submit(campaign, user());
+        assertThat(processor.process(campaign, 1)).isOne();
+        admission.submit(campaign, user());
+        assertThat(processor.process(campaign, 1)).isZero();
+        assertThat(count("claim_inbox_sellouts", "1=1", campaign)).isZero();
+        assertThat(stock.replenish(campaign, 0, UUID.randomUUID())).isOne();
+        jdbc.update("UPDATE claim_inbox SET available_at=UTC_TIMESTAMP(3) WHERE campaign_id=? AND status='PENDING'",
+                campaign);
+        transaction.executeWithoutResult(tx -> {
+            jdbc.queryForObject("SELECT unit_no FROM stock_units WHERE campaign_id=? AND is_available=1 FOR UPDATE",
+                    Long.class, campaign);
+            assertThat(processor.process(campaign, 1)).isZero();
+        });
+        assertThat(count("claim_inbox_sellouts", "1=1", campaign)).isZero();
+        await().atMost(Duration.ofSeconds(3)).until(() -> processor.process(campaign, 1) == 1);
+        assertThat(count("user_vouchers", "1=1", campaign)).isEqualTo(3);
+        admission.submit(campaign, user());
+        assertThat(processor.process(campaign, 1)).isOne();
+        assertThatThrownBy(() -> admission.submit(campaign, user())).isInstanceOfSatisfying(
+                BusinessException.class, error -> assertThat(error.code()).isEqualTo(ErrorCode.OUT_OF_STOCK));
+        assertThat(count("claim_inbox", "1=1", campaign)).isEqualTo(4);
+    }
+
+    @Test
+    void pendingMetricsIncludeDelayedRetriesAndCountOnlyCommittedDecisions(
+            @Autowired ClaimQueueMetrics sampler, @Autowired MeterRegistry metrics) {
+        var pending = metrics.get("vf.claim.channel.pending").tag("dispatch", "SQL_INBOX").gauge();
+        var oldest = metrics.get("vf.claim.channel.oldest.pending.seconds").tag("dispatch", "SQL_INBOX").gauge();
+        var committed = metrics.get("vf.claim.channel.committed").tag("dispatch", "SQL_INBOX").counter();
+        double before = committed.count();
+        long campaign = publish(2);
+        UUID claim = admission.submit(campaign, user());
+        assertThat(jdbc.update("""
+                UPDATE claim_inbox SET accepted_at=UTC_TIMESTAMP(3) - INTERVAL 5 SECOND,
+                    available_at=UTC_TIMESTAMP(3) + INTERVAL 1 MINUTE WHERE claim_id=?
+                """, claim.toString())).isOne();
+        assertThat(processor.process(campaign, 32)).isZero();
+        sampler.refresh();
+        assertThat(pending.value()).isOne();
+        assertThat(oldest.value()).isGreaterThanOrEqualTo(5);
+        assertThat(committed.count()).isEqualTo(before);
+        assertThat(jdbc.update("UPDATE claim_inbox SET available_at=UTC_TIMESTAMP(3) WHERE claim_id=?",
+                claim.toString())).isOne();
+        assertThat(processor.process(campaign, 32)).isOne();
+        assertThat(processor.process(campaign, 32)).isZero();
+        sampler.refresh();
+        assertThat(pending.value()).isZero();
+        assertThat(oldest.value()).isZero();
+        assertThat(committed.count()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void lostReceiptCanBeReadOnlyByTheOwnerWithoutSubmittingAgain(@Autowired WebApplicationContext web) throws Exception {
+        var mvc = MockMvcBuilders.webAppContextSetup(web).apply(springSecurity()).build();
+        long campaign = publish(2);
+        long owner = user();
+        var self = SecurityMockMvcRequestPostProcessors.user(new LoginPrincipal(owner, "owner", Role.USER, null));
+        var other = SecurityMockMvcRequestPostProcessors.user(new LoginPrincipal(user(), "other", Role.USER, null));
+        String path = "/api/me/claims/by-campaign/" + campaign;
+        mvc.perform(get(path).with(SecurityMockMvcRequestPostProcessors.anonymous()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/campaigns/{id}/claim", campaign).with(self)).andExpect(status().isForbidden());
+        mvc.perform(get(path).with(self))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(header().string("Cache-Control", "no-store, private"));
+        assertThat(count("claim_inbox", "1=1", campaign)).isZero();
+
+        // 在服务端已生成 202、尚未把响应体交给客户端时模拟断连。
+        var disconnected = MockMvcBuilders.webAppContextSetup(web)
+                .addFilters((request, response, chain) -> {
+                    var buffered = new ContentCachingResponseWrapper((HttpServletResponse) response);
+                    chain.doFilter(request, buffered);
+                    assertThat(buffered.getStatus()).isEqualTo(202);
+                    assertThat(buffered.getContentSize()).isPositive();
+                    assertThat(count("claim_inbox", "1=1", campaign)).isOne();
+                    throw new IOException("lost receipt");
+                })
+                .apply(springSecurity()).build();
+        assertThatThrownBy(() -> disconnected.perform(post("/api/campaigns/{id}/claim", campaign)
+                .with(self).with(SecurityMockMvcRequestPostProcessors.csrf())))
+                .isInstanceOf(IOException.class).hasMessage("lost receipt");
+        String id = ClaimCommand.idFor(campaign, owner).toString();
+        mvc.perform(get(path).with(self))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(jsonPath("$.data.claimId").value(id))
+                .andExpect(jsonPath("$.data.status").value("QUEUED"));
+        mvc.perform(get(path).with(other).param("userId", Long.toString(owner))).andExpect(status().isNotFound());
+        assertThat(processor.process(campaign, 24)).isOne();
+        mvc.perform(get(path).with(self))
+                .andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Retry-After"))
+                .andExpect(jsonPath("$.data.claimId").value(id))
+                .andExpect(jsonPath("$.data.status").value("FULFILLED"))
+                .andExpect(jsonPath("$.data.voucherId").isNotEmpty());
+        mvc.perform(get(path).with(other)).andExpect(status().isNotFound());
+        assertThat(admission.submit(campaign, owner).toString()).isEqualTo(id);
+        assertThat(count("claim_inbox", "1=1", campaign)).isOne();
+        assertThat(count("user_vouchers", "1=1", campaign)).isOne();
+    }
 
     @Test
     void committedPendingIsOwnerVisibleAndLastUnitSettlesExactlyOneVoucher() {

@@ -271,20 +271,26 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
     }
 
     @Test
-    void instanceWithoutSupplierCapabilityCompletesScanWithUnavailableEvidence() {
+    void supplierScanWaitsForCapableInstanceAndDisabledRepairStillRejectsEvidence()
+            throws Exception {
         long id = order();
         var order = store.find(id);
         properties.setEnabled(false);
-        try {
+        try (var remote = new SupplierHttp(result(order, "ACCEPTED", 1L, null))) {
             assertThat(evidence.observe(id).status()).isEqualTo("UNAVAILABLE");
             long run = reconciliationStore.create(order.campaignId());
-            var lease = reconciliationStore.claim().orElseThrow();
-            assertThat(lease.id()).isEqualTo(run);
-            reconciliationWorker.process(lease);
+            reconciliationWorker.tick();
+            assertThat(reconciliationStore.run(run).state()).isEqualTo("READY");
+            assertThat(reconciliationStore.diffs(run, 0, 20)).isEmpty();
+            assertThat(remote.calls.get()).isZero();
+            properties.setEnabled(true);
+            reconciliationWorker.tick();
             assertThat(reconciliationStore.run(run).state()).isEqualTo("COMPLETED");
             var diff = reconciliationStore.diffs(run, 0, 20).getFirst();
             assertThat(diff.diffType()).isEqualTo("AWAITING_CONFIRMATION");
-            assertThat(diff.evidence()).contains("UNAVAILABLE");
+            assertThat(diff.evidence()).contains("ACCEPTED");
+            assertThat(remote.calls.get()).isEqualTo(1);
+            properties.setEnabled(false);
             var preview = as(admin(), Role.ADMIN, () -> repairs.preview(Long.parseLong(diff.id())));
             assertThat(preview.supplierStatus()).isEqualTo("UNAVAILABLE");
             assertThat(preview.allowedOperations()).isEmpty();

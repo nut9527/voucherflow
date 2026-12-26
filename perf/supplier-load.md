@@ -2,6 +2,8 @@
 
 每轮创建一个 `DIRECT + SUPPLIER` 门店活动，为每个计划到达的请求准备独立用户。k6 收到已预留库存的订单号后释放虚拟用户。独立管理员会话持续通过 HTTP 查单，最终用两个数据库的请求号、券与供应商凭证逐笔核验。
 
+本实验的首个成功响应是已预留库存的订单。排队供应商券先经 RocketMQ 受理，再由消费者决定是否建单。两种路径从不同位置开始计时。多活动过载中的供应商请求和门店核销并行，详见[门店混合场景](queued-claim.md#p4-results)。
+
 ## 运行
 
 需要 Python 3.10+、支持 `!override` 的 Docker Compose v2、项目的两个可执行 JAR。实验使用本机已有的 MySQL 8.4、Redis 7.4.2-alpine、RocketMQ 5.3.2、Temurin 21 JRE 和 k6 0.57.0 镜像。镜像名与摘要见 [压测 Compose](supplier-load.compose.yaml) 和[基础 Compose](../compose.yaml)。

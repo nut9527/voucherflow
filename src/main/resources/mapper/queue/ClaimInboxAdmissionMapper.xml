@@ -11,8 +11,32 @@
         <foreach collection="userIds" item="user" open="(" close=")" separator=",">#{user}</foreach>
     </select>
 
+    <!-- 同一主库快照核对各活动本人的原申请及封存标记。标记行的 user_id 和 claim_id 均为空。 -->
+    <select id="receiptsAndSellouts" resultType="com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper$ReceiptRow">
+        SELECT campaign_id, user_id, claim_id FROM claim_inbox FORCE INDEX (uk_claim_inbox_campaign_user)
+        WHERE (campaign_id, user_id) IN
+        <foreach collection="owners" item="owner" open="(" close=")" separator=",">
+            (#{owner.campaignId}, #{owner.userId})
+        </foreach>
+        UNION ALL
+        SELECT campaign_id, NULL, NULL FROM claim_inbox_sellouts WHERE campaign_id IN
+        <foreach collection="campaigns" item="campaign" open="(" close=")" separator=",">#{campaign}</foreach>
+    </select>
+
+    <select id="soldOut" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM claim_inbox_sellouts WHERE campaign_id=#{campaignId})
+    </select>
+
+    <select id="sealedReceipts" resultType="com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper$Existing">
+        SELECT i.user_id, i.claim_id
+        FROM claim_inbox_sellouts s JOIN claim_inbox i ON i.campaign_id=s.campaign_id
+        WHERE s.campaign_id=#{campaignId} LIMIT #{limit}
+    </select>
+
+    <!-- 调用方已取得活动共享锁。售罄提交后，即使关闭加速也不能再扩大该活动的已受理集合。 -->
     <select id="lockFreeSlots" resultType="int">
         SELECT slot_id FROM claim_inbox_slots WHERE campaign_id = #{campaignId} AND occupied = FALSE
+        AND NOT EXISTS (SELECT 1 FROM claim_inbox_sellouts WHERE campaign_id=#{campaignId})
         ORDER BY slot_id LIMIT #{limit} FOR UPDATE SKIP LOCKED
     </select>
 

@@ -2,9 +2,11 @@ package com.example.voucherflow.queue;
 
 import java.util.List;
 
+import com.example.voucherflow.campaign.model.ClaimDispatch;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.Timer;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
@@ -24,7 +26,8 @@ public class ClaimCapacityFeedback {
     private final StringRedisTemplate redis;
     private final ClaimFeedbackProperties feedback;
     private final ClaimQueueProperties queue;
-    private final Timer commits;
+    private final Counter commits;
+    private final boolean reports;
     private final Counter redemptions;
     private final Counter slowRedemptions;
     private long previousCommits;
@@ -37,10 +40,18 @@ public class ClaimCapacityFeedback {
 
     public ClaimCapacityFeedback(StringRedisTemplate redis, ClaimFeedbackProperties feedback,
             ClaimQueueProperties queue, MeterRegistry metrics) {
+        this(redis, feedback, queue, metrics, "app");
+    }
+
+    @Autowired
+    ClaimCapacityFeedback(StringRedisTemplate redis, ClaimFeedbackProperties feedback,
+            ClaimQueueProperties queue, MeterRegistry metrics, @Value("${voucherflow.runtime.role:app}") String role) {
         this.redis = redis;
         this.feedback = feedback;
         this.queue = queue;
-        commits = metrics.timer("vf.claim.queue.decision.time");
+        // 热门 SQL 入口与 SQL Worker 不采集 Broker 反馈。旧部署的 Broker 消费者仍须上报。
+        reports = queue.consumerEnabled() || !("hot".equals(role) || "worker".equals(role));
+        commits = ClaimQueueMetrics.committed(metrics, ClaimDispatch.BROKER);
         redemptions = metrics.counter("vf.redemption.attempts");
         slowRedemptions = metrics.counter("vf.redemption.above.300ms");
         metrics.gauge("vf.claim.feedback.recommended.rate", this, f -> f.recommendation);
@@ -51,8 +62,8 @@ public class ClaimCapacityFeedback {
 
     @Scheduled(fixedDelay = 1000)
     public void sample() {
-        if (feedback.mode() == ClaimFeedbackProperties.Mode.FIXED) return;
-        long currentCommits = commits.count();
+        if (!reports || feedback.mode() == ClaimFeedbackProperties.Mode.FIXED) return;
+        long currentCommits = (long) commits.count();
         long currentSlow = (long) slowRedemptions.count();
         long currentRedemptions = (long) redemptions.count();
         try {

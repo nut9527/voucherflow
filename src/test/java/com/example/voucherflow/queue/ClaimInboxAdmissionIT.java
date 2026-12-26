@@ -17,13 +17,17 @@ import com.example.voucherflow.identity.model.Role;
 import com.example.voucherflow.protection.AdmissionException;
 import com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper;
 import com.example.voucherflow.support.MySqlIntegrationTest;
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +52,77 @@ class ClaimInboxAdmissionIT extends MySqlIntegrationTest {
     @Autowired private TransactionTemplate tx;
     @Autowired private ClaimQueueProperties config;
     @Autowired private Clock clock;
+    @Autowired private MeterRegistry metrics;
+
+    @Test
+    void integratedAdmissionOnlyIssuesReceiptsForTheTwoAvailableSlots() throws Exception {
+        long campaign = publish();
+        var users = new ArrayList<Long>();
+        for (int i = 0; i < 33; i++) users.add(user());
+        var peer = new ClaimInboxAdmission(inbox, campaignRows, policy, tx.getTransactionManager(), config, clock,
+                new SimpleMeterRegistry(), true, 32, 5, true, true);
+        try (var clients = Executors.newVirtualThreadPerTaskExecutor()) {
+            var start = new CountDownLatch(1);
+            var receipts = new ArrayList<Future<UUID>>();
+            for (long owner : users) {
+                receipts.add(clients.submit(() -> {
+                    start.await();
+                    try {
+                        return peer.submit(campaign, owner);
+                    } catch (AdmissionException limit) {
+                        assertThat(limit.scope()).isEqualTo("slots_unavailable");
+                        return null;
+                    }
+                }));
+            }
+            start.countDown();
+            var accepted = new ArrayList<Long>();
+            for (int index = 0; index < users.size(); index++) {
+                UUID receipt = receipts.get(index).get(5, TimeUnit.SECONDS);
+                if (receipt == null) continue;
+                long owner = users.get(index);
+                assertThat(receipt).isEqualTo(ClaimCommand.idFor(campaign, owner));
+                accepted.add(owner);
+            }
+            assertThat(accepted).hasSize(2);
+            for (long owner : accepted) {
+                assertThat(peer.submit(campaign, owner)).isEqualTo(ClaimCommand.idFor(campaign, owner));
+            }
+            assertThat(inbox.existing(campaign, users)).extracting(ClaimInboxAdmissionMapper.Existing::userId)
+                    .containsExactlyInAnyOrderElementsOf(accepted);
+            assertThat(occupied(campaign)).isEqualTo(2);
+        } finally {
+            peer.stop();
+        }
+    }
+
+    @Test
+    void batchedRecoverySeesOnlyCommittedReceiptsAndReplaysWithoutTakingAnotherSlot() {
+        long campaign = publish();
+        long owner = user();
+        long other = user();
+        var id = ClaimCommand.idFor(campaign, owner);
+        var peer = new ClaimInboxAdmission(inbox, campaignRows, policy, tx, config, clock,
+                new SimpleMeterRegistry(), true, 16, 5, true);
+        try {
+            tx.executeWithoutResult(status -> {
+                var slots = inbox.lockFreeSlots(campaign, 1);
+                assertThat(inbox.occupySlots(campaign, slots)).isOne();
+                var row = new ClaimInboxAdmissionMapper.Admission(owner, id.toString(), slots.getFirst());
+                assertThat(inbox.insert(campaign, List.of(row))).isOne();
+                // The separate lookup must not see an uncommitted insert on the caller's connection.
+                assertThat(peer.previouslyAccepted(campaign, owner)).isFalse();
+            });
+            assertThat(peer.previouslyAccepted(campaign, owner)).isTrue();
+            assertThat(peer.previouslyAccepted(campaign, other)).isFalse();
+            assertThat(peer.previouslyAccepted(campaign + 1, owner)).isFalse();
+            assertThat(peer.submit(campaign, owner)).isEqualTo(id);
+            assertThat(count("SELECT COUNT(*) FROM claim_inbox WHERE campaign_id=?", campaign)).isOne();
+            assertThat(occupied(campaign)).isOne();
+        } finally {
+            peer.stop();
+        }
+    }
 
     @Test
     void racingIngressReplicasReuseOneDurableRowAndOneSlot() throws Exception {
@@ -77,6 +152,8 @@ class ClaimInboxAdmissionIT extends MySqlIntegrationTest {
 
     @Test
     void skipsLockedCapacityAndReplaysExistingReceiptsEvenAfterTheCampaignCloses() throws Exception {
+        var rejected = metrics.get("vf.claim.inbox.admission.rejected").tag("reason", "slots_unavailable").counter();
+        double before = rejected.count();
         long campaign = publish();
         long firstUser = user();
         long secondUser = user();
@@ -101,6 +178,7 @@ class ClaimInboxAdmissionIT extends MySqlIntegrationTest {
                         .isEqualTo(2);
                 assertThatThrownBy(() -> admission.submit(campaign, secondUser)).isInstanceOfSatisfying(AdmissionException.class,
                         error -> assertThat(error.status()).isEqualTo(429));
+                assertThat(rejected.count()).isEqualTo(before + 1);
             } finally {
                 release.countDown();
             }
@@ -114,6 +192,7 @@ class ClaimInboxAdmissionIT extends MySqlIntegrationTest {
         assertThatThrownBy(() -> admission.submit(campaign, thirdUser)).isInstanceOfSatisfying(BusinessException.class,
                 error -> assertThat(error.code()).isEqualTo(ErrorCode.CAMPAIGN_DISABLED));
         assertThat(occupied(campaign)).isEqualTo(2);
+        assertThat(rejected.count()).isEqualTo(before + 1);
     }
 
     private long publish() {

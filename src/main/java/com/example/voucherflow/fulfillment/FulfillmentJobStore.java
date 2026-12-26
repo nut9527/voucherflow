@@ -24,12 +24,22 @@ public class FulfillmentJobStore {
         this.properties = properties;
     }
 
-    List<SupplierStore.Order> lockDue(int limit) {
+    List<SupplierStore.Order> lockDue(int limit, boolean firstIssuesOnly) {
+        // 重试占满时跳过队首积压，给首次发放保留领取机会。最终资格仍在订单锁内确认。
+        String filter =
+                firstIssuesOnly
+                        ? """
+                          AND attempt_count=0 AND next_action='ISSUE' AND manual_query_credits=0
+                          AND idempotency_deadline_at>UTC_TIMESTAMP(3) AND expires_at>UTC_TIMESTAMP(3)
+                          AND last_result_version IS NULL
+                          """
+                        : "";
         return jdbc.query(
                 """
-                                                SELECT * FROM fulfillment_orders WHERE job_state='READY' AND next_run_at<=UTC_TIMESTAMP(3)
-                                                ORDER BY next_run_at,id LIMIT ? FOR UPDATE SKIP LOCKED
-                                                """,
+                SELECT * FROM fulfillment_orders WHERE job_state='READY' AND next_run_at<=UTC_TIMESTAMP(3)
+                """
+                        + filter
+                        + " ORDER BY next_run_at,id LIMIT ? FOR UPDATE SKIP LOCKED",
                 SupplierStore::order,
                 limit);
     }

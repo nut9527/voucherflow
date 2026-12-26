@@ -56,7 +56,8 @@ class SupplierAdmissionTest {
                         tx,
                         fulfillment,
                         mock(SupplierStore.class),
-                        new com.example.voucherflow.protection.DirectClaimConcurrency(false, 1),
+                        new com.example.voucherflow.protection.DirectClaimConcurrency(
+                                false, 1, 0, new io.micrometer.core.instrument.simple.SimpleMeterRegistry()),
                         mock(com.example.voucherflow.inventory.StockUnitPool.class));
 
         @BeforeEach

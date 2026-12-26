@@ -17,16 +17,29 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 import java.util.regex.Pattern;
 
+import vfload.BatchIngressLogs;
+import vfload.DispatchProbe;
+import vfload.HotListenerProbe;
+import vfload.InboxTimingProbe;
+import vfload.IsolatedSessionRedis;
+import vfload.SessionCommandProbe;
 import vfload.WorkerTimingProbe;
 import vfload.LeaseTiming;
 
-/** Installs the test-only listener into an external worker and aligns successful commits with API receipts. */
+/** Installs test-only probes into external JVMs and aligns successful worker commits with API receipts. */
 record QueuedWorkerDiagnostics(Path probeJar) implements AutoCloseable {
     static QueuedWorkerDiagnostics prepare(Path directory) throws IOException {
         var jar = Files.createTempFile(directory, "worker-timing-", ".jar");
         try (var out = new JarOutputStream(Files.newOutputStream(jar))) {
             addClass(out, WorkerTimingProbe.class);
+            addClass(out, InboxTimingProbe.class);
+            addClass(out, BatchIngressLogs.class);
+            addClass(out, DispatchProbe.class);
+            addClass(out, IsolatedSessionRedis.class);
+            addClass(out, SessionCommandProbe.class);
+            addClass(out, HotListenerProbe.class);
             addClass(out, LeaseTiming.class);
+            addClass(out, vfload.GatewayHttpPeer.class);
         } catch (IOException | RuntimeException e) {
             Files.deleteIfExists(jar);
             throw e;
@@ -46,14 +59,22 @@ record QueuedWorkerDiagnostics(Path probeJar) implements AutoCloseable {
     }
 
     void enable(ProcessBuilder worker, Path workerJar) {
-        var command = worker.command();
+        install(worker, workerJar, WorkerTimingProbe.class);
+        worker.command().add("--logging.pattern.level=%5p %X{vfWorkerTiming}");
+    }
+
+    void enableInbox(ProcessBuilder api, Path jar) {
+        install(api, jar, InboxTimingProbe.class);
+    }
+
+    private void install(ProcessBuilder peer, Path jar, Class<?> source) {
+        var command = peer.command();
         int position = command.indexOf("-jar");
         command.subList(position, position + 2).clear();
         command.addAll(position, List.of("-Dvf.load.connectionAttribution=" + QueuedClaimLoadCheck.CONNECTION_ATTRIBUTION,
-                "-Dloader.path=" + probeJar.toAbsolutePath(), "-cp", workerJar.toString(),
+                "-Dloader.path=" + probeJar.toAbsolutePath(), "-cp", jar.toString(),
                 "org.springframework.boot.loader.launch.PropertiesLauncher"));
-        command.add("--spring.main.sources=" + WorkerTimingProbe.class.getName());
-        command.add("--logging.pattern.level=%5p %X{vfWorkerTiming}");
+        command.add("--spring.main.sources=" + source.getName());
     }
 
     @Override
@@ -75,6 +96,13 @@ record QueuedWorkerDiagnostics(Path probeJar) implements AutoCloseable {
     static List<Map<String, Object>> timeline(List<Path> logs, long campaign, long startMs,
             List<QueuedClaimLoadCheck.Sample> hot, Map<Long, Long> polls, Set<Long> expectedUsers,
             int poolSize) throws IOException {
+        return timeline(logs, campaign, startMs, hot, polls, expectedUsers, poolSize, new HashMap<>());
+    }
+
+    static List<Map<String, Object>> timeline(List<Path> logs, long campaign, long startMs,
+            List<QueuedClaimLoadCheck.Sample> hot, Map<Long, Long> polls, Set<Long> expectedUsers,
+            int poolSize, Map<Long, CommitBoundaryDiagnostics.CommitWindow> windows) throws IOException {
+        var commitWindow = Pattern.compile("VF_COMMIT_US (\\d+) (\\d+)");
         var buckets = new TreeMap<Long, Bucket>();
         for (var sample : hot) {
             buckets.computeIfAbsent((sample.plannedMs() - startMs) / 1000, k -> new Bucket()).planned++;
@@ -109,6 +137,9 @@ record QueuedWorkerDiagnostics(Path probeJar) implements AutoCloseable {
                         throw new IllegalStateException("Duplicate worker timing for campaign " + campaign
                                 + ", user " + user + " in " + log.getFileName());
                     long epochMs = Long.parseLong(match.group(9));
+                    var window = commitWindow.matcher(line);
+                    if (window.find()) windows.put(user, new CommitBoundaryDiagnostics.CommitWindow(
+                            Long.parseLong(window.group(1)), Long.parseLong(window.group(2))));
                     var bucket = buckets.computeIfAbsent((epochMs - startMs) / 1000, k -> new Bucket());
                     bucket.decisions++;
                     long transaction = Long.parseLong(match.group(7));

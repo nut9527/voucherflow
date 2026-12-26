@@ -1,0 +1,79 @@
+# P2 only. Split the six connections and six processor hints used by the P1 hot API.
+services:
+  app:
+    environment:
+      VOUCHERFLOW_RECOVERY_ENABLED: "true"
+      VOUCHERFLOW_RECOVERY_CONCURRENCY: "1"
+      VOUCHERFLOW_RECOVERY_QUEUE: "16"
+  claim-hot-api:
+    networks: !override
+      default: {}
+    environment:
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "4"
+      JAVA_TOOL_OPTIONS: "-XX:ActiveProcessorCount=4 -Xms512m -XX:CompileThresholdScaling=0.025 -Dmq.consoleAppender.enabled=true -Drocketmq.log.level=warn"
+      VF_CLAIM_RESULT_VOUCHER_BATCH_SIZE: "1"
+      VF_CLAIM_RESULT_WAIT_SUBSCRIBE_ENABLED: "false"
+  claim-result-api:
+    extends:
+      file: deploy/compose.container.yaml
+      service: app
+    build: !reset null
+    image: ${VF_BENCH_IMAGE:?}
+    ports: !override ["127.0.0.1::8080"]
+    networks:
+      default:
+        aliases: [claim-reads]
+    depends_on: !reset {}
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '^HTTP/1.1 200 ' <&3"]
+      interval: 5s
+      timeout: 3s
+      start_period: 60s
+      retries: 12
+    environment:
+      SPRING_APPLICATION_JSON: >-
+        {"spring.datasource.hikari.data-source-properties":{
+        "useLocalSessionState":"true","cachePrepStmts":"true",
+        "prepStmtCacheSize":"256","prepStmtCacheSqlLimit":"4096"}}
+      VF_SESSION_STORE: redis
+      VOUCHERFLOW_REDISSESSIONATOMICTOUCH: "true"
+      VOUCHERFLOW_REDISSESSIONREQUESTREUSE: "true"
+      SPRING_THREADS_VIRTUAL_ENABLED: "true"
+      SERVER_TOMCAT_KEEPALIVETIMEOUT: 90s
+      SERVER_TOMCAT_MAXKEEPALIVEREQUESTS: "10000"
+      VOUCHERFLOW_METRICS_ENABLED: "false"
+      VOUCHERFLOW_RECONCILIATION_WORKERENABLED: "false"
+      VOUCHERFLOW_FULFILLMENT_WORKERENABLED: "false"
+      VF_SUPPLIER_ENABLED: "false"
+      VF_WRITE_ISOLATION_ENABLED: "false"
+      VF_CLAIM_CONSUMER_ENABLED: "false"
+      VF_CLAIM_PRODUCER_ENABLED: "false"
+      VF_CLAIM_RESULT_WAIT_ENABLED: "true"
+      VOUCHERFLOW_MESSAGING_RESULTREADYINLINE: "true"
+      VF_CLAIM_STATUS_CACHE_ENABLED: "true"
+      VF_CLAIM_RESULT_VOUCHER_BATCH_SIZE: "32"
+      VF_INTEGRATED_CLAIM_FLOW: "true"
+      VF_ISSUE_VALUES: "true"
+      VF_LOCAL_BUCKETS: "16"
+      VF_LOCAL_SINGLE_LEDGER: "true"
+      VF_DB_HOST: claim-mysql
+      VF_DB_NAME: voucherflow_test
+      VF_DB_USER: vf_test
+      VF_REDIS_HOST: claim-redis
+      VF_MQ_ENDPOINTS: ${VF_BENCH_MQ:?}
+      VOUCHERFLOW_RUNTIME_ROLE: result
+      VOUCHERFLOW_HOTCLAIMCONCURRENCY: "0"
+      VF_CLAIM_INBOX_PRODUCER_ENABLED: "false"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "2"
+      JAVA_TOOL_OPTIONS: "-XX:ActiveProcessorCount=2 -Djdk.virtualThreadScheduler.parallelism=8 -Xms256m -XX:CompileThresholdScaling=0.025 -Dmq.consoleAppender.enabled=true -Drocketmq.log.level=warn"
+      JDK_JAVA_OPTIONS: >-
+        -Dvoucherflow.load.verify-flow=true -Dvoucherflow.load.resource-sampling=true
+        -Dvoucherflow.load.peer-clock=true
+      VF_CLAIM_STATUS_DB_CONCURRENCY: "2"
+      VF_CLAIM_RESULT_WAIT_MAX_CONCURRENT: "192"
+      VF_CLAIM_RESULT_WAIT_READ_THREADS: "8"
+      VF_CLAIM_RESULT_WAIT_READ_QUEUE: "192"
+      VF_CLAIM_RESULT_WAIT_SUBSCRIBE_ENABLED: "true"
+  gateway:
+    volumes:
+      - ./deploy/gateway/lookup-recovery.inc:/etc/nginx/lookup.inc:ro

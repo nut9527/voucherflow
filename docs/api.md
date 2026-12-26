@@ -67,12 +67,26 @@
 | `endAt` | UTC Instant | 必填，领取结束，不包含此时刻 |
 | `redeemEndAt` | UTC Instant | 必填，核销截止，不包含此时刻 |
 | `claimMode` | string | 可选，`DIRECT`（默认）或 `QUEUED`，发布后固定 |
-| `claimEngineVersion` | integer | 创建时默认 `1`。`2` 启用库存单元引擎，仅适用于排队本地券活动。发布后固定 |
-| `claimDispatch` | string | 创建时默认 `BROKER`。`SQL_INBOX` 仅适用于 `QUEUED`、`LOCAL` 且 `claimEngineVersion=2` 的活动。编辑草稿时省略可保留现有值，发布后固定 |
+| `claimEngineVersion` | integer | 可选，`1` 为计数桶，`2` 为库存单元池。仅排队本地券可用 `2` |
+| `claimDispatch` | string | 可选，`BROKER` 或 `SQL_INBOX`。`SQL_INBOX` 要求 `QUEUED`、`LOCAL` 和引擎 `2` |
 | `fulfillmentMode` | string | `LOCAL` 或 `SUPPLIER` |
 | `supplierId`、`productCode`、`contractVersion` | string / null | `LOCAL` 必须为空；`SUPPLIER` 必须完整配置 |
 
 窗口满足 `startAt < endAt <= redeemEndAt`。`SUPPLIER` 发布需要启用供应商能力，并匹配服务端登记的供应商与协议。模拟器对应 `supplierId=simulator`、`contractVersion=v1`，商品代码由活动指定。
+
+使用 `start.cmd` 默认部署时，**新建排队本地券默认走 SQL 持久待办**（`VF_CLAIM_SQL_DEFAULT=true`）。直接运行应用且未配置该开关、将它设为 `false` 或使用 `start.cmd -Legacy` 时，默认走计数桶和 Broker。直领及供应商履约不受该开关影响。
+
+下表假设创建请求已指定 `"claimMode":"QUEUED"` 和 `"fulfillmentMode":"LOCAL"`。旧客户端若要固定走原通道，可显式传入 `{"claimEngineVersion":1,"claimDispatch":"BROKER"}`。
+
+| 请求中的路由字段 | 开关开启 | 开关关闭 |
+| --- | --- | --- |
+| 两个字段都省略 | `2` + `SQL_INBOX` | `1` + `BROKER` |
+| 仅传 `{"claimEngineVersion":1}` 或 `{"claimDispatch":"BROKER"}` | `1` + `BROKER` | `1` + `BROKER` |
+| 仅传 `{"claimEngineVersion":2}` | `2` + `BROKER` | `2` + `BROKER` |
+| `{"claimEngineVersion":2,"claimDispatch":"SQL_INBOX"}` | `2` + `SQL_INBOX` | `2` + `SQL_INBOX` |
+| 显式传 `SQL_INBOX`，引擎省略或为 `1` | `400 VALIDATION_ERROR` | `400 VALIDATION_ERROR` |
+
+切换开关只影响新建活动。编辑排队本地券草稿时省略两个字段会保留原路由。发布后引擎与派发方式固定，可在活动详情中核对。已发布的 SQL 活动在回退后继续通过 SQL 待办处理。
 
 公开列表支持可选正整数查询参数 `storeId`，按门店筛选后再按游标分页。列表项包含 `id`、`name`、`storeId`、`totalStock`、`status`、`phase`、`startAt`、`endAt`。详情增加 `description`、`redeemEndAt`、`claimMode`、`claimEngineVersion`、`claimDispatch`、`fulfillmentMode`、`redeemableItem`、`usageRules`。发布后门店、商品和规则均冻结。`phase` 为 `NOT_STARTED`、`CLAIMABLE`、`ENDED` 或 `DISABLED`。
 
@@ -82,9 +96,20 @@
 
 ## 领取与查询
 
+默认部署对 SQL 全局预算只做观察。切换到 [`enforce`](operations.md#sql-全局容量与售罄) 后，两个入口共享新申请额度。按活动找回、查询结果和等待取券不扣新申请额度。
+
 `POST /api/campaigns/{id}/claim` 由 USER 携带会话和 CSRF token 调用，无请求体。服务端从会话读取用户身份。
 
-启用领取限流时，同一用户在同一活动先受固定窗口限制。通过后，`DIRECT` 检查该活动的固定窗口余额，`QUEUED` 从该活动的令牌桶取一个令牌。Broker 路径随后检查全局积压和本活动的份额、等待时间。SQL 待办路径检查有界受理队列和本活动在 MySQL 中的可用名额。新申请触发额度限制时返回 `429 RATE_LIMITED`，客户端按 `Retry-After` 的秒数等待后再提交。已受理的顾客仍可查询原领取编号。[部署额度](operations.md#启停与环境)
+开启领取限流后，同一用户在同一活动先受固定窗口限制。直领再检查活动固定窗口，排队再检查活动令牌桶。Broker 另有积压、活动份额和队龄保护。SQL 路径还受[全局预算、入口队列与持久名额](operations.md#sql-全局容量与售罄)限制。
+
+| 排队本地券的 SQL 申请结果 | 客户端处理 |
+| --- | --- |
+| `202`，包括重复申请找回原领取号 | 保存领取号、票据与回执内的相对查询地址。受理不保证有库存，以最终决定为准 |
+| `429 RATE_LIMITED` | 本次申请被限流。已有回执时继续查询原号。需要重新申请时按 `Retry-After` 等待 |
+| `409 OUT_OF_STOCK` | 主库已确认售罄，停止新申请。此前已受理的用户仍可查询自己的最终决定 |
+| `503 RESULT_UNKNOWN`、连接中断或响应不完整 | 用原账号按活动查询。暂时未查到时按提示复查，避免把未确认的结果当成明确拒绝 |
+
+SQL 准入拒绝后，服务会先尝试找回本人的原回执。同进程若有相同申请正在写入，重试可短暂等待该事务完成。跨进程以主库已提交记录为准。已受理用户可能最终得到 `REJECTED`，与首次申请被直接拒绝分开统计。
 
 | 领取方式 | HTTP | data |
 | --- | --- | --- |
@@ -96,9 +121,11 @@
 
 排队入口按用户与活动确定 `claimId`。轮询客户端收到 `202` 后，按 `Retry-After` 等待，再用原会话查询，将 `data.ticket` 放入请求头。默认首次等待 1 秒。Broker 路径启用 `VF_CLAIM_INITIAL_POLL_BACKOFF=true` 后，新确认的申请按队列位置提示 1–3 秒，无法取得位置或重放受理回执时提示 1 秒。后续状态为 `QUEUED` 时，Broker 路径可按 1–5 秒动态提示，SQL 路径提示 1 秒。开启状态缓存时，组件按当前用户和领取编号读取 Redis，缓存失效后合并同一领取的回源查询。已提交终态缓存 10 分钟，排队及供应商处理中状态最多缓存 2 秒。`PROCESSING` 可转查订单，收到 `FULFILLED`、`REJECTED` 或 `FAILED` 即结束轮询。
 
-启用库存单元引擎的管理 API 可在排队本地活动草稿上设置 `claimEngineVersion` 为 `2`。省略时使用版本 `1`。发放引擎在发布后固定，版本 `2` 的顾客继续使用相同的领取回执、票据和核销接口。[启用与回退步骤](operations.md#库存单元引擎试运行)
+默认部署使用同域入口 8080。发布后通道为 `SQL_INBOX` 的申请与按活动找回回执会自动转给热门 API。直领和计数桶 Broker 活动由普通 API 处理。现有 SQL 客户端仍可直连 8082。两个入口共享 Redis 会话。使用引擎 `2` 的 Broker 活动须按[库存单元引擎部署步骤](operations.md#库存单元引擎试运行)配置专用生产者和消费者。
 
-`SQL_INBOX` 活动在发布时分配持久待办名额。受理事务一次写入占用名额和待办，提交后才返回 202。相同用户重复申请沿用同一领取编号。停用活动后，Worker 继续为已受理的待办写入决定。试点部署需分别开启 SQL 入口和 Worker。[试点开关与回退](operations.md#sql-持久待办试运行)
+**按回执取券。** 网关分流的 SQL 202 响应增加 `data.statusUrl`，例如 `/hot/api/me/claims/{claimId}`。启用等待时，`data.resultWaitUrl` 使用同一前缀。客户端在原站点按返回地址发起 GET，保留会话和 `X-Claim-Ticket`，按需附加 `?includeVoucher=true`。旧回执没有 `statusUrl` 时继续使用下方原地址。网关故障响应或申请结果不明时先按活动找回，遵守 `Retry-After`，不要自动重发申请。
+
+`SQL_INBOX` 活动在发布时分配持久待办名额。受理事务一次写入占用名额和待办，提交后才返回 202。相同用户重复申请沿用同一领取编号。停用活动后，Worker 继续为已受理的待办写入决定。[SQL 入口、Worker 与回退](operations.md#sql-持久待办试运行)
 
 ```http
 GET /api/me/claims/{claimId}
@@ -114,7 +141,11 @@ X-Claim-Ticket: <ticket>
 | `FAILED` | 供应商明确拒绝，返回 `orderId`，预留库存已释放。 |
 | `REJECTED` | 申请未建单，`reason` 返回业务原因，例如 `OUT_OF_STOCK`、`CAMPAIGN_ENDED`。 |
 
-排队决定以 Worker 取得库存时的活动状态和时间窗口为准。若排队期间活动结束或停用，申请可进入 `REJECTED`。如果响应丢失或返回 `503 RESULT_UNKNOWN`，可以用原会话请求 `GET /api/me/claims/by-campaign/{campaignId}`，无需票据。该地址可查本人的已提交决定，也可查到已受理的 SQL 待办并返回 `QUEUED`。查询返回 404 后可用原会话重试同一活动，数据库按活动与用户去重。
+排队决定以 Worker 取得库存时的活动状态和时间窗口为准。若排队期间活动结束或停用，申请可进入 `REJECTED`。
+
+首次申请遇到 HTTP 500、`503 RESULT_UNKNOWN`、响应丢失或正文不完整时，先用原账号请求 `GET /api/me/claims/by-campaign/{campaignId}?includeVoucher=true`，无需领取编号和票据。会话失效返回 401 时，重新登录原账号后再查。接口只读本人已提交的决定或已受理的 SQL 待办，禁止缓存。返回 `FULFILLED` 时可直接取 `data.voucher`，省略 `includeVoucher` 时仍只返回领取结果。
+
+返回 `QUEUED` 或 `404 NOT_FOUND` 时按 `Retry-After` 提示稍后再查。404 表示此时尚未查到，原申请仍可能提交。查询不会补发。需要重新申请时使用同一账号和活动，并携带当前会话的 CSRF 令牌，数据库按活动与用户去重。
 
 启用 `VF_CLAIM_RESULT_WAIT_ENABLED=true` 的入口 API 在 `202` 回执中提供 `data.resultWaitUrl`。客户端可立即使用原会话和 `X-Claim-Ticket` 请求 `GET /api/me/claims/{claimId}/wait`，服务端异步等待最多 1.5 秒。收到 `QUEUED` 或 `PROCESSING` 时，按这次响应的 `Retry-After` 继续查询同一笔。等待 API 和处理该活动的 Worker 同时开启此配置时，Worker 可在提交后通知等待者。收到 `FULFILLED` 后可调用本人单券详情取核销码。
 

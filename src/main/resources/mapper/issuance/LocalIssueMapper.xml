@@ -5,6 +5,47 @@
         o.campaign_id=#{campaign.id} AND o.user_id IN
         <foreach collection="users" item="id" open="(" separator="," close=")">#{id}</foreach>
     </sql>
+    <!-- 查询结果自带用户与外键，不依赖批量自增 ID 连续或返回顺序。 -->
+    <select id="issuedOrders" resultType="com.example.voucherflow.issuance.mapper.LocalIssueMapper$IssuedOrder">
+        SELECT o.id,o.user_id,o.stock_bucket AS bucket
+        FROM fulfillment_orders o FORCE INDEX (uk_order_campaign_user)
+        WHERE <include refid="selectedOrders"/>
+    </select>
+    <insert id="writeLedger">
+        INSERT INTO stock_ledger(order_id,campaign_id,stock_bucket,entry_type,delta_available,delta_reserved,delta_issued)
+        VALUES
+        <foreach collection="orders" item="o" separator=",">
+            <choose>
+                <when test="campaign.localLedgerVersion == 2">
+                    (#{o.id},#{campaign.id},#{o.bucket},'LOCAL_ISSUE',-1,0,1)
+                </when>
+                <otherwise>
+                    (#{o.id},#{campaign.id},NULL,'RESERVE',-1,1,0),
+                    (#{o.id},#{campaign.id},NULL,'CONFIRM',0,-1,1)
+                </otherwise>
+            </choose>
+        </foreach>
+    </insert>
+    <sql id="voucherValues">
+        INSERT INTO user_vouchers(order_id,campaign_id,user_id,status,issued_at,expires_at,store_id,redemption_code)
+        VALUES
+        <foreach collection="orders" item="o" separator=",">
+            (#{o.id},#{campaign.id},#{o.userId},'UNUSED',UTC_TIMESTAMP(3),#{campaign.redeemEndAt},#{campaign.storeId},
+             <choose><when test="campaign.storeId != null">LOWER(HEX(RANDOM_BYTES(16)))</when><otherwise>NULL</otherwise></choose>)
+        </foreach>
+    </sql>
+    <insert id="writeVouchers"><include refid="voucherValues"/></insert>
+    <insert id="writeSingleVoucher" useGeneratedKeys="true" keyProperty="voucher.id"><include refid="voucherValues"/></insert>
+    <select id="issuedVouchers" resultType="com.example.voucherflow.issuance.mapper.LocalIssueMapper$IssuedVoucher">
+        SELECT id,order_id,user_id FROM user_vouchers FORCE INDEX (uk_voucher_order)
+        WHERE order_id IN <foreach collection="orders" item="o" open="(" separator="," close=")">#{o.id}</foreach>
+    </select>
+    <insert id="writeNotifications">
+        INSERT INTO notifications(user_id,order_id,voucher_id,channel,content) VALUES
+        <foreach collection="vouchers" item="v" separator=",">
+            (#{v.userId},#{v.orderId},#{v.id},'IN_APP',#{content})
+        </foreach>
+    </insert>
     <insert id="insertLedger">
         INSERT INTO stock_ledger(order_id,campaign_id,stock_bucket,entry_type,delta_available,delta_reserved,delta_issued)
         <choose>

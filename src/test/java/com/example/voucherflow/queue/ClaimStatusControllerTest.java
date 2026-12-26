@@ -55,7 +55,7 @@ class ClaimStatusControllerTest {
         var metrics = new SimpleMeterRegistry();
         var cache = new ClaimStatusCache(redis, null, metrics, false, 4);
         controller = new ClaimStatusController(user, decisions, tickets, new ClaimPollDelay(redis, config, true, false),
-                cache, new ClaimResultDetails(cache, vouchers, metrics, 1));
+                cache, new ClaimResultDetails(cache, vouchers, metrics, 1), Optional.empty());
     }
 
     @Test
@@ -116,6 +116,9 @@ class ClaimStatusControllerTest {
                 "UNUSED", null, null, null, "4", "shop", "item", "rules", "code"));
 
         assertThatThrownBy(() -> controller.get(claim, null, true))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        ex -> assertThat(ex.code()).isEqualTo(ErrorCode.NOT_FOUND));
+        assertThatThrownBy(() -> controller.byCampaign(31, true))
                 .isInstanceOfSatisfying(BusinessException.class,
                         ex -> assertThat(ex.code()).isEqualTo(ErrorCode.NOT_FOUND));
     }

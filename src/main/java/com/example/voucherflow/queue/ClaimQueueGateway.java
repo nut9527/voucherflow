@@ -113,6 +113,10 @@ public class ClaimQueueGateway {
 
     private Submission receipt(UUID id, long userId, int retryAfter) {
         String waitUrl = resultWaitEnabled ? ClaimResultController.PATH.replace("{claimId}", id.toString()) : null;
-        return new Submission(new Receipt(id.toString(), "QUEUED", tickets.sign(id, userId), waitUrl), retryAfter);
+        var timing = ClaimIngressTiming.receipt();
+        long start = timing != null ? System.nanoTime() : 0;
+        String ticket = tickets.sign(id, userId);
+        if (timing != null) timing.signed(System.nanoTime() - start);
+        return new Submission(new Receipt(id.toString(), "QUEUED", ticket, waitUrl), retryAfter);
     }
 }

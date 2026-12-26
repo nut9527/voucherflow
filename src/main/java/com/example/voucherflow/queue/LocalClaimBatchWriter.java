@@ -11,12 +11,14 @@ import com.example.voucherflow.inventory.StockUnitPool;
 import com.example.voucherflow.issuance.LocalIssueWriter;
 import com.example.voucherflow.queue.mapper.LocalClaimBatchMapper;
 import com.example.voucherflow.queue.mapper.LocalClaimBatchMapper.Allocation;
+import com.example.voucherflow.queue.mapper.LocalClaimBatchMapper.Issued;
 import com.example.voucherflow.queue.mapper.LocalClaimBatchMapper.Key;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 
@@ -95,10 +97,22 @@ final class LocalClaimBatchWriter {
         if (count == 0) return 0;
 
         var keys = keys(commands.subList(0, count));
-        requireRows(batch.insertClaims(campaign.getId(), keys), count);
         var orders = new ArrayList<Allocation>(count);
         var assignments = new ArrayList<StockUnitPool.Assignment>(count);
         allocateUnits(keys, units, orders, assignments);
+        if (localIssues.usesValues()) {
+            // 锁住的待办已独占活动和用户，直接写完整决定。任一步失败都回滚库存和发券。
+            long id = campaign.getId();
+            requireRows(batch.insertOrders(campaign, orders), count);
+            stockUnits.consume(campaign, assignments);
+            var claims = keys.stream().collect(Collectors.toMap(Key::userId, Key::claimId));
+            var issued = localIssues.issueInbox(campaign, keys.stream().map(Key::userId).toList());
+            var decisions = issued.stream()
+                    .map(o -> new Issued(claims.get(o.userId()), o.userId(), o.id())).toList();
+            requireRows(batch.insertDecisions(id, decisions), count);
+            return count;
+        }
+        requireRows(batch.insertClaims(campaign.getId(), keys), count);
         if (!writeOrders(campaign, keys, orders, assignments)) {
             throw new IllegalStateException("SQL claim already has an order before completion");
         }

@@ -35,6 +35,9 @@ function Test-QueueClockEvidence {
 function Get-QueueMilestoneFailures {
     param($Result, [int]$BurstRate, [int]$BurstSeconds, [int]$MixedSeconds, [switch]$UnitPool, [string]$ResultProtocol)
 
+    if ($null -ne $Result.warmup -and ($Result.warmup.count -eq 0 -or $Result.warmup.overlap -eq $true)) {
+        '零预热和重叠预热仅用于诊断'
+    }
     $expected = $BurstRate * $BurstSeconds
     if ($Result.scenario -notin @('burst', 'mixed')) {
         if ($Result.targetMet -ne $true -or $Result.consistent -ne $true) { '业务数据一致性或服务时延未达标' }
@@ -69,6 +72,9 @@ function Get-QueueMilestoneFailures {
         if ($Result.$field -ne 0) { "$field=$($Result.$field)，应为 0" }
     }
     if ($Result.claimDispatch -eq 'SQL_INBOX') {
+        if ($Result.environment.issueValues -and $Result.localIssueAudit.complete -ne $true) {
+            '批量发券缺少通过的热门与门店逐单对账'
+        }
         $audit = $Result.inboxAudit
         if ($audit.rows -ne $expected -or $audit.pending -ne 0 -or $audit.occupied -ne 0 -or
                 $audit.missingDecision -ne 0) {
@@ -158,8 +164,8 @@ function Get-Queue600ProfileFailures {
     }
     if ($Result.feedbackMode -ne 'enforce') { '600/s 验收须启用反馈准入' }
     $warmup = $Result.warmup
-    if ($warmup.count -ne 200 -or $null -eq $warmup.rate -or $warmup.rate -le 0) {
-        '每次独立启动须在另一个活动预热 200 笔，并记录预热速率'
+    if ($warmup.count -ne 200 -or $warmup.overlap -eq $true -or $null -eq $warmup.rate -or $warmup.rate -le 0) {
+        '每次独立启动须在另一个活动常规预热 200 笔，并记录预热速率'
     }
     if (($warmup.resultsEnabled -eq $true) -ne $WarmupResults.IsPresent) {
         '结果预热开关与本轮配置不一致'
@@ -205,6 +211,29 @@ function Get-Queue600SeriesFailures {
         }
     }
     if ($Rows.Count -ne $Rounds * $Durations.Count) { '混合报告总轮数与独立启动计划不一致' }
+    if ($Rows | Where-Object { $_.warmup.count -ne 200 -or $_.warmup.overlap -eq $true }) {
+        '600/s 各窗口的所有轮次均须常规预热 200 笔'
+    }
+    $inboxRows = @($Rows | Where-Object { $_.claimDispatch -eq 'SQL_INBOX' })
+    if ($inboxRows.Count -gt 0) {
+        $settings = @($inboxRows | ForEach-Object {
+            "$($_.inboxAdmissionBatchSize)/$($_.inboxAdmissionBatchWindowMs)"
+        } | Select-Object -Unique)
+        $integrated = @($Rows | Where-Object { $_.environment.integratedClaimFlow -eq $true })
+        $allowed = if ($integrated.Count -eq $Rows.Count) { '^([1-9]|[12][0-9]|3[0-2])/[0-5]$' } else { '^([1-9]|1[0-6])/[0-5]$' }
+        if ($inboxRows.Count -ne $Rows.Count -or $settings.Count -ne 1 -or $settings[0] -notmatch $allowed) {
+            '600/s 的 SQL 受理批量和收集窗口必须记录且各轮相同'
+        }
+        if ($integrated.Count) {
+            $workerSizes = @($Rows | ForEach-Object { $_.workerBatchSize } | Select-Object -Unique)
+            if ($integrated.Count -ne $Rows.Count -or $workerSizes.Count -ne 1 -or $workerSizes[0] -notin (1..32) -or
+                    @($Rows | Where-Object { $_.environment.resultVoucherBatchSize -notin (1..32) -or
+                        $_.environment.directPermitScope -ne 'transaction' -or $_.resultProtocol -ne 'wait-with-voucher' -or
+                        $_.environment.flowPeersVerified -ne $true }).Count) {
+                '联合候选须各进程配置验证通过，且跨轮使用相同的发券、详情批量、等待协议及事务许可'
+            }
+        }
+    }
     $hashes = @($Rows | ForEach-Object { [string]$_.workerJarSha256 } | Select-Object -Unique)
     $environments = @($Rows | ForEach-Object { $_.environment | ConvertTo-Json -Depth 10 -Compress } | Select-Object -Unique)
     $warmupRates = @($Rows | ForEach-Object { $_.warmup.rate } | Select-Object -Unique)

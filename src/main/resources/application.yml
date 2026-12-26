@@ -42,6 +42,8 @@ voucherflow:
     enabled: ${VF_WRITE_ISOLATION_ENABLED:false}
     redeem-connections: ${VF_REDEEM_CONNECTIONS:2}
     direct-concurrency: ${VF_DIRECT_CONCURRENCY:8}
+    direct-wait-ms: ${VF_DIRECT_WAIT_MS:0}
+    direct-burst-wait-ms: ${VF_DIRECT_BURST_WAIT_MS:0}
   session-store: ${VF_SESSION_STORE:jdbc}
   cache:
     enabled: ${VF_CACHE_ENABLED:false}
@@ -51,6 +53,8 @@ voucherflow:
     queued-rate: ${VF_CLAIM_QUEUED_RATE:100}
     queued-burst: ${VF_CLAIM_QUEUED_BURST:100}
   messaging:
+    integrated-claim-flow: ${VF_INTEGRATED_CLAIM_FLOW:false}
+    issue-values: ${VF_ISSUE_VALUES:false}
     enabled: ${VF_MESSAGING_ENABLED:false}
     producer-enabled: ${VF_CLAIM_PRODUCER_ENABLED:true}
     unit-pool-producer-enabled: ${VF_CLAIM_UNIT_POOL_PRODUCER_ENABLED:false}
@@ -75,6 +79,7 @@ voucherflow:
     inbox-capacity-per-campaign: ${VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN:512}
     inbox-admission-batch-size: ${VF_CLAIM_INBOX_ADMISSION_BATCH_SIZE:16}
     inbox-admission-batch-window-ms: ${VF_CLAIM_INBOX_ADMISSION_BATCH_WINDOW_MS:5}
+    inbox-batch-lookup: ${VF_CLAIM_INBOX_BATCH_LOOKUP:false}
     inbox-worker-enabled: ${VF_CLAIM_INBOX_WORKER_ENABLED:false}
     inbox-worker-parallelism: ${VF_CLAIM_INBOX_WORKER_PARALLELISM:2}
     inbox-worker-batch-size: ${VF_CLAIM_INBOX_WORKER_BATCH_SIZE:24}

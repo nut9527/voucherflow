@@ -25,17 +25,20 @@ public class ClaimResultController {
     private final ClaimTickets tickets;
     private final ClaimResultWait wait;
     private final boolean enabled;
+    private final boolean inlineReady;
 
     ClaimResultController(CurrentUser user, ClaimTickets tickets, ClaimResultWait wait,
-            @Value("${voucherflow.messaging.result-wait-enabled:false}") boolean enabled) {
+            @Value("${voucherflow.messaging.result-wait-enabled:false}") boolean enabled,
+            @Value("${voucherflow.messaging.result-ready-inline:false}") boolean inlineReady) {
         this.user = user;
         this.tickets = tickets;
         this.wait = wait;
         this.enabled = enabled;
+        this.inlineReady = inlineReady;
     }
 
     @GetMapping(PATH)
-    public DeferredResult<ResponseEntity<ApiResponse<ClaimResultView>>> waitForResult(@PathVariable UUID claimId,
+    public Object waitForResult(@PathVariable UUID claimId,
             @RequestHeader(value = "X-Claim-Ticket", required = false) String ticket,
             @RequestParam(defaultValue = "false") boolean includeVoucher) {
         long userId = user.requireUserId();
@@ -43,6 +46,13 @@ public class ClaimResultController {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
 
+        // The dedicated API runs on virtual threads. A committed view needs no Servlet redispatch.
+        if (inlineReady) {
+            var ready = wait.ready(claimId, userId, includeVoucher);
+            if (ready.isPresent())
+                return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate())
+                        .body(ApiResponse.ok(ready.get()));
+        }
         var response = new DeferredResult<ResponseEntity<ApiResponse<ClaimResultView>>>(ClaimResultWait.TIMEOUT_MILLIS);
         var envelope = ApiResponse.ok(ClaimResultWait.queued(claimId));
         var request = wait.request(claimId, userId, includeVoucher, value -> {
@@ -54,7 +64,8 @@ public class ClaimResultController {
         response.onTimeout(request::timedOut);
         response.onError(error -> request.close());
         response.onCompletion(request::close);
-        request.start();
+        if (inlineReady) request.startAfterCacheMiss();
+        else request.start();
         return response;
     }
 }

@@ -1,0 +1,87 @@
+# 每轮用单独的 Compose 项目。数据库、Redis 和 Broker 接入压测夹具的临时网络。
+# 使用默认部署镜像。热门入口和 Worker 通过 PropertiesLauncher 加载只读计时探针。
+x-bench-env: &bench
+  VF_DB_HOST: claim-mysql
+  VF_DB_NAME: voucherflow_test
+  VF_DB_USER: vf_test
+  VF_REDIS_HOST: claim-redis
+  VF_MQ_ENDPOINTS: ${VF_BENCH_MQ:?}
+  JDK_JAVA_OPTIONS: >-
+    -Dvoucherflow.load.verify-flow=true -Dvoucherflow.load.resource-sampling=true
+    -Dvoucherflow.load.peer-clock=true
+    -Dvoucherflow.load.issue-stages=${VF_BENCH_ISSUE_STAGES:-false}
+
+x-probe: &probe
+  - type: bind
+    source: ${VF_BENCH_PROBE:?}
+    target: /tmp/vf-probe.jar
+    read_only: true
+
+x-launch: &launcher
+  - java
+  - -XX:MaxRAMPercentage=70
+  - -Duser.home=/app/.local
+  - -Drocketmq.log.root=/app/.local/rocketmq
+  - -Dloader.path=/tmp/vf-probe.jar
+  - -cp
+  - /app/voucherflow.jar
+  - org.springframework.boot.loader.launch.PropertiesLauncher
+
+networks:
+  default:
+    external: true
+    name: ${VF_BENCH_NETWORK:?}
+
+services:
+  gateway:
+    ports: !override ["127.0.0.1::8080"]
+    depends_on: !reset {}
+    environment:
+      VF_GATEWAY_TIMING: "true"
+  supplier-db:
+    volumes: !override
+      - supplier_data:/var/lib/mysql
+    ports: !override ["127.0.0.1::3306"]
+  supplier:
+    image: ${VF_BENCH_IMAGE:?}-supplier
+    ports: !reset []
+  app:
+    image: ${VF_BENCH_IMAGE:?}
+    ports: !override ["127.0.0.1::8080"]
+    depends_on: !reset {}
+    environment:
+      <<: *bench
+      # 发压进程保留一个夹具连接，应用仍留两个核销连接。
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "9"
+    command: ["--logging.level.vf.load.directClaim=DEBUG"]
+  claim-hot-api:
+    image: ${VF_BENCH_IMAGE:?}
+    ports: !override ["127.0.0.1::8080"]
+    depends_on: !reset {}
+    environment:
+      <<: *bench
+    volumes: *probe
+    entrypoint: *launcher
+    command:
+      - --spring.main.sources=vfload.InboxTimingProbe
+      - --voucherflow.messaging.inbox-wakeup-coalesce-ms=${VF_BENCH_WAKEUP_MS:-24}
+      - --voucherflow.load.batch-ingress-logs=${VF_BENCH_BATCH_LOGS:-false}
+      - --logging.level.vf.load.claimIngress=${VF_BENCH_INGRESS_LEVEL:-INFO}
+      - --logging.level.vf.load.inboxBatch=${VF_BENCH_INGRESS_LEVEL:-INFO}
+      - --voucherflow.load.listener-probe=true
+      - --logging.level.vfload.DispatchProbe=INFO
+      - --logging.level.vfload.HotListenerProbe=INFO
+  claim-inbox-worker:
+    image: ${VF_BENCH_IMAGE:?}
+    depends_on: !reset {}
+    environment:
+      <<: *bench
+    volumes: *probe
+    entrypoint: *launcher
+    command:
+      - --spring.main.sources=vfload.WorkerTimingProbe
+      - "--logging.pattern.level=%5p %X{vfWorkerTiming}"
+      - --logging.level.vf.load.claimCommit=DEBUG
+      - --logging.level.vf.load.claimDelivery=DEBUG
+volumes:
+  supplier_data:

@@ -1,0 +1,5 @@
+# P2 cold-burst experiment. Preserve the existing heap, processor and diagnostics settings.
+services:
+  claim-inbox-worker:
+    environment:
+      _JAVA_OPTIONS: "-XX:TieredStopAtLevel=1"

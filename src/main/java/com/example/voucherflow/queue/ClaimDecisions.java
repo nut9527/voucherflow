@@ -34,6 +34,7 @@ import com.example.voucherflow.inventory.ReservationNotAcquiredException;
 import com.example.voucherflow.inventory.StockUnitPool;
 import com.example.voucherflow.issuance.ClaimService;
 
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 
@@ -56,6 +57,8 @@ public class ClaimDecisions {
         private final ClaimQueueProperties config;
         private final Clock clock;
         private final Timer decisionTime;
+        private final Counter brokerCommits;
+        private final Counter inboxCommits;
         private final LocalClaimBatchWriter localBatch;
         private final ClaimStatusCache statusCache;
         private final ClaimResultSignals signals;
@@ -85,6 +88,8 @@ public class ClaimDecisions {
                 this.config = config;
                 this.clock = clock;
                 decisionTime = metrics.timer("vf.claim.queue.decision.time");
+                brokerCommits = ClaimQueueMetrics.committed(metrics, ClaimDispatch.BROKER);
+                inboxCommits = ClaimQueueMetrics.committed(metrics, ClaimDispatch.SQL_INBOX);
                 this.localBatch = localBatch;
                 this.statusCache = statusCache;
                 this.signals = signals;
@@ -108,6 +113,7 @@ public class ClaimDecisions {
 
         private void publish(ClaimCommand command, Result decided) {
                 if (decided != null) {
+                        brokerCommits.increment();
                         recordCommit(command, clock.instant());
                         statusCache.publish(command.userId(), decided);
                         if (!"PROCESSING".equals(decided.status())) signals.publishCommitted(command.claimId());
@@ -200,19 +206,30 @@ public class ClaimDecisions {
                         return false;
                 });
                 if (committed) {
-                        Runnable publish = () -> publishCommittedBatch(commands);
+                        Runnable publish = () -> publishCommittedBatch(ClaimDispatch.BROKER, commands);
                         if (unitPool) publish.run();
                         else afterCommit(publish);
                 }
                 return committed;
         }
 
-        void publishCommittedBatch(List<ClaimCommand> commands) {
+        void publishCommittedBatch(ClaimDispatch dispatch, List<ClaimCommand> commands) {
                 if (commands.isEmpty()) return;
+                recordCommittedBatch(dispatch, commands);
+                publishResults(commands);
+        }
+
+        void recordCommittedBatch(ClaimDispatch dispatch, List<ClaimCommand> commands) {
                 var committedAt = clock.instant();
+                // 两条通道都支持库存单元引擎。由提交方指定通道，按首次决定的行数计数。
+                (dispatch == ClaimDispatch.BROKER ? brokerCommits : inboxCommits).increment(commands.size());
                 for (var command : commands) recordCommit(command, committedAt);
+        }
+
+        ClaimResultSignals.Publication publishResults(List<ClaimCommand> commands) {
                 if (statusCache.enabled()) publishBatch(commands);
-                if (signals.enabled()) signals.publishCommitted(commands.stream().map(ClaimCommand::claimId).toList());
+                if (!signals.enabled()) return ClaimResultSignals.Publication.DISABLED;
+                return signals.publishCommitted(commands.stream().map(ClaimCommand::claimId).toList());
         }
 
         private void recordCommit(ClaimCommand command, Instant committedAt) {

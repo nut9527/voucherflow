@@ -1,0 +1,22 @@
+# Isolated Routing experiments only. Applied after compose.claim-bench.yaml.
+services:
+  app:
+    environment:
+      VOUCHERFLOW_GATEWAY_STATIC: "true"
+  claim-hot-api:
+    networks:
+      default:
+        aliases: [claim-reads]
+    environment:
+      VOUCHERFLOW_GATEWAY_STATIC: "true"
+  gateway:
+    image: public.ecr.aws/docker/library/nginx:1.28.0-alpine
+    user: nginx
+    entrypoint: ["nginx"]
+    command: ["-c", "/etc/nginx/voucherflow.conf", "-g", "daemon off;"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    volumes: !override
+      - ./deploy/gateway/nginx-bench.conf:/etc/nginx/voucherflow.conf:ro
+      - ./deploy/gateway/lookup-hot.inc:/etc/nginx/lookup.inc:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:8080/actuator/health/readiness"]

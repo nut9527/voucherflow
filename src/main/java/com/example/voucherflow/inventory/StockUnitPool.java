@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,6 +23,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.TransientDataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -39,6 +41,8 @@ public class StockUnitPool {
     private final StockUnitMapper units;
     private final CampaignMapper campaigns;
     private final TransactionTemplate tx;
+    private final TransactionTemplate refillTx;
+    private final AtomicBoolean scanning = new AtomicBoolean();
     private final ClaimQueueProperties messaging;
     private final boolean unitPoolWorker;
     private final boolean inboxWorker;
@@ -54,6 +58,7 @@ public class StockUnitPool {
             ClaimQueueProperties messaging, Clock clock, MeterRegistry metrics,
             @Value("${voucherflow.messaging.worker-engine:COUNTER}") String workerEngine,
             @Value("${voucherflow.messaging.inbox-worker-enabled:false}") boolean inboxWorker,
+            @Value("${voucherflow.messaging.integrated-claim-flow:false}") boolean integrated,
             @Value("${voucherflow.inventory.unit-pool-low-water:48}") int lowWater,
             @Value("${voucherflow.inventory.unit-pool-target:96}") int target) {
         if (lowWater < 1 || target <= lowWater || target > 512) {
@@ -65,6 +70,8 @@ public class StockUnitPool {
         this.messaging = messaging;
         this.unitPoolWorker = "UNIT_POOL".equalsIgnoreCase(workerEngine);
         this.inboxWorker = inboxWorker;
+        this.refillTx = inboxWorker && integrated ? new TransactionTemplate(tx.getTransactionManager()) : null;
+        if (refillTx != null) refillTx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.clock = clock;
         this.lowWater = lowWater;
         this.target = target;
@@ -132,9 +139,19 @@ public class StockUnitPool {
     }
 
     @Scheduled(fixedDelayString = "${voucherflow.inventory.unit-pool-refill-ms:250}")
-    void refillLowBuckets() {
+    public void refillLowBuckets() {
         boolean broker = messaging.enabled() && messaging.consumerEnabled() && unitPoolWorker;
         if (!broker && !inboxWorker) return;
+        if (refillTx != null) {
+            // 启动检查与定时扫描可能并发。跨实例竞争由逐桶 SKIP LOCKED 和锁内水位复核处理。
+            if (!scanning.compareAndSet(false, true)) return;
+            try {
+                refillGrouped(units.refillCandidates(lowWater, MAX_REFILL_CANDIDATES, broker, true));
+            } finally {
+                scanning.set(false);
+            }
+            return;
+        }
         for (var bucket : units.refillCandidates(lowWater, MAX_REFILL_CANDIDATES, broker, inboxWorker)) {
             try {
                 replenish(bucket.campaignId(), bucket.bucketNo(), UUID.randomUUID());
@@ -145,14 +162,38 @@ public class StockUnitPool {
         }
     }
 
+    /** 候选已按活动和桶排序。合并同活动的低水位请求，限制单次持锁范围。 */
+    private void refillGrouped(List<Bucket> candidates) {
+        for (int start = 0; start < candidates.size();) {
+            long campaignId = candidates.get(start).campaignId();
+            int end = start + 1;
+            while (end < candidates.size() && end - start < 4 && candidates.get(end).campaignId() == campaignId) end++;
+            var group = candidates.subList(start, end);
+            try {
+                int created = refillTime.record((Supplier<Integer>) () -> refillTx.execute(status -> {
+                    if (!canReplenish(campaignId)) return 0;
+                    int count = 0;
+                    for (var bucket : group) count += refillLocked(bucket, UUID.randomUUID());
+                    return count;
+                }));
+                refilledUnits.increment(created);
+            } catch (TransientDataAccessException contention) {
+                log.debug("Will retry low stock buckets for campaign {}", campaignId, contention);
+            }
+            start = end;
+        }
+    }
+
+    private boolean canReplenish(long campaignId) {
+        var campaign = campaigns.shareById(campaignId).orElse(null);
+        return campaign != null && campaign.getClaimEngineVersion() == CampaignRow.UNIT_POOL_ENGINE
+                && campaign.getStatus() == CampaignStatus.ACTIVE && clock.instant().isBefore(campaign.getEndAt());
+    }
+
     /** 同批次标识可安全重放；任何失败都会回滚配额、批次记录和单元插入。 */
     public int replenish(long campaignId, int bucketNo, UUID batchId) {
         Supplier<Integer> refill = () -> tx.execute(status -> {
-            var campaign = campaigns.shareById(campaignId).orElse(null);
-            if (campaign == null || campaign.getClaimEngineVersion() != CampaignRow.UNIT_POOL_ENGINE
-                    || campaign.getStatus() != CampaignStatus.ACTIVE || !clock.instant().isBefore(campaign.getEndAt())) {
-                return 0;
-            }
+            if (!canReplenish(campaignId)) return 0;
             return refillLocked(new Bucket(campaignId, bucketNo), batchId);
         });
         int created = refillTime.record(refill);

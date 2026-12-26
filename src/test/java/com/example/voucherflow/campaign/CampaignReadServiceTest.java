@@ -109,7 +109,8 @@ class CampaignReadServiceTest {
                         Optional.of(CampaignCacheEntry.of(Optional.of(metadata))));
         assertThatThrownBy(() -> service.claimMode(7)).isInstanceOf(BusinessException.class);
         assertThat(service.claimMode(7)).isEqualTo(metadata.claimMode());
-        assertThat(service.claimRoute(7)).isEqualTo(new CampaignReadService.ClaimRoute(metadata.claimMode(), metadata.claimDispatch()));
+        assertThat(service.claimRoute(7)).isEqualTo(new CampaignReadService.ClaimRoute(
+                metadata.claimMode(), metadata.claimDispatch(), metadata.fulfillmentMode()));
         verify(cache, times(2)).get(7);
     }
 

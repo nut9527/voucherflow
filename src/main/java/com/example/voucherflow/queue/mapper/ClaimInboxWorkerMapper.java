@@ -1,7 +1,9 @@
 package com.example.voucherflow.queue.mapper;
 
+import com.example.voucherflow.campaign.model.CampaignRow;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -11,11 +13,19 @@ public interface ClaimInboxWorkerMapper {
 
     List<Long> dueCampaigns(@Param("limit") int limit);
 
+    Optional<CampaignRow> shareDueCampaign(@Param("campaignId") long campaignId);
+
     List<Pending> lockDue(@Param("campaignId") long campaignId, @Param("limit") int limit);
+
+    boolean soldOut(@Param("campaignId") long campaignId);
+
+    int confirmSellout(@Param("campaignId") long campaignId);
 
     int finish(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
 
     int release(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
+
+    int finishAndRelease(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
 
     int retryLater(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
 }

@@ -1,6 +1,16 @@
 # 热门抢券与门店混合压测
 
-`QueuedClaimLoadCheck` 启动独立 MySQL、Redis 和 RocketMQ，支持在 API 内消费或启动独立的消费 JVM。容量对照中 API 使用 16 个数据库连接，消费端默认合计 6 个连接，在实例间均分。每个 Worker 默认 4 条消费线程，目标 80 条/秒。全局积压预算默认按 80 条/秒 × 40 秒计算，上限为 3,200 条申请。供应商流量经过真实 HTTP、订单 Worker 和回执处理，远端使用按请求号去重的内存服务。[双库供应商实验](supplier-load.md)
+核对当前结果可直接读[多活动与售罄实测](#p4-results)。需要复跑时，按目标选择入口和脚本。以下实验均在本机环境执行，只有相同负载、相同计时边界的结果可以直接对照。
+
+| 要回答的问题 | 实验与计量 |
+| --- | --- |
+| 过载时能接住多少新申请，是否影响门店 | [两档多活动命令](#p4-多活动入口分段)，从峰段内收齐的 `202` 计算速率，另核对按计划发出的请求、已受理回查和门店结果 |
+| 售罄、重复申请和进程故障会不会多发或丢失 | [十万人售罄](#p4-统一入口验证)与[受理故障演练](#p3-受理一致性与故障恢复)，逐笔核对唯一领取、决定、库存与券 |
+| 单活动能否承接每秒 600 人 | [双窗口六轮](#默认部署的双窗口验收与回退检查)，同时检查全量受理、中段持续吞吐、本人取券与门店门槛 |
+
+### 早期 Broker 压测配置
+
+下表的 `burst`、`soldout`、`mixed` 是早期场景。`QueuedClaimLoadCheck` 启动独立 MySQL、Redis 和 RocketMQ，支持在 API 内消费或启动独立消费 JVM。该容量对照为 API 16 个连接、消费者合计 6 个连接，每个 Worker 4 条消费线程，目标 80 条/秒，按 80 × 40 秒估算 3,200 笔积压。供应商端使用按请求号去重的内存服务。另见[双库供应商实验](supplier-load.md)。
 
 | 场景 | 每轮流量 | 验收目标 |
 | --- | --- | --- |
@@ -18,6 +28,400 @@
 
 默认预热覆盖另一个活动的受理和发券。加 `-WarmupResults` 后，这批预热用户还按本轮协议查询结果并取本人券详情，可用于比较读取路径预热对开场的影响。双窗口验收各轮须采用相同的预热速率及预热配置。
 
+### P0 发压端校准与基线复现
+
+使用 PowerShell 7、JDK 21、Node 22.14 以上和 Docker。校准需要本地缓存的 `eclipse-temurin:21-jre` 和 `public.ecr.aws/docker/library/node:22.14.0-alpine`。每轮新建轻量服务，随机映射回环端口，只处理测试编号和模拟报文。按顺序单独运行，避免并行争用本机资源。
+
+```powershell
+# 轻量服务、报告及客户端协议回归
+node --test scripts/p0/*.test.mjs
+# Java 发压，600、1,200、1,800 笔申请/秒，依次各 60 秒
+.\scripts\measure-p0.ps1
+# Node HTTP/1.1 分段计时，按宿主、容器、容器、宿主独立启动
+.\scripts\measure-p0.ps1 -Engine node -Paths host,bridge,bridge,host -Rates 600
+# 固定 200 ms 结果等待，比较 96 和 192 个查询名额
+.\scripts\measure-p0.ps1 -Rates 600 -WaitMs 200 -Slots 96,192,192,96
+# 复现真实业务基线，记录各自的报告路径
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry single
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Sustained
+```
+
+预热 200 笔申请和结果后，每笔申请收到有效回执触发一次结果查询。另有普通直领、查券、核销、供应商申请每秒 30、20、10、2 笔。默认模拟结果等待 25 ms，96 个查询名额。每类请求按编号每 20 笔让服务端关闭一次连接，`-CloseEvery 0` 关闭抽样。连接首笔以服务端的 `sequence=1` 识别。各类到达计划逐秒核对，申请窗口最前和最后各留 5 ms 用于毫秒级计时，统计窗口固定不延长。调度与业务压测共用 `ArrivalPacer`。
+
+以 HTTP 客户端实际发起时间分秒，申请、结果查询和门店合计三组分别要求每秒偏差 ≤ 5%。申请和门店每笔都应在原窗口内发出。结果请求随回执触发，允许压后收尾，另列排队、超窗数量和从计划到收齐结果的耗时。核对状态、编号、申请与结果配对以及服务端收到的各类总数。`server.arrivals` 按服务端接收时间独立分秒，供交叉核验。任一轮不达标都保留报告，全部跑完后返回非零退出码。200 ms 固定等待时，96 个名额的理论上限为每秒 480 笔，预期无法通过每秒 600 笔的查询检查。
+
+查看 `.local/perf/p0-*/manifest.json`、各轮 `run.json`、`timeline.csv` 和 `summary.json`。取前后两组校时样本中各自往返最短的一次，按开始偏移对齐，单列末尾漂移和误差。Java 组不提供逐笔 TCP 事件。Node 组的 `socketUs`、`connectUs`、`finishUs`、`headersUs` 均从客户端发起计时，连接完成减去取得连接是建连耗时，容器域名路径含解析时间。复用连接的建连字段为空。跨时钟分段不能用于判定亚毫秒差异。
+
+用 `.\scripts\compare-p0-baseline.ps1 -Single $single -Sustained $sustained` 比较真实业务。两个变量分别传入对应的报告目录或路径数组。可追加 `-OutputPath` 写入项目内全新 JSON。旧报告缺失时列明缺项，指纹或配置不同时保留差异。`comparisons` 对照历史，`repeats` 对照同场景本批首轮，`singleRunFailures` 列出单轮未过项。
+
+以下复算命令只向标准输出写入 JSON，不覆盖原始证据。轻量服务传单轮目录，真实网关传一个或多个 `queued-capacity-*` 目录。
+
+```powershell
+node scripts/p0/report.mjs $calibrationRound --json
+node scripts/p0/routing-report.mjs $host1 $bridge1 $bridge2 $host2
+```
+
+### 统一入口对照与故障验证
+
+在项目根目录用 PowerShell 7 执行。需要本地 Maven 依赖、Docker Desktop 以及部署所用的 Node 22 镜像。网关测试可在宿主机有 Node 22 或更高版本时单独执行。
+
+```powershell
+node --test deploy/gateway/server.test.mjs deploy/gateway/host.test.mjs
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Routing
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry gateway -GatewayPath both
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry gateway -GatewayPath host -GatewayClient node
+```
+
+最后一条在真实网关前改用 Node 客户端，按请求在 `routing-timeline.csv` 增加 `peerNew`、`peerSocketUs`、`peerConnectUs`、`peerFinishUs` 和 `peerHeadersUs`。计时含义与轻量组一致。`firstQueryMs` 和 `firstQueryResponseMs` 是主压测进程在取得查询名额后首次发起查询和收齐响应的时间戳。缺测留空。可将 `host` 换成 `bridge`，或用 `abba` 在同一组部署镜像上依次跑宿主、容器、容器、宿主。两条路径的客户端运行环境也发生变化。使用 `-GatewayClient node` 需要显式指定网关路径，缺省仍用 Java 客户端。
+
+#### 固定连接计划与真实查询名额对照
+
+在项目根目录用 PowerShell 7 顺序执行。固定连接计划要求宿主机和容器都使用 Node 22.14.0。若当前 `node` 版本不同，将当前进程的 `$env:VF_P0_NODE` 指向已校验的 22.14.0 可执行文件。该路径仅传给宿主机诊断客户端。
+
+```powershell
+# 一次构建，先复用四轮，再按每秒 30 个新连接跑四轮
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry gateway -GatewayPath abba -GatewayClient node -ConnectionPlan both
+
+# 普通 API 单入口，Java 实际业务客户端，依次使用 96、192、192、96 个查询名额
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry single -QuerySlots abba
+```
+
+- `-ConnectionPlan reuse` 和 `fixed` 可分别单跑。每轮先完成 200 个真实用户的原预热，再用网关本地返回 404 的保留路径预开 256 条热门申请连接。正式流量仍走真实申请接口。门店和结果查询使用各自的连接池，不计入热门申请的首笔数。固定新建模式每秒第 10、30、…、590 笔使用单独的短连接，其他申请复用预开连接。缺省 `auto` 保持原客户端行为。
+- `claimIndex` 从 0 起，`plannedNew` 表示该序号是否计划新建。按计划秒分桶，`node scripts/p0/routing-report.mjs <报告目录...>` 将计划与客户端建连事件、网关连接序号逐笔对齐。任一轮 6,000 个序号不完整、首笔或复用不符，部署脚本停止该对照。另核对原始 `peerSentMs` 观察跨秒调度。
+- `-QuerySlots` 仅调整压测端等结果的并发上限，默认 96。可单跑 `-Entry single -QuerySlots 192`。计时仍从原定申请时间起算。`queryQueuedMs` 为首次尝试获取名额的时间。`livePolling.allHandoffs` 下的 `receiptToQueue`、`queueToPermit`、`firstGetToBody` 分别统计回执到排队、获取名额和收到查询响应体的耗时。分段使用单调时钟，每笔向上取整为毫秒，各段分位数不能相加。
+- 资源对照可在第二个 PowerShell 执行 `.\scripts\p0\measure-resources.ps1 -DeploymentId <本次构建编号>`。编号为 `vf-claim-check:` 后 32 位。每次仅运行一个部署对照，使用脚本生成的默认构建目录。采样随构建目录清理而结束，记录位于 `.local/perf/p0-resources-*.jsonl`。按报告的 `hotWindowStartMs` 和 `hotWindowEndMs` 截取热门时段。采样间隙可能漏掉短峰值。
+- 逐轮检查 `Get-Queue600ProfileFailures`、`Get-QueueMilestoneFailures` 和停机演练。脚本因门店失败返回非零时，仍保留各轮实测报告。路由检查通过也可能存在回执等性能未过项。
+
+`Routing` 共用一次构建的应用和供应商镜像，按 `single`（普通 API 单入口）、`split`（客户端分别直连）、`gateway`（统一网关）独立启动三组。三组均启动网关，固定 40 条主库连接、另一活动 200 人预热，门店 60 秒共 3,720 笔，第 20 秒起叠加 600 人/秒热门申请 10 秒。对照使用预置会话。只复现一组时追加 `-Entry gateway` 等对应参数。
+
+报告目录下的 `result.json` 包含 `routing.counts`、`routing.misrouted`、`flows.redeem.successfulP99Ms` 和 `hotDelivery.eligibleWithinTwoSeconds`。检查入口与结果查询去向、正常时回流为零、门店零失败及业务核账。用 `routing-timeline.csv` 对齐计划、发起、响应、提交上界与本人见券。网关组额外记录网关和应用收到请求的时间及应用分段，跨主机时间差应结合校时误差解读。空白、-1 和为 0 的探针时间戳表示未采集。
+
+网关组在计时结束后用新账号执行真实登录、刷新 CSRF、领券、等待和旧地址查询，再停止该组的热门容器，验证原号回查、按活动回查、提交受限和门店核销。按每秒 10 笔安排 50 笔核销，包含真实登录顾客的券和 49 张准备好的券，按计划起点计时，要求全部成功且 P95 ≤ 300 ms。结果单列在 `gatewayExercise`。这是短时故障演练，不计入正式六轮。
+
+每组还要逐笔检查 `routing.missingId`、`duplicateId` 和 `misrouted` 均为 0。路由实验按独立的业务核账、门店与故障条件退出。验收脚本输出的两秒见券结论另行记录。客户端发起时刻是调用 HTTP 客户端的时间，网关时刻是收到请求头的时间，二者之间还包含客户端排队和容器端口转发。
+
+诊断网关接收拥塞时可加 `-Entry gateway -GatewayWorkers 4`。时间线中的 `gatewayThread` 标识监听线程，`socketRequest=1` 才可用 `acceptedSocketMs` 区分新连接建立前后的延迟。复用连接直接看 `sentMs` 到 `gatewayMs`。这段也包含客户端调度、HTTP 连接和容器端口转发，不能全部归给网关。
+
+排查新建连接拥塞时，可保持 600/s 的到达计划、200 人原预热和 96 个结果查询并发，额外做一轮 `-Window Routing -Entry gateway -RoutingClaimConnections 128`。该选项只限制测量窗口内同时发送的热门 POST，默认 0 表示不额外限制。等候连接的时间计入计划到回执、计划到见券的总延迟。比较 `plannedMs`、`sentMs`、`gatewayMs` 和到达窗口外的笔数。该诊断不能代替默认入口验收。
+
+用 `-GatewayPath both` 依次从宿主机访问网关映射端口（`host`）、从临时容器直连同网网关（`bridge`）。两个 HTTP/1.1 客户端使用同一份 Java 21 探针代码。调度、用户、请求体、会话、到达计划和核账都由原发压进程控制。每轮独立启动，复用同一组应用镜像。首组如有核账失败会停止对照，可单传 `host` 或 `bridge` 复现。省略此参数仍走原进程内发压路径。
+
+从 `routing-timeline.csv` 分别计算计划到调度、调度到探针发起、探针发起到网关、网关到应用以及回传开销。对照新增的 `peerSentMs`、`peerReceivedMs` 是探针调用 HTTP 客户端前和收到完整响应后的时间。新连接建立之前的时间还包括客户端排队。没有网关或应用时间戳的请求单列，不能当作零耗时。可另用 `native` 将监听器放在 Windows 回环随机端口，由宿主 Node 转发给容器 API。它只供定位，需本机 Node 22 以上。
+
+### P1 固定响应网关对照
+
+在项目根目录使用 PowerShell 7.2 以上、JDK 21、Docker 和 Node 22.14.0。宿主机有多个 Node 版本时，把当前进程的 `$env:VF_P0_NODE` 指向 22.14.0。预先缓存两个镜像，脚本按本地镜像 ID 启动只读容器。每轮独立建后端与网关，结束释放容器和本次网络。
+
+```powershell
+docker pull public.ecr.aws/docker/library/node:22.14.0-alpine
+docker pull public.ecr.aws/docker/library/nginx:1.28.0-alpine
+.\scripts\measure-p1.ps1
+# 将路径换成本次输出的 P1 reports 目录
+node scripts/p1/compare.mjs .local/perf/p1-<编号>
+
+# 单独检查 Nginx 与真实应用的兼容性、停机恢复和门店保护
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry gateway -GatewayEngine nginx -GatewayPath host -GatewayClient node -ConnectionPlan both
+```
+
+- 全量先测全复用，再每秒新建 30 条。每档依次跑宿主机、容器直达，每条路径按 Node → Nginx → Nginx → Node，合计 16 轮。可用 `-Paths host`、`-Fresh 30` 单独复现。加 `-Smoke` 仅验证接线，不计入正式成绩。
+- 每轮预热 200 人、预开 256 条连接。门店每秒 30 次直领、20 次查券、10 次核销及 2 次供应商申请，持续 60 秒。第 20 秒起叠加 600 次申请/秒，持续 10 秒。每人收到回执后发一次结果查询，最多 96 个并发，后端延迟 25 ms 返回固定详情。这里没有数据库、鉴权或发券事务。
+- `timeline.csv` 记录单调时钟下的计划到收齐响应、客户端连接事件及服务端毫秒打点。`prepare` 截止 Node 调用上游 HTTP 客户端或 Nginx 生成代理请求头。`toBackend` 截止固定后端读到请求头，包含上游连接等待和传输，用它保守检查 10 ms。Nginx 时间按事件循环更新，0 ms 表示同一毫秒刻度。新建连接的 `finishToAccept` 跨时钟，Nginx 由连接年龄估算，结合校时误差和漂移判断。
+- `summary.json` 分列申请、查询、门店、混合窗口和新建、复用申请。按逐笔序号、连接事件、网关连接序号、后端端口、计数和响应校验有效性。`compare.mjs` 重算每轮分位数并比对文件哈希。容器 CPU 由热门窗口内采样区间的累计使用量换算为核数，含采样开销。宿主机和 Java 驱动的 CPU 值为全机占比，短峰值可能漏采。
+- 真实对照仅在 `Routing` 模式叠加 `deploy/compose.claim-nginx-bench.yaml`。显式热门申请走 `/hot/api/campaigns/{id}/claim`，普通 API 兼容旧申请和无前缀领取号查询。静态模式下应用生成回执地址，热门 API 拒绝误投的直领和 Broker 活动。网关只对读取失败启用限流回查，POST 禁止自动重放。省略 `-GatewayEngine nginx` 即复用原 Node 网关。日常启动配置不变。
+
+### P2 独立结果与回执找回
+
+沿用 P1 的 Nginx 镜像、Node 22.14.0 和连接计划。在项目根目录执行以下命令复测最终两轮。当前开关仅用于隔离的 Nginx Routing 对照，不影响日常启动。
+
+```powershell
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry gateway -GatewayEngine nginx -SeparateResultApi -WorkerTier1 -GatewayPath host -GatewayClient node -ConnectionPlan both
+# 传入上一步输出的两个 queued-capacity 目录，导出不含会话、票据和券码的汇总
+node scripts/p0/routing-report.mjs <全复用目录> <每秒新建30条目录>
+```
+
+- 部署使用同一应用镜像。申请 API 使用 4 条主库连接，结果 API 使用 2 条。门店 7 条通用、2 条核销，夹具保留 1 条，Worker 共 24 条，合计 40 条。新进程与申请进程分别配置 2 和 4 个处理器提示，均无 CPU 配额保证。检查 `environment.flowPeers` 的结果订阅状态和实际连接池，以及部署镜像、网关和覆盖文件哈希。
+- 结果服务仅放行已登录用户的领取号 GET 及等待接口，保留健康检查与管理员指标。等待请求还须验证本人票据。终态命中时在原请求内读取本人详情。未命中时登记等待、再次检查，通知只负责唤醒，超时前仍会回源复查。结果服务允许 192 个等待者、8 个读取线程、192 个排队任务，主库回源并发为 2。客户端继续用 96 个查询名额。
+- 按活动找回经网关的独立连接池进入普通 API。状态和券详情分别按本人领取号合并，共享 1 个回源名额，最多再容纳 16 笔。回源名额等待 100 ms，同键等待 500 ms。过载或主库不可用返回 503、`RESULT_UNKNOWN` 和 `Retry-After: 1`，保留原活动查询地址。未查到本人记录仍按旧约定返回可重试的 404。禁止重放 POST。
+- `resultReads.alreadyCommittedAtFirstGet` 只统计首次 GET 严格晚于校准后提交时间上界的有效详情，按客户端单调时钟计至收齐本人券详情。`commitToDetailUpper` 从 Worker 提交时间的校准下界计到本人见券，包含尚未发起查询的等待。`queueByPlannedSecond` 按原计划申请秒列出客户端获取查询名额的耗时。对照 `waitMetrics` 看服务端读队列、超时、兜底复查及直接返回数量。
+- 混合窗口核账后另做 600 笔已就绪查询，每秒 600 笔。再按每秒 30 人、每人同时 4 次查询原活动，核对 120 个返回的本人归属和券码。两组均从计划发起计时，不补写前面的成绩。`recoveryQueueMs` 和 `recoveryOriginMs` 分别记录实际回源任务获取名额与执行主库查询的计数及总毫秒数。
+- 混合窗口内已提交样本和单独 600 笔的读取 P95 都应 ≤ 100 ms，同时检查逐秒排队、两秒见券、门店、身份和核账。停申请实例后仍要能从结果服务取券，再停结果实例，检查两种门店回查、拒绝新申请及 50 笔核销。省略 `-SeparateResultApi` 返回 P1 的共享处理模式，省略 `-GatewayEngine nginx` 且不加独立结果开关返回原 Node 入口。
+
+#### P2 突发时的 Worker 编译对照
+
+上面的 `-WorkerTier1` 只将三台 Worker 的 `-XX:TieredStopAtLevel` 设为 1。保留申请、结果与门店三个 JVM 的四级分层编译。省略此开关恢复 Worker 原编译设置。核对 `compilationScope.peers` 六个进程的实测值和制品摘要，按 `resourceWindow.samples` 的同进程累计差值比较 CPU、编译与 GC 时间。不同编译线程的时间可能重叠，不能把累计编译时间直接当作 CPU 使用量。该参数仅供短窗口对照，持续吞吐需另行验证。
+
+仅[独立结果服务覆盖文件](../deploy/compose.claim-result-bench.yaml)将虚拟线程调度并行度设为 8。要复测上一个对照组，保留 `-WorkerTier1`，仅移除结果服务的 `-Djdk.virtualThreadScheduler.parallelism=8`，由 JVM 按处理器提示数 2 调度。用 `claim.queryByPlannedSecond` 对照每秒的全量首次查询与已提交样本。CSV 只有毫秒精度，验收取 `resultReads`。
+
+### P3 受理一致性与故障恢复
+
+沿用 P2 的版本和资源配置。运行下面的命令，每档连接计划先跑 600 人/秒的 10 秒突发和 60 秒门店流量，再使用新建的 SQL 活动，通过宿主机映射端口的 Nginx 做故障验证。故障段使用 Java HTTP 客户端和 TCP 套接字，单独记账。只操作本次压测创建的三个 Worker 和两个测试用户的状态缓存键。
+
+```powershell
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry gateway -GatewayEngine nginx -SeparateResultApi -WorkerTier1 -GatewayPath host -GatewayClient node -ConnectionPlan both -VerifyAcceptance
+```
+
+- **重复申请**。暂停 Worker。同一登录用户同时向热门路径发起 16 次申请。首笔提交前可能被限流或收到结果未知，保留所有状态码。主库确认一条待办、一个名额后，再从热门与兼容路径各发 8 次，全部应返回 202 和原领取号。
+- **回执丢失**。另一用户发送真实 POST，读取 202 状态行后从主库确认受理，使用 TCP RST 关闭连接，不向业务调用方交付响应体。按活动找回本人待办，再提交仍返回原号。该场景不推断响应体是否已到达操作系统缓冲区。
+- **提交前后重启**。用事务锁住本活动已占的两个名额。恢复 Worker 后，要求 MySQL 记录到 Worker 等待本连接的名额锁，再向三个 Worker 发送 SIGKILL，并确认都退出。此时应保留两笔待办和两个名额，订单、券、决定、发券流水均为零。启动后应各发一张券且名额归零。确认已提交后再次终止三个 Worker，检查已发券仍可查，启动后重复申请并核对账实。
+- **丢失终态缓存**。在第二次停机期间逐个删除两名测试用户本次活动的 Redis 终态键，分别通过等待和按号查询恢复。核对主库的领取号、用户、订单、券、适用门店、有效期、核销码和缓存重建，另一个用户持原票据应收到 404。演练保留登录会话。
+
+检查每轮 `result.json` 中的 `acceptanceExercise`。对照 `pending`、`rolledBack`、`afterRestart`、`committed` 四次核账，检查 `initialHttp`、`replay202`、`blockedTransactions`、`cacheRefills` 与 `refillMs`。脚本保留 P2 门槛，同时要求计划发起至完整 202 的 P95 ≤ 150 ms。省略 `-VerifyAcceptance` 即返回原 P2 对照。
+
+### 多活动与售罄压测
+
+```powershell
+.\scripts\measure-deployment.ps1 -MavenOffline -Window SqlCapacity
+.\scripts\measure-deployment.ps1 -MavenOffline -Window SqlCapacity -CapacityCase multi
+.\scripts\measure-deployment.ps1 -MavenOffline -Window SqlCapacity -CapacityCase soldout -SqlAdmission enforce
+.\scripts\measure-deployment.ps1 -MavenOffline -Window SqlCapacity -CapacityCase multi -SqlAdmission enforce -SqlFeedbackPolicy both -DirectBurstWaitMs 150
+```
+
+第一条命令依次跑多活动观察、执行和售罄执行，复用镜像，每次重建隔离数据。第二、三条分别复测多活动对照和售罄。多活动中每 20 笔 SQL 申请有 1 笔经普通 API，其余经热门 API，两者共享 Redis。单独验证网关用上面的 `Routing`。账号由测试夹具预置独立会话和 CSRF，登录不计入这一窗口。
+
+最后一条固定门店事务前排队上限为 150 ms，比较 `legacy` 和 `balanced`，也可单独指定其中一组。省略 `-DirectBurstWaitMs` 保留旧的 5 ms 等待。检查门店 `VF_FLOW_READY` 的 `burstWaitMs` 和实测的争用、排队后获准次数。`feedback` 按 Redis 时间记录逐秒调整，结合 `feedbackStartMs` 对齐计划。比较 `reason`、`newErrors`、`waitersLast`、`waitStreak` 和 `ingressSaturatedLast`，同时看各活动受理数、两秒见券人数及门店成功率。
+
+- 门店每秒直领 30、读券 20、核销 10、供应商领券 2，持续 36 秒。第 12 秒开始，两场热门活动各 600/s、小活动 40/s，持续 16 秒，随后降低为 120、120、40/s，观察 8 秒。门店供应商延迟计到受理，最终出券另核主库。
+- 售罄组以 1,000/s 持续 100 秒申请 1,000 张券。比对主库确认时刻、确认后新待办、终态决定和不同持有人数。已受理但最终因无库存被拒的申请也应有可查的终态。
+- 从计划时刻计时。申请并发上限 1,024，结果查询沿用正式窗口的 96 并发，门店独立 24 个。申请满载记未发送并判失败。逐活动核对 `sentBySecond`、`acceptedBySendSecond`、`byPhase`、`firstReadDelayMs` 和 `voucherWithinTwoSeconds`。峰段实发不足计划的 99% 时该组不可作为通过证据。按 `pendingSamples` 看每半秒的待办、队龄和建议额度，按 `counterDelta` 核对两入口放行、借用和拒绝。
+- 多活动峰段每个活动各抽一人跨入口重放 3 次，核对 `peakReplays`。压后每活动抽取最多 8 位已受理用户跨入口无票据找回，再各重放 3 次核对原领取号。所有已受理结果逐笔验证归属。报告的 `consistent` 仅表示账实核对，`passed` 还核对负载、响应、恢复和门店门槛。按上面的完整命令跑时任一组未过均返回非零退出码，包括观察组。这两组实验不能替代每秒 600 人正式六轮。
+
+#### P4 统一入口验证
+
+先运行上面的双入口三轮基线。再用 P3 的 Nginx、独立结果服务和 Worker 编译设置运行下面的四轮验证。固定连接计划需要与 P3 相同的 Node 22.14.0，可通过当前进程的 `VF_P0_NODE` 指定。用 `-CapacityCase multi` 或 `-CapacityCase soldout` 可单测一个场景。
+
+```powershell
+.\scripts\measure-deployment.ps1 -MavenOffline -Window SqlCapacity -Entry gateway -GatewayEngine nginx -GatewayPath host -GatewayClient node -SeparateResultApi -WorkerTier1 -SqlAdmission enforce -SqlFeedbackPolicy balanced -DirectBurstWaitMs 150 -ConnectionPlan both
+```
+
+- 各场景依次全复用、每秒固定新建 30 条连接。每轮使用独立数据库与会话，预开 256 条测量用连接。按计划秒合并全部 SQL 活动，在 1,240、280 或 1,000 笔中均匀选 30 笔新建，门店、结果读取与重试不计入该计划。多活动每 20 笔新申请中 1 笔走普通 API，其余走热门 API。售罄新申请全部走热门 API。
+- `gateway` 核对逐笔客户端连接事件与 Nginx 的连接序号、请求标识、路由和应用角色。完整计划与实测数不同也会使 `verified` 为 false。结合 `measured`、`routeOrIdErrors` 和 `connectionErrors` 区分漏发与实际错路由。`sentBySecond` 统计驱动发起时间，包含后续等待可用连接的请求，不代表到达网关的时刻。
+- 多活动峰段各抽取一笔已受理申请，经普通 API 按活动无票据找回，再跨入口重放三次。检查 `peakLookups` 与 `peakReplays`。正常结果等待经过独立结果服务。压后无票据找回和重复提交另见各活动 `recovery`。所有用户的终态、券归属和数据库决定仍逐笔核对。
+- `supplierToVoucherMs` 从计划发起计到供应商订单完成并关联到本人券，使用 Docker Redis 时钟校准上界。时间证据无效、数量不足或 P95 超过 2,000 ms 均判失败。双入口旧报告的供应商 P95 只计到受理。售罄场景单独运行，不叠加门店流量。
+- 观察 `feedback` 的新错误、调额原因与恢复过程，按 `pendingSamples` 区分发压并发、查询并发和主库待办。计数器包含窗口内重试，按活动的 `outcomes` 只记首笔。明确拒绝允许，未发出、结果未知、漏发终态和门店失败均不允许。该对照同时改变入口、角色、反馈策略与门店等待时间，只判断整组能否过关。
+
+#### P4 多活动入口分段
+
+下面的命令对应 12 月 17 日最终候选，两档均使用宿主机端口和 Nginx，Node 22.14.0 负责发压。固定连接计划会检查 Node 版本。可在当前 PowerShell 进程设置 `VF_P0_NODE` 指向对应可执行文件。依赖已缓存时使用 `-MavenOffline`。三个 API 和 Worker 分别通过 `-ApiTier1` 与 `-WorkerTier1` 限定编译层级，检查报告 `compilationScope` 的实测值。这些选项只作用于隔离部署。
+
+```powershell
+.\scripts\measure-deployment.ps1 -MavenOffline -Window SqlCapacity -CapacityCase multi -Entry gateway -GatewayEngine nginx -GatewayPath host -GatewayClient node -SeparateResultApi -WorkerTier1 -ApiTier1 -SqlAdmission enforce -SqlFeedbackPolicy balanced -DirectBurstWaitMs 150 -ConnectionPlan both
+# 用上述命令实际输出的报告路径替换 <run>，每档各执行一次
+node scripts/p0/capacity-ingress.mjs .local/perf/<run>/adaptive-3x250/result.json
+```
+
+每轮在 `result.json` 同目录写入 `capacity-ingress.csv`，按计划顺序保留全部 22,080 行，未发出行只记录计划、尝试获取名额的时刻和结果。只统计首次 SQL 申请。分段报告以毫秒计，`seconds` 按计划秒列 P95，`arrivals` 单独按网关收到的秒计。峰段为第 12～28 秒，右端不含，第 12～17 秒为开场五秒。
+
+- `schedule` 从计划到尝试获取名额，`toPeer` 从驱动发起到客户端开始 HTTP 调用，`socket` 为等待分配连接，`socketToWrite` 含新建连接握手。`claimHeld` 从检查名额到释放前，`complete` 从计划到驱动收齐响应。
+- `gatewayToApp` 为网关到应用过滤器。`beforeAdmission` 包含入口等待、鉴权和活动路由，`admission` 为准入检查，`afterAdmission` 到响应提交前，包含写入队列或限流后回查。会话、借连接、提交等子项有重叠，不能相加各项 P95。
+- 跨机器时间使用校时区间中点，`writeToGatewayUncertaintyMs` 给出写完请求到网关时间差的不确定度。小于误差的负数保留原值。`coverage` 只统计整个校时区间都落在峰段内的网关到达数下界。Docker 校时无效时跨机项为空，保留同机指标，整轮仍按原门槛判失败。
+
+- `seconds[].acceptedByPlan` 按计划秒归属最终拿到 202 的申请，`receipts` 按驱动收齐 202 的实际秒计。`throughput.peakAccepted` 是峰段计划中最终受理的数量，其中峰段内已收齐回执的计入 `peakReceipts`，跨到恢复段的计入 `latePeakReceipts`。用 `peakReceiptsPerSecond` 比较有效受理吞吐，分母固定 16 秒。先检查零漏发、门店、本人查券、重试和对账门槛，再比较两档各自的吞吐。
+
+<a id="p4-results"></a>
+
+### 2026-12-17 多活动与售罄实测
+
+#### 两档多活动过载
+
+固定主库总预算 40 条，分配见[运行手册](../docs/operations.md#如何识别当前运行配置)。12 秒门店预热后，两场热门活动各 600 人/秒、小活动 40 人/秒，共 16 秒。随后 8 秒分别降到 120、120、40 人/秒。每档计划 `1,240 × 16 + 280 × 8 = 22,080` 笔首次申请，此外有 36 秒门店负载。
+
+| 版本与连接计划 | 峰段计划中最终受理 | 峰段收齐 202 | 跨窗回执 | 全程受理 | 全程 429 | 核销 P95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 本次原版，全复用 | 7,514 | 7,491 | 23 | 9,752 | 12,328 | 65 ms |
+| 本次原版，每秒新建 30 条 | 3,860 | 3,811 | 49 | 6,099 | 15,981 | 117 ms |
+| 最终版，全复用 | 9,058 | 9,010 | 48 | 11,295 | 10,785 | 65 ms |
+| 最终版，每秒新建 30 条 | 8,465 | 8,424 | 41 | 10,704 | 11,376 | 65 ms |
+
+- **峰段吞吐**　两档各占 16 秒。原版每秒收齐 `(7,491 + 3,811) / 32 = 353.1875` 笔，最终版为 `(9,010 + 8,424) / 32 = 544.8125` 笔。按原始计数计算增幅 `17,434 / 11,302 − 1 ≈ 54.3%`。单档分别达到 563.125 和 526.5 笔/秒。
+- **全程受理**　15,851 增至 21,999 笔，增加 38.8%。最终两档的 44,160 笔首次申请全部发出，22,161 笔收到明确限流。21,999 笔受理均在两秒内查到本人券。小活动每秒 40 笔全部受理。门店 4,464 笔全部成功，核销 P95 按每档全程 360 笔分别计算。两档收尾待办均为零。
+- **改动**　入口占用过半时暂停借用，取得名额确有等待且占用仍高才升级重压。减少拒绝时的冗余工作，保留原回执找回。对仍有提交、队龄低且借连接快的单个等待样本，按[反馈规则](../docs/operations.md#sql-全局容量与售罄)停止累计连续压力。没有提高全局额度或数据库连接数。
+- **失败与边界**　11 轮中有三个中间候选窗口分别漏发 2,813、697、1,951 笔。最终版新建连接档一次客户端校时无效，整轮失败，表中列同一应用构建的补测。原版和最终版的应用 SHA-256 前八位分别为 `fbc77891` 和 `3cd3d9e8`。每档各取一个有效窗口，结果包含多项改动和宿主机负载波动，不能拆解成单项收益，也不能据此承诺稳定容量。
+
+#### 单活动售罄
+
+独立实验每轮持续 100 秒，每秒 1,000 人争抢总共 1,000 张券，不叠加门店流量。这三轮使用较早的构建，分别核对受理数、最终发券及封存结果。
+
+| 入口 | 首次 202 | 首次 429 | 首次 409 | 受理后判售罄 | 不同持券人 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 直达 API | 1,124 | 1,060 | 97,816 | 124 | 1,000 |
+| 网关全复用 | 1,131 | 266 | 98,603 | 131 | 1,000 |
+| 网关每秒新建 30 条 | 1,095 | 222 | 98,683 | 95 | 1,000 |
+
+每轮前三种首次响应之和为 100,000。受理数减去受理后判售罄数，均为 1,000 张券，持券人各不相同。主库封存后新增受理为零。单活动售罄触发过全局额度拒绝，多活动最终两档的全局令牌耗尽拒绝为零，后者仍需单独构造争用场景。
+
+### 默认部署的双窗口验收与回退检查
+
+在项目根目录用 PowerShell 7 执行。先启动 Docker Desktop，准备项目的 Maven 依赖和 Docker 基础镜像。依赖已缓存时可用 `-MavenOffline`。
+
+```powershell
+.\scripts\measure-deployment.ps1 -MavenOffline
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Legacy
+```
+
+第一条以项目 Dockerfile 构建应用和供应商模拟器，复用默认应用配置并由驱动分流门店和热门请求。该命令不覆盖统一网关链路。每轮独立启动门店 API、热门 API、三个 Worker、供应商模拟器及其 MySQL，通过管理接口创建未指定引擎和派发方式的活动，校验默认使用 SQL 待办。预热另一活动 200 笔，使用 `wait-with-voucher`。默认 `Both` 依次执行 600/s × 10 秒及 600/s × 60 秒各三轮，门店流量分别持续 60 秒和 100 秒。按 `-RequireMilestone` 判定，任一轮不达标都返回失败。只做单轮诊断可用 `-Window Burst` 或 `-Window Sustained`。
+
+为隔离已有数据，验收在独立网络上使用随机本地端口、独立项目名和临时镜像。主库使用 Docker 数据卷，Testcontainers 提供主库、Redis AOF、RocketMQ 和 NameServer。门店预留一个连接给压测驱动核账，主库连接总预算仍为 40。使用预置登录会话，保留请求鉴权和 CSRF 校验。记录不覆盖登录吞吐、现有主库的目录挂载性能或外部网关。默认部署的请求分流与客户端等待参数见 [运行手册](../docs/operations.md)。
+
+第二条加载 `-Legacy` 的同一份覆盖配置，校验各实例实际开关、连接池和两条领券路径。新活动省略路由应走 Broker，显式 SQL 活动仍须完成发券和本人取券。该项只验证兼容性。每次执行后在 `.local/perf/queued-capacity-*/` 查看报告、容器日志与压测逐用户时间线。双窗口按各轮验收项和跨轮校验判定，旧版 `targetMet` 含 Broker 专属指标。
+
+### 独立测量 Worker 消费余量
+
+在项目根目录用 PowerShell 7 和 Docker Desktop 执行。每条命令创建独立的临时部署，结果写入 `.local/perf/queued-capacity-*/adaptive-3x250/result.json`。
+
+```powershell
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Worker
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Worker -WorkerSlots 512
+```
+
+第一条只在隔离实验中为单活动预留 4,096 个待办名额，每次补给最多 512 笔。第二条对照部署默认的 512 个名额，每次补给最多 192 笔。生产路径的默认值不变。两组供给条件不同，无法用来判断单独调大名额的收益。
+
+同一套部署镜像启动 3 个 Worker，每实例 4 个处理线程、8 个主库连接，批量上限 32。主库总预算保持 40，夹具占其中 1 个连接。另一活动用 200 人预热后，测试通过管理接口发布库存单元活动，使用真实受理映射器占用名额、插入不同用户的 SQL 待办并在提交后发送提示。预置后连续补给，6 秒进入稳定状态，固定观察 40 秒，再停止补给、排空并逐单核账。窗口内没有 HTTP 抢券、取券和门店流量。
+
+- `supply` 基于主库可见的累计供给量减去 PENDING 数量。取计时窗口内完整读操作的首尾差值作下界。每次采样核对上次已经提交且仍保持原到期时间的旧待办。旧待办下界为零时标记 `SUPPLY_UNPROVEN`，不能据此认定消费能力不足。
+- `window` 从同一 Docker 虚拟机的主库 UTC 时间确定起点，按 Worker 事务提交前后微秒时间计数。只有整个提交区间都在窗口内的券计入下界，逐秒按提交后时间分桶。主库单调计时和容器 UTC 使用两个独立口径，不要求计数精确相等。
+- 门槛要求持续有待办、真实补货至少两批、主库与 Worker 下界均至少 28,800 张，并核对用户、订单、券、通知、库存流水、领取决定和名额。目标是 40 秒平均 720 张/秒。逐秒分布、队龄、全库锁等待和 Worker 借连接耗时供定位。该实验不代表完整领券的承载能力。
+
+### 600/s SQL 联合候选
+
+独立的 `-MysqlWriteHeadroom` 对照会把本轮临时 MySQL 的缓冲池和重做日志容量分别设为 512 MiB。保持事务与 binlog 同步刷盘。对比时两组同时设置该参数并核对 `environment.mysqlCapacity`。不传此选项沿用镜像默认值。
+
+`-MysqlGroupCommit` 仅对当轮测试容器启用 2,000 微秒的 binlog 组提交等待，关闭专用 InnoDB 日志写线程。查看 `environment.mysqlLogSettings` 的实测值。两种测试配置都保留 `innodb_flush_log_at_trx_commit=1` 和 `sync_binlog=1`。要观察阻塞，可单独追加 `-LockSamples`，查看 `apiDiagnostics.mysqlSampleTimeline` 中的会话状态、等待类型和日志 I/O 增量。采样会增加负载，结果单列。
+
+运行前启动 Docker Desktop，准备好项目内离线 Maven 仓库和测试镜像。下面命令每次独立启动，热门窗口 60 秒，门店窗口 100 秒，使用 40 个数据库连接。预热活动领取和本人取券各 200 次。`start.cmd` 默认启用 `VF_INTEGRATED_CLAIM_FLOW`。独立应用未配置时保持关闭。下方对照脚本通过 `-IntegratedClaimFlow` 单独向测试进程传递该开关。
+
+```powershell
+$mixed = @{
+    MavenOffline = $true
+    BuildDirectory = '.local/tmp/claim-perf-' + [guid]::NewGuid().ToString('N')
+    Cases = 'adaptive-3x250'
+    Scenarios = @('mixed')
+    BurstRate = 600
+    SqlInbox = $true
+    UnitPool = $true
+    InboxBatchLookup = $true
+    InboxCapacity = 512
+    InboxAdmissionBatchWindowMs = 5
+    WorkerConnections = 24
+    ApiConnections = 10
+    HotApiConnections = 6
+    HotApiProcessors = 6
+    WorkerProcessors = 4
+    WorkerReceiveBatchSize = 24
+    ConsumerThreads = 4
+    Buckets = 16
+    BucketGroups = $true
+    WriteIsolation = $true
+    StatusCache = $true
+    SingleLedger = $true
+    Inflight = 4096
+    FeedbackMode = 'enforce'
+    FeedbackMaxRate = 1100
+    ServiceRate = 500
+    QueueBudgetSeconds = 7
+    QueuedRate = 1300
+    QueuedBurst = 1300
+    InitialPollBackoff = $true
+    DockerPeers = $true
+    SeparateStoreApi = $true
+    DockerStoreApi = $true
+    HotApiVirtualThreads = $true
+    IncludeVoucher = $true
+    WarmupCount = 200
+    WarmupRate = 600
+    WarmupResults = $true
+    WorkerDiagnostics = $true
+    IngressDiagnostics = $true
+    IngressOutput = 'Quiet'
+}
+$baseline = @{ WorkerBatchSize = 24; ResultVoucherBatchSize = 16; InboxAdmissionBatchSize = 16 }
+$candidate = @{
+    IntegratedClaimFlow = $true
+    WaitForResult = $true
+    InboxAdmissionBatchSize = 32
+    WorkerBatchSize = 32
+    ResultVoucherBatchSize = 32
+    DirectWaitMs = 5
+}
+$window = @{ Rounds = 1; BurstSeconds = 60; MixedSeconds = 100 }
+.\scripts\test-queue-capacity-milestone.ps1
+.\scripts\measure-queue-capacity.ps1 @mixed @baseline @window
+.\scripts\measure-queue-capacity.ps1 @mixed @candidate @window
+.\scripts\measure-queue-capacity.ps1 @mixed @candidate @window
+.\scripts\measure-queue-capacity.ps1 @mixed @baseline @window
+```
+
+对照时核对每份报告的 `workerJarSha256`、`environment.flowPeers` 和 `environment.storeApiPlacement`。`-DockerStoreApi` 需要门店容器能够经 `host.docker.internal` 回连本机测试供应商。省略该选项可使用原来的宿主机门店，必须分组对照。两种部署均由宿主机发压。
+
+候选保留常规 16 笔收集上限，已有积压时最多从队列取 32 笔。Worker 的活动提示最多合并 24 ms，每实例另有一次间隔 100 ms 的兜底扫描，取满一批可以立即继续。客户端区分领取和等待连接池，结果侧最多 96 个在途请求。`livePolling.openingHandoffs` 计入回执至首次 GET 发起的全部排队时间。`commitToPublicationMs` 只统计确认发布的通知，仍以实际发券事务退出记录判定提交。进程启动后检查各池、订阅和首扫，先通过一致性，再检查每轮输出的验收通过数。持续候选两轮均达标后，用 `.\scripts\measure-queue-capacity.ps1 @mixed @candidate -Rounds 3 -Both600Windows -RequireMilestone` 正式验收。
+
+#### MySQL 持久化存储对照
+
+在 Windows Docker Desktop 上运行。复用上面的 `$mixed`、`$candidate`、`$window` 参数定义，独立启动各轮。`-MysqlStorageRoot` 指定一个已有且允许写入的本地父目录，脚本在其中新建随机命名的空子目录并挂载到本轮 MySQL 的 `/var/lib/mysql`。路径经过重解析点时会拒绝执行。不要把已有数据库目录作为测试目录。省略此参数时使用镜像的 Docker 本地卷。
+
+```powershell
+$storageCase = @{ MysqlGroupCommit=$true; MysqlWriteHeadroom=$true; LockSamples=$true }
+.\scripts\measure-queue-capacity.ps1 @mixed @candidate @window @storageCase
+.\scripts\measure-queue-capacity.ps1 @mixed @candidate @window @storageCase -MysqlStorageRoot '.local/tmp'
+# 仅在已允许使用 E 盘临时目录且确认另一块物理盘时运行
+.\scripts\measure-queue-capacity.ps1 @mixed @candidate @window @storageCase -MysqlStorageRoot 'E:\'
+```
+
+核对 `environment.mysqlStorage` 中的挂载方式、文件系统、宿主机根路径和日志位置。使用绑定目录时还要验证宿主机生成的 MySQL 标识、redo 目录和 binlog 索引。脚本在 Maven 退出并核实测试容器停止后清理本轮空目录衍生的数据文件，遇到未知链接或仍在使用的目录会保留目录并报错。测试报告留在项目 `.local/perf`。在本机执行 `Get-Partition -DriveLetter C,D,E` 可以核实盘符对应的磁盘编号，仅更换 Docker 卷名不足以证明换了物理磁盘。比较两个盘时应保持相同挂载方式，另列默认卷作为参考。
+
+将脚本打印的报告路径传入 `$report` 后可查看本轮诊断。保留原始服务端日志和时间线。
+
+```powershell
+$io = .\scripts\read-queue-storage.ps1 -Report $report
+$io | Select-Object planned,accepted,issued,timely,cohorts,middle,passed
+$io.seconds | Where-Object { $_.planned429 -or $_.workerLogCommits -lt 300 }
+$io.syncObservations | Sort-Object statementMs -Descending | Select-Object -First 10
+$io.slowStatementSamples | Sort-Object maxStatementMs -Descending | Select-Object -First 10
+$io.storeRejectIntervals
+$io.longestPermitHolds
+```
+
+`planned429` 按用户计划发起秒归组，`receipts` 及 `workerLogCommits` 反映当秒回执与提交日志流量，不能混作同一批申请。`databaseMs` 是数据库原始时钟相对热门起点的毫秒差，需结合 `databaseClock` 误差区间。门店许可按调用开始时刻给出可能落入的秒区间。`statementMs` 是采到等待时该语句已经经历的总时长，`largeMiscDeltas` 是相邻采样间日志杂项等待增长至少 500 ms 的记录，均不能作为单次刷盘用时。`fullSamples=0` 表示未取得全量数据库快照。所有采样只用于定位原因，验收仍按原逐人门槛和保守提交边界执行。
+
+#### 发券写入对照
+
+在前面定义的 `$mixed`、`$candidate` 和 `$window` 下逐次独立启动。下面使用 Docker 本地卷。对照挂载目录时，为前两轮追加相同的 `-MysqlStorageRoot` 和 `-LockSamples`。分段诊断与无分段诊断的结果分别记录。
+
+```powershell
+$writeCase = @{ MysqlGroupCommit=$true; MysqlWriteHeadroom=$true }
+.\scripts\measure-queue-capacity.ps1 @mixed @candidate @window @writeCase -IssueStages
+.\scripts\measure-queue-capacity.ps1 @mixed @candidate @window @writeCase -IssueStages -IssueValues
+.\scripts\measure-queue-capacity.ps1 @mixed @candidate @window @writeCase -IssueValues
+```
+
+`-IssueValues` 开启本地直领和 SQL 待办的批量写入，`start.cmd` 默认开启 `VF_ISSUE_VALUES`，独立应用未配置时关闭。直领复用订单号和单券生成键。待办按活动与用户取已建订单，按订单取券号，按用户关联领取号。库存流水、券、通知、完整领取决定、待办终态和席位归还同事务提交。Broker 仍先占领取决定。压测报告的 `localIssueAudit` 分别核对热门与门店订单、券主、门店、有效期、核销码存在性、通知关联及两版流水。核对成功仅表示已发券数据一致，仍须检查计划人数、分段、门店和中段门槛。
+
+`-IssueStages` 只在成功发券事务提交后记录一行微秒耗时。将对应报告路径赋给 `$report`，核对样本覆盖，再对照开场与全程。
+
+```powershell
+$s = .\scripts\read-issue-stages.ps1 -Report $report
+$s | Select-Object clockValid,issueValues,issueStages,workerRowsMatch,storeRowsMatch
+$s.worker.opening.stagesUs
+$s.store.opening.stagesUs
+$s.seconds | Where-Object { $_.planned429 -or $_.directRejected -or $_.supplierRejected }
+$s.worker.slowest
+$s.permits.longest
+```
+
+按事务开始时间与校准偏差中点分秒，热门只取正式活动，门店取完整混合窗口，开场均取热门前 10 秒。每批是一个样本，分位数不能相加。`orders` 包含批量回查订单号，`vouchers` 包含批量回查券号，`slotReturn` 为完成待办及释放席位的语句时间。实际席位在提交后可见。`commit` 包含事务同步回调，`total` 从事务建立后计至提交回调，未计借连接。门店许可另按请求开始归组。验收仍使用逐人到达分段和提交时间上下界。
+
+#### 开场预热对照
+
+以下参数分别追加到相同的混合压测命令上。各轮只跑一个场景，固定线程模式、连接数、结果协议和正式流量。诊断时指定 `-Rounds 1`，以独立启动后的首轮为准。
+
+| 目的 | 预热参数 | 观测内容 |
+| --- | --- | --- |
+| 复核常规基准 | `-WarmupCount 200 -WarmupRate 600 -WarmupResults` | 发券排空后才开始查券，保留正式验收配置。 |
+| 增加预热量 | `-WarmupCount 1800 -WarmupRate 600 -WarmupResults` | 维持顺序预热，单独观察增加预热量后的变化。 |
+| 读写重叠 | 上一行再加 `-WarmupOverlap` | 每个用户收到 202 后按原协议开始轮询或等待。正式流量前先排空预热活动，并逐笔校验本人券。 |
+| 零业务预热 | `-WarmupCount 0`，去掉两个预热开关 | 跳过预热活动、试领和结果查询。进程就绪、数据准备和门店背景负载仍会运行。 |
+
+整秒轮询至少等待 1 秒，200 笔按 600/s 发出时通常来不及重叠。`warmup.traffic` 记录首笔 POST 至末笔发送的跨度和首次 GET 相对首笔 POST 的时间。`firstQueriesDuringPost` 为至少一笔 POST 尚未返回时启动首查的人数。`shared100msBuckets` 为两类请求均有发起的 100 ms 时间桶数。重叠实验要求两项均大于零，否则停止该轮。重叠时 `elapsedMs` 与 `resultsElapsedMs` 时间区间有交集，不能相加。零预热和重叠预热仅用于诊断，600/s 正式验收要求常规预热 200 笔。
+
 600/s 双窗口验收在选定配置的压测命令中加入 `-SeparateStoreApi -Both600Windows -RequireMilestone -BurstRate 600 -Rounds 3 -Scenarios mixed -FeedbackMode enforce`，由脚本设置窗口时长。脚本打包一次，在 60 秒和 100 秒门店负载的第 20 秒分别叠加 10 秒和 60 秒的抢券窗口。每种时长独立启动三次，每次只取预热 200 笔后的首轮。六轮逐一过线，且制品 SHA-256、环境、资源配置、结果协议和预热速率一致才通过。每个自然对齐到热门窗口起点的 1 秒区间计划 600 笔，允许边界调度偏差，每秒实发须在 570–630 笔，窗口内实发总量须分别等于 6,000、36,000。持续轮还检查中间 40 秒的提交量、积压和单元池真实补货。单窗口单轮诊断可指定 `-BurstSeconds`、`-MixedSeconds` 和 `-Rounds 1`，用于筛选候选配置。
 
 `-UnitPool` 通过生产管理 API 创建库存单元引擎活动，并将请求交给独立消费组。`-HotApiConnections` 大于零时，热门入口和领取状态查询由单独的 JVM 办理，值为该进程的连接上限。比较方案时将这个上限计入总连接预算。
@@ -27,6 +431,250 @@
 默认由同一个测试 JVM 运行发压客户端和门店 API。`-SeparateStoreApi` 将门店 API 迁到单独的宿主机 JVM，报告记录 `environment.loadLayout=driver-and-store-api-separate`。使用时须配置 `-HotApiConnections`，并使用脚本自动配置的 Redis 会话。可与 `-DockerPeers` 联用，热门 API 与 Worker 使用独立容器。发压客户端、门店 API 和 Docker 共用本机 CPU，正式对照需记录各轮的部署和资源配置。
 
 开启 `-SeparateStoreApi` 后，从 `-ApiConnections` 中划出一个连接供测试数据准备和对账使用，剩余连接供门店 API 使用。配合 `-WriteIsolation` 时，余量中含 2 个核销专用连接，因此 `-ApiConnections` 的最小值为 4，普通配置的最小值为 2。`-ConnectionAttribution` 的连接采样限于门店 API 在测试 JVM 内运行的拓扑。
+
+### 门店直领停顿和主库提交边界
+
+在项目根目录用 PowerShell 7 执行。每条命令使用独立 Docker 部署，主库连接预算仍为 40。前两条保持原混合流量。最后一条主动制造锁等待，只用于验证拒绝原因和诊断记录。
+
+```powershell
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Burst -StoreProbe
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Sustained -StoreProbe
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Burst -StoreLockControl
+```
+
+门店调试日志保留 `VF_DIRECT_CLAIM`，并在同一请求结束时输出 `VF_DIRECT_STAGE_NS`。报告的 `storeClaimTimings.directStages` 和 `supplierStages` 统计成功请求中有记录的阶段，单位毫秒。各阶段分位数不能相加。提交由事务管理器的提交前后回调界定，包含数据库往返。通过 `slowOrFailed` 查看许可持有至少 100 毫秒的请求和异常、拒绝的明细。偏移量从门店开场算起，阶段耗时单位纳秒。重试的耗时累加，只记录首次连接号。池活跃和排队数取借连接前采样峰值，-1 表示没有采到。
+
+`-StoreProbe` 使用压测驱动已有的连接，查询临时主库的行锁、会话事件和日志文件等待计数。通常间隔约 250 毫秒，热门开场后第 20～30 秒缩短到约 40 毫秒。按 `apiDiagnostics.mysqlSampleTimeline` 实际起止时间核对。通过 `firstConnectionId` 对齐活跃会话和锁等待，采样空白无法排除瞬时阻塞。日志文件的 MISC 操作包含同步、打开、关闭等，不能直接解释为刷盘时间。
+
+`-StoreLockControl` 自动启用门店诊断，限定为单轮突发。计划在热门开场后 25.020～25.490 秒对本轮临时门店活动持有排他行锁，使用同一驱动连接查询被阻塞的连接号，再回滚。实际时间和连接号见 `storeLockControl`。这段时间驱动的其他采样会等待。此对照不参与容量验收。
+
+持续混合压测启用 SQL 待办和入口诊断后，`mixedCommitSnapshots` 在原中段起止点两侧读主库。只取整次读取都位于边界同一侧的结果。按回执到达时间与尚未完成的用户集合求积压范围，记录主库微秒时钟和客户端读取区间。只有所有计划热门用户都核账成功后才判断完成量。上下界重叠时可能无法判定。正式检查仍使用原有 `sustainedInterval`。门店拒绝单独影响整轮结果，热门排空时间按热门链路计算。
+
+### 开场定位与门店拒绝
+
+固定 `-Scenarios mixed -Rounds 1 -SeparateStoreApi -WriteIsolation -IngressDiagnostics` 及其他负载参数。先只切换 `-HotApiVirtualThreads`。若门店拒绝来自直领并发许可，再固定热门 API 线程模式，分别跑 `-DirectWaitMs 0`、`5` 和 `10`。每次独立启动并核对制品哈希。应用配置 `VF_DIRECT_WAIT_MS` 允许 0–10 ms，默认 0 立即拒绝。启用写隔离后，普通和供应商领取在进入事务前最多等待这一时长获取许可，超时仍返回 429。用户及活动限流规则保持不变。
+
+| 报告字段 | 解读方法 |
+| --- | --- |
+| `hotOpeningSeconds` | 前 10 秒逐秒按计划发起分组。`sent` 表示组内实际发出的笔数，`sentInSecond` 表示这一秒实际发送的笔数。`receiptsOver200Ms` 从计划发起计，只统计成功的 202。首 10 秒总体分位数见 `hotArrivalCohorts[0]`。 |
+| `ingressTraceTimings.openingAcceptedBySecond` | 按活动和用户关联入口日志，逐秒查看匹配数、过滤器前耗时上界和 SQL 持久受理耗时。各段 P95 不能直接相加。 |
+| `openingResourceSamples` | 独立进程按秒采样，保留开场前 2 秒至后 12 秒。门店使用 `hostClock`，热门 API 和 Worker 使用 `commitClock`，按校时区间中点估算相对时间，校时无效则该进程样本留空。GC、JIT 和计时器均为累计值，区间均值用相邻样本的总耗时差除以次数差。连接池等待数和活跃请求数是瞬时值，可能遗漏短峰。 |
+| `resourceWindow` | 同一组进程从热门开场前 2 秒采到本轮等待业务排空结束，`throughRelativeMs` 含混合流量余下时段。`samples` 按进程保留源时间与相对时刻，`coverage` 统计首末点、倒序次数、含首尾边界的最长间隔与超过 1,500 ms 的间隔数。校时失败看 `clockValid`，不可把空样本当作没有停顿。 |
+| `storeClaimRejections` | 分开核对 `direct` 与 `supplier` 的客户端 429 和服务端计数差。`claim_user`、`claim_campaign`、`concurrency` 分别为用户限流、活动限流和直领并发许可耗尽。若 `countsMatch=false`，先核对缺失计数。 |
+| `storePermitContention` | `contended` 为首次未拿到许可的笔数，`grantedAfterWait` 为随后等到许可的笔数。结合 `flows.*.successfulP99Ms` 查看普通领取与核销尾延迟。仍须逐项检查全量成功、持续提交和两秒见券门槛。 |
+| `storeClaimTimings` | 启用独立门店、写隔离和入口诊断时，按普通与供应商分别记录通过 Redis 后的直领请求。成功请求的许可等待、持有、借连接和事务耗时分别见 `permitWait`、`permitHeld`、`acquire`、`transaction`，许可被拒单看 `rejectedWait`。每次请求按重试累加，事务内借连接已包含在事务耗时内。 |
+
+### 开场 HTTP 连接、Redis 与宿主机
+
+在 `-SqlInbox -HotApiConnections 6 -SeparateStoreApi -IngressDiagnostics` 的隔离压测中，按热门窗口起点对齐以下字段。保留同一构建和资源预算。改变预热量的结果只用于诊断，正式 600/s 验收仍要求 200 笔。
+
+| 报告字段 | 采样与使用 |
+| --- | --- |
+| `clientTransport.bySecond` | 热门 API 的 POST、GET 按发压端实际调用 HTTP 客户端的秒数归组。测试专用过滤器按 Servlet 连接 ID 区分首次观测与复用，包含预热历史。响应只带分类与入口时间。缺少响应标记单列 `withoutMarker`，无法按连接分类。每组 `peakHotInFlightAtStart` 是该类请求开始时热门 POST、GET 合计在途峰值。 |
+| `firstToEntryUpperMs / reuseToEntryUpperMs` | 发起至进入过滤器的上界，包括客户端调度、传输、端口转发与服务端排队。校时无效时留空。另用同一客户端时钟看 `toHeadersMs` 与 `headersToBodyMs`，失败保留 `failureMs`、异常类型链和白名单原因，未能细分的记作 `UNCLASSIFIED`。 |
+| `clientTransport.loopbackTcp` | 独立线程向隔离热门 API 的宿主机回环端口新建一次 TCP 连接，最长等待 1 秒，随即关闭。容器同网模式间隔 500 ms，其他模式为 1 秒。无业务请求。仅作端口可达性和建连耗时的同期参考，无法代表某笔 HTTP 请求的握手时间。 |
+| `listenerDiagnostics` | 另启用 `-DockerPeers` 时，热门 API 容器每次间隔 500 ms 读取本地监听队列和内核累计计数，再向自身 HTTP 端口做相同的 TCP 探测。按 `kernelRelativeMs` 差分内核计数，按 `relativeMs` 查看连接结果。两端独立采样，校时有效时以偏移区间中点近似对齐，失效时只保留本地时刻。 |
+| `storeOpening` | 门店混合窗口按热门开场前 2 秒至后 20 秒归组。分别看客户端发起和收到结果的秒数、服务端拒绝时刻、Redis 超时原因行数和带会话保存栈的日志条目。门店 Redis 命令差分保留实际采样起止。主机校时无效时仅使用客户端数据。 |
+| `commitBoundaries` | 持续窗口复算原始提交上下界和边界未提交人数区间。`gateMatches` 检查与原中段统计是否一致。加 `-WorkerDiagnostics` 后，SQL Inbox Worker 在提交前后记录微秒时刻，`workerMicros` 沿用原校时外界，`commonOffsetSensitivity` 另假设全程有共同偏移。两项均不参与门槛。 |
+| `resourceWindow.samples.*.metrics.redisCommands` | 各进程 Lettuce 命令从写入事件至客户端 Future 完成的累计计数与耗时，含异常和取消。按相邻样本差分看 `completed`、`totalMs`、`over100Ms`，按类型看 `byType`。`peakInFlight` 为上次采样以来的峰值，`inFlight` 为瞬时值，`untracked` 为未能关联 Future 的命令计数。不记录键、值和原始错误。 |
+| `redisServerDiagnostics` | 发压端独立线程约每秒对隔离 Redis 执行一次只读 INFO，保留指定计数、耗时、失败及超时。以 `commands` 下同名命令的 `usec` 差除以 `calls` 差计算服务端平均执行微秒数。覆盖所有客户端和脚本内部命令，不能从单个 JVM 的客户端延迟中直接减去这个均值。 |
+| `apiDiagnostics.hostSamples` | 发压 JVM 按秒记录宿主机和本进程 CPU 比例、可用内存、累计 GC 和 JIT 耗时、采样延迟和开销。使用 `hostClock` 对齐此处及 Redis INFO 的驱动时间。与 `-LockSamples` 相互独立。 |
+| `clockDiagnostics.host / redis` | 复用原主机时钟与 Redis TIME 校时请求，以发压端单调时钟为基准。各自的 `bounds` 与 `hostClock`、`databaseClock` 一致。容器同网模式使用 Redis TIME 代表容器时钟，未直接向 MySQL 询时。 |
+
+校时诊断按发起时间排列 `readings`。每项记录相对热门开场的毫秒数、耗时纳秒数及允许的客户端偏移区间。Redis TIME 超过 50 ms、无返回值或调用异常时，分别以 `TOO_SLOW`、`NO_TIME`、`ERROR` 标记并排除。`phases` 按开场前、窗口中和结束后三个阶段统计纳入样本数、最大下界与最小上界。缺阶段或所有纳入样本没有共同交集时，仍判校时无效。有效时的判定沿用原始全区间外界。
+
+首次失去交集时，`firstConflict.lowerIndex` 和 `upperIndex` 分别指向当时最大下界与最小上界在完整 `readings` 中的下标，从 0 开始。`gapMs` 为两界相差的毫秒数。冲突时刻只表示此时首次检测到偏移不相容。单纯缺阶段不会产生冲突样本对。
+
+各采样点可能错开或遗漏短峰。比较区间累计值需保留实际采样边界，校验时间有效性及覆盖率。额外 TCP 连接与 INFO 采样不计业务请求数。`listenRxQueue` 是该端口的瞬时积压。`ListenOverflows`、`ListenDrops` 等累计量覆盖容器网络命名空间，事件可能重叠或包含重传，不能相加或换算成用户数。不可读的内核指标留空，计数回退时检查 `counterResets`。
+
+Worker 观测复用提交日志，`VF_COMMIT_US` 记录同一事务在 Spring 提交前后的两个时刻。决策列仍为毫秒精度。读取不到或时序异常的事务退回原始边界，核对 `windowRows`、`invalidWindows` 与 `issuedRows`。缺校时或提交证据时不输出跨时钟估计。
+
+预热 POST 失败时，`Warmup POST failures` 汇总 HTTP 业务码或传输异常分类，仍会中止该轮。混合窗口按实际发起秒在 `clientTransport.bySecond` 的 `errors` 中汇总异常链，逐笔业务结果保留原判定。服务端路由已写出状态码时，客户端仍可能未读完正文。不要用路由记录数推算成功回执数。
+
+### SQL 受理合批诊断
+
+排查受理停顿时，固定同一构建、预热、负载和资源预算。使用 `-DockerPeers -SqlInbox -IngressDiagnostics` 独立启动，先跑无锁采样基准，再选一种诊断方式。容量判定沿用原门槛。
+
+| 采样选项 | 隔离 MySQL 中的观测 |
+| --- | --- |
+| 两项均关闭 | 容量基准，保留原轮前轮后全库行锁计数及应用批次计时 |
+| `-SessionSamples` | 每秒取活跃会话、行锁等待边和死锁计数。计数增加时才读取最近一次死锁。跳过事务年龄、每秒全库状态和文件 I/O 查询 |
+| `-LockSamples` | 完整快照，另查事务年龄、全库状态及文件 I/O，适合短时专项对照 |
+
+两个选项互斥。先用 `InboxSamplingIT` 在已知行锁等待上对照两种查询，再按真实负载的 `mysqlSampleTimeline` 核对查询次数、各项耗时与失败数。
+
+- `inboxBatchTimings.slowBatches` 保留耗时至少 500 ms 的事务尝试。按 `writer`、`connectionId`、`attempt` 和 `claimIds` 关联，`queueNanos` 与领取号顺序一致。`stages` 的起止纳秒相对批次起点，使用 `earliestStartMs/latestStartMs` 映射到热门窗口。JDBC 提交包含在收尾中。先校验 `tracedAttempts`、`attemptsWithConnectionId`、`inboxBatchTracesComplete` 和 `inboxFinishBreakdownComplete`。500 ms 只用于筛查。
+- `inboxBatchTimings.writerDiagnostics.attempts` 保留含重试在内的每次事务及插入、JDBC 提交阶段，不记录领取号。`all`、`opening`（前 10 秒）和 `steady`（第 30 至 40 秒）同时按写线程和合计汇总。按批次开始时刻的校时中点归组。校时无效时只保留全轮汇总和本地时间。`takeInterval` 只用同一窗口、同一写线程相邻两次不同的首笔出队时刻，重试不重复计入。间隔包含处理上一批及等候下一批的时间。`depth` 在取出首笔后、批量取出前读取，可能有并发入队，无法据此还原每次拒绝的瞬时队深。内存队列上限 256，`-InboxCapacity` 控制数据库席位。
+- 两种采样在 Docker 的 SQL 入口诊断中仅对本轮临时测试库开启 `events_waits_current`，用 `mysqlCurrentWaits` 核对是否启用。每秒用现有驱动连接查询其他活跃会话。`mysqlSampleTimeline[].sessions` 保留事件类别、连接号和概括后的会话状态。`sessionError` 表示查询失败，空列表表示查询成功但未采到活跃连接。`statementElapsedUs` 是快照时的语句已耗时间。单次快照无法给出连续等待时长。
+- `lockSamples` 将锁事件关联的语句类别 `waitingStatement`、`blockingStatement` 与两方当前语句分开。匹配依据 `waitingBasis` 和 `blockingBasis` 为同线程事件号相等（`EXACT`）、落在历史语句起止区间（`HISTORY_RANGE`）或位于活动语句起点之后（`ACTIVE_RANGE`）。后两种只列为候选。缺证据时留空，不能用当前语句补填持锁语句。
+- 轻量模式的 `apiDiagnostics.deadlockEvidence` 以预热后计数为起点。每次只保留最新一例的结构化证据，计数增量、抓取数、完整环数和未捕获数分别记录。轮询失败与计数重置单列。解析器只识别测试库收件箱相关表与索引，逐边核对表、索引、表空间、页和记录位置，缺失受害方或无法闭环时标为不完整。原始引擎状态、SQL 文本和记录内容不写入报告。`inboxMysqlObservations.victims` 仅在校时有效时，按完整环的受害连接、两次轮询之间的时间范围和回滚结果列出候选批次下标。没有候选或存在多个候选时不归到具体批次。
+- `inboxMysqlObservations` 通过物理连接号和时间区间匹配 `SESSION`、行锁等待方 `WAITER` 和阻塞方 `BLOCKER`。`tick` 为采样序号，`row` 指向本次会话列表或本轮 `lockSamples`。`candidates` 是 `writerDiagnostics.attempts` 的下标，均从 0 开始。计入整个采样查询耗时和原校时外界后，唯一候选完全覆盖采样且阶段明确时才标记 `INSERT` 或 `JDBC_COMMIT`。`POSSIBLE` 只有一个时间相交的候选，`AMBIGUOUS` 存在连接复用歧义。不同连接、无连接、时段不重合和校时失效分别列出。全库日志文件计数只作同期对照，不能归到某个写线程。
+- `inboxTimeoutTraces` 关联超时事件、尝试、首次响应和终账。即使未收到领取号，也按同一活动和用户推导的领取号核对。撤回仅代表成功移出本地队列，未撤回要进一步检查写入尝试。受理尝试结束与 Worker 最终发券提交分开记录，后者的源时钟见 `commitClock`。恢复查询不能补计首次申请成功。
+- `resourceWindow.samples` 中的 `gcPause`、`processCpuMs` 和 Linux 可见的 `cgroupCpu` 为累计值，比较相邻差值。GC 暂停不覆盖所有 JVM 停顿。另看调度迟到 `sampleDelayMs` 与采集开销 `snapshotCostMs`，后者不含序列化和日志写出。缺失计数器留空。
+- `apiDiagnostics.mysqlSampleTimeline` 在开启锁采样后每秒记录一次，核对驱动端采样区间、各查询耗时、错误和日志文件累计 I/O。对齐 `lockSamples` 的等待与阻塞连接 ID、`resourceSamples` 的全局状态和慢批次。锁快照每次最多 16 行，可能漏掉短时等待。文件 `miscWaitMs` 包含同步、打开和关闭等操作，不能单凭它判定刷盘停顿。独立门店模式下 `apiDiagnosticsScope=driver-fixture`，驱动进程资源不能代替热门 API 的采样。
+
+固定 `-SqlInbox -UnitPool -IngressDiagnostics -InboxAdmissionBatchSize 16`，分别用 `-InboxAdmissionBatchWindowMs 5`、`3`、`1` 独立启动。窗口从首笔申请入队开始计算，满批或首笔等待已超窗时立即提交。它无法限制全部排队时间。正式 600/s 系列要求各轮的批量和窗口相同。
+
+- `inboxAdmissionMetrics.rejectedByReason` 统计实际返回的 SQL 受理 429。`queue_full` 为本地入队失败，`stopping` 为停机时从队列移出，`slots_unavailable` 为事务未拿到足够名额，可能包含被其他事务锁住的名额。成功重放不计入拒绝。另查 Redis 准入和客户端状态码。
+- `inboxBatchTimings.all` 按本轮活动汇总，`opening` 按校时区间中点估算在热门窗口前 10 秒启动的事务。校时无效时省略后者。开场事务和按用户计划到达统计的 `hotOpeningSeconds` 分组边界不同。
+- `attempts`、`attemptedRows` 和 `batchSizes` 包含重试，`retriedRows` 是再次尝试的行数。实际平均批量为尝试行数除以尝试次数。`outcomes` 记录成功、唯一键冲突、死锁和其他异常。若 `inboxBatchTracesComplete` 为假，检查日志和计量器的尝试次数、行数差异。成功事务也可能只接收部分请求，最终受理量以唯一回执和数据库对账为准。
+- `queue` 按申请统计首次办理前的排队耗时。`stages` 按成功事务统计开启事务、查原申请、校验活动、锁定空闲名额、更新名额、写待办、提交收尾和事务总耗时。分位数单位为毫秒，未执行的步骤不参加该步骤的统计。`finish` 从事务回调结束计到事务模板返回，包含事务清理等开销，不能直接当成数据库刷盘时间。
+
+### 持久受理后的 202 回执
+
+独立热门 API 开启 `-SqlInbox -UnitPool -IngressDiagnostics` 后，查看 `ingressTraceTimings.receiptTimings`。按活动和用户匹配成功请求，要求客户端和服务端均为 202，且有领取号返回标记。只记录时长和次数，不记录票据或响应正文。不开启入口诊断时直接使用原响应。
+
+- `all` 为全部匹配样本，`opening` 与 `later` 按计划发起时间在第 10 秒处分组。`slowest` 为整轮实际发起至收到成功回执最慢的 5%（向上取整），与 `slowestFivePercentAccepted` 使用同一批人。
+- `stages` 给出各段及 `total` 的样本数、P50、P95、P99，单位为毫秒。`longestStage` 按单笔最长阶段计数。`writeCalls`、`flushCalls`、`sessionSaves` 为调用次数，`requestsWithSessionSave` 为观察到保存的请求数。
+- `complete` 要求有效分段覆盖全部已发送且有效的成功请求，至少一笔，且无重复入口记录。还需核对 `requestsWithSessionSave` 和刷新次数。会话计时依赖独立热门 API 的测试探针，未观察到保存时无法据此估计保存成本。旧版入口日志仍可统计原有阶段。
+
+同一行 `VF_CLAIM_ROUTE` 前可出现 `VF_RECEIPT_NS`。前九项按下表顺序记录纳秒数，随后为九项之和及写入、刷新、会话保存次数。解析时拒绝缺项、负值、溢出、合计不符或没有写入的分段。单笔时长可以核对加总，各列分位数不能相加。
+
+| 阶段 | 计时范围 |
+| --- | --- |
+| `ticketSign`、`responseBuild` | 领取号返回后签发票据、直至构造完响应的其他工作 |
+| `beforeWrite` | 响应构造完毕至首次流操作，包括框架处理和首次写入前的序列化 |
+| `write`、`flush` | 委托底层流写入、刷新或关闭与刷新响应缓冲区的累计调用时间 |
+| `betweenWrites`、`filterTail` | 各次流操作之间、最后一次操作结束至入口过滤器返回的间隔 |
+| `sessionBeforeFlush`、`sessionAfterFlush` | 首次观测到刷新完成前、后调用 Redis 会话仓库 `save` 的耗时，已从上述间隔中扣除 |
+
+计时从控制器拿到领取号开始，包含线程调度等待。过滤器结束时客户端可能已经收到回执。判断 200 ms 指标仍用客户端 `hotDelivery.planToReceipt`，分析会话保存时须区分刷新前后。
+
+#### 持久受理后的回执缺失
+
+同一配置下，`ingressTraceTimings.receiptExceptions` 按首次异常阶段、入口状态、客户端实际结果和终账分组。仅统计已匹配到 `INBOX_COMMITTED` 且客户端回执无效或入口检测到异常的请求。未匹配到入口的请求仍须核对逐笔证据。客户端完成校验后才算收到有效回执。
+
+- 入口日志的 `VF_RECEIPT_FAILURE` 保留首次失败阶段。会话保存分为 `SESSION_BEFORE_FLUSH`、`SESSION_AFTER_FLUSH`，输出流分为 `WRITE`、`FLUSH`。其余为请求链异常退出 `CHAIN`、状态异常 `STATUS` 或未观察到写入 `NO_WRITE`。出现该标记时不输出 `VF_RECEIPT_NS`。
+- `UNOBSERVED` 表示客户端缺少有效回执，但未定位到服务端失败阶段。入口 202、完成一次写入或成功刷新都不能证明客户端收到完整正文。热门申请出现传输异常时，逐笔结果保留异常类型链及分类，如 `INCOMPLETE_RESPONSE`，省略异常消息。
+- `inboxReceiptRecovery` 在混合窗口、性能指标和逐笔记录固定后运行。对已发出申请、没有有效回执且终账有本人可用券的用户，按计划顺序使用原会话执行一次[按活动取券](../docs/api.md)，校验领取号、订单、券、门店和核销码。最多串行查 256 人，12 秒后停止发起新查询，单次请求仍按原超时处理。报告列出符合条件、已查、核对成功、未查人数及失败分类。符合条件人数为零代表本轮没有可恢复样本。查询不补提申请，也不回填首次回执、两秒达标人数或一致性结果。
+
+### 热门入口的 Redis 会话连接对照
+
+使用独立热门 API、`-SqlInbox -IngressDiagnostics`。基准组由会话和业务命令共享 Lettuce 连接。对照组仅增加 `-HotApiIsolatedSessionRedis`，由测试探针给热门 API 的 Spring Session 单独分配一个连接工厂，沿用同一 Redis、数据库、客户端配置及命令超时。其他进程和独立结果 API 不切换，保持两组的 `-HotApiAtomicSessionTouch` 设置一致。
+
+两组在预热前分别通过业务和会话模板读取两次 Redis 连接编号。各模板须复用自己的连接，两个模板的编号应按组别相同或不同。报告只记录 `ingressTraceTimings.sessionRedisConnection`，预期为 `SHARED` 或 `ISOLATED`。缺失、冲突或与开关不符的结果不能作为对照。核对两组热门进程的 `redisCommands.byType` 均覆盖会话和业务命令。
+
+- `ingressTraceTimings.sessionDiagnostics.bySendSecond` 按客户端实际发起秒统计首 10 秒申请、403 各类结果、限流不可用和 429。没有匹配到控制器的请求也计入客户端统计。成功回执只在完整的会话分段通过校验后记录刷新前后的保存耗时。
+- `VF_SESSION_FAILURE` 按首次刷新前、后分别保留首个保存失败。只记录阶段、操作、异常类别、操作耗时和保存耗时，单位为纳秒。无法匹配到具体操作时记 `UNKNOWN`。报告中的 `failedSaves` 按阶段、操作和异常类别分组，分位数单位为毫秒。未知操作不计入操作耗时。一个请求可能有两个阶段的失败，人数以首次回执为准。保留首个失败阶段但缺少该阶段有效细节的笔数见 `missingFailureDetails`。
+- 通过 `resourceWindow` 的热门 API 采样核对同时段的 Redis 在途峰值及相邻快照的累计计数差。校时无效时仅保留各自时钟内的统计。客户端耗时包含网络和调度，不能由在途数推算纯排队时间。
+
+### 会话读取与命令等待
+
+在上述隔离压测下，`sessionReads.warmup` 覆盖预热申请和重试，`sessionReads.opening` 覆盖热门窗口前 10 秒实际发起的申请。各窗口的 `bySendSecond` 分别以首笔预热和热门窗口起点为零点。预热中断时，在本次结果目录检查 `warmup-failure.json` 的 `sessionReads`，不要将其作为完整轮次。
+
+- 压测端为每次尝试分配临时序号，通过 `X-VF-Load-Sequence` 与热门 API 最外层过滤器的 `VF_SESSION_READ` 配对。报告只汇总结果。用 `lookupAndClient` 核对会话查询与客户端结果，包含未到控制器的请求。`NONE` 表示有记录但未查询，`NO_TRACE`、`DUPLICATE`、`MALFORMED` 分别表示缺少、重复和无效记录。
+- `findById` 按请求累计多次查询的耗时，保留首次异常或未命中。`operations.RECEIPT_READ` 统计持久受理后回执阶段的 HGETALL。`READ` 包含其他阶段的 HGETALL，同一请求可能有多次。核对首次读取时，取每条匹配记录中最早的 HGETALL。其他操作按命令类型合并，可能在刷新前后多次执行。
+- `total` 包含全部同步调用，`pairedTotal` 只含 `MATCHED`。同一次调用的三段依次为同步调用开始至 Lettuce 命令开始事件、事件至观察到 Future 完成回调、回调至同步调用返回。第一处边界早于网络发送，第二段包含客户端、网络和服务端等待，末段包含线程调度和返回处理。用 `longestPart` 查看逐次比较结果，不对分位数做减法。
+- `pairing` 单列未匹配启动事件、多命令、未观察到回调、时间反序和调用失败。回调可能晚于同步返回，缺少回调不代表命令失败。比较各段时同时核对配对覆盖率及全部调用与配对子集的耗时分布。
+
+### Docker 混合压测的时钟对照
+
+同时启用 `-DockerPeers -SqlInbox -IngressDiagnostics` 时，报告增加 `clockComparison`。图表或分析使用相对热门开场的毫秒数。先把 `-BurstRate` 设为 60，检查各进程的覆盖和失败样本，再以 600 复测。沿用原连接预算及默认分层编译。
+
+- `driverRedis` 复用发压端原有的 Redis TIME。原报告 `databaseClock` 仍来自 Redis。新增的 `driverMysql` 从每 250 ms 的待办统计一起读取 `UTC_TIMESTAMP(6)`，换算为距 UTC 纪元的微秒数，往返覆盖连接获取、查询及读取结果。两组差值均为发压端单调时钟映射值减去相应服务时间。映射起点取毫秒墙钟，计时单位为纳秒，实际分辨率取决于平台。
+- `peers` 仅包含热门 API 与各 Worker。每个进程在每秒资源采样末尾用现有连接发一次 TIME，命令按 TIME 归入 Redis 统计，可能增加采样开销。差值为该进程毫秒墙钟减去 Redis 微秒时间。`wallMinusElapsedUs` 用同一 JVM 首次采样至今的墙钟增量减去单调时钟增量。按本轮开始时的日志位置切分，避免混入预热与上一轮。
+- 每条读数保留 `durationNanos` 和向外取整的偏移区间 `[lowerUs, upperUs]`，计入服务端微秒截断以及进程墙钟的毫秒截断。各组给出首末相对位置、有效区间数和超过 50 ms 的次数。慢读数仍在对照中，失败保留原因。进程的 `relativeMs` 借助热门窗口中往返最短的发压端 Redis 读数作近似定位，缺少参照时留空。不同 JVM 的单调时钟起点不可直接相减。
+- 验收仍用原 `clockDiagnostics` 的全部合格样本和共同偏移区间。校时无效时，全轮、首十秒和分段的 `eligibleWithinTwoSeconds` 以及中段、分段的提交数与期初期末积压留空。首次回执、实际发券与事后找回分开核对，客户端同钟耗时仍可使用。
+
+### 热门 API 编译负载对照
+
+使用独立热门 API、`-SqlInbox -IngressDiagnostics`。默认不开启 `-HotApiTier1`。开启后仅给热门 API 的 JVM 增加 `-XX:TieredStopAtLevel=1`，独立结果 API、Worker 和门店 JVM 的启动参数不变。若查询与热门领取共享同一个 JVM，两类请求都受该 JVM 编译设置影响。
+
+- 按默认、一级、默认的顺序独立启动，固定构建、预热、负载、连接数、虚拟线程、超时和诊断项。每次仅取首轮。记录失败轮次，复跑时另建报告。
+- `environment.hotApiTier1` 表示请求的组别。`compilationScope.peers` 从每个独立进程的首份资源快照读取运行时 `tieredCompilation` 与 `tieredStopAtLevel`，不依赖跨进程校时。所有进程须开启分层编译。一级组仅热门 API 为 1，其他均为 4。基准组全部为 4。缺失或不符时 `compilationScope.verified` 为假，该轮不能用于对照。预热失败时检查 `warmup-failure.json`。
+- 分别比较开场前 10 秒和第 30 至 40 秒的编译与 GC 累计时间增量、调度漏采和延迟、Redis 与 SQL 通知后的等待、排队及 JDBC 提交。JIT 时间可由多个编译线程累计。用同一轮的首次回执、两秒内本人见券、门店拒绝和核销延迟判断是否改善，保留原验收门槛。
+
+### 请求线程恢复与受理通知
+
+使用独立热门 API、`-SqlInbox -IngressDiagnostics`。报告的 `requestResume` 按热门进程的单调时钟对齐。以离热门窗口起点最近的资源快照为锚点，使用提交校时偏移区间中点定位窗口。校时无效或无锚点时分别标记 `INVALID_CLOCK`、`NO_ANCHOR`，不生成对齐统计。`maxClockDifferenceMs` 显示采样中墙钟相对单调时钟的最大偏移变化，不能替代提交校时。
+
+- `opening` 取前 10 秒，`steady` 取第 30 至 40 秒，窗口不足 40 秒时留空。`bySecond` 与 `window` 均按事件发生时刻统计，区间左闭右开。延迟单位为毫秒。跨边界的请求可能在不同秒出现，不能直接与按发起时间统计的回执人数对账。
+- `VF_DISPATCH` 由专用平台线程每 50 ms 采样。`platformLate` 是定时唤醒相对计划时刻的偏差，`virtualStart` 从提交新虚拟线程到任务开始，包含创建成本。最多一个在途任务，错过的周期和未完成采样单列于 `missed`，不以零补齐。阻塞期间样本会变少。平台线程以唤醒时刻分桶，虚拟线程以提交时刻分桶。`probeCost` 仅计平台线程测量与提交开销，不含日志写出。
+- `VF_REDIS_RESUME` 只取每份申请首次成功配对的入口读取。若首次读取无法配对，不用后续读取替代。预热和开场仍有逐次配对统计，后续使用固定的 `steady` 标记。`redisCommand`、`redisResume` 分别统计命令开始事件到完成回调、完成回调到同步返回，均以回调时刻分桶。
+- `VF_INBOX_SIGNAL` 由同一份受理待办将写线程时间传递给请求线程。每次等待各计一条。`MATCHED`、`RETRIED` 按写线程开始通知的时刻分桶，`sqlQueue` 取首批开始前的排队时间，`sqlTransaction` 取最终成功批次耗时，`sqlResume` 从调用完成通知前到等待方法返回。重试前的回滚、回查等间隔未包括在三段中。`sqlLongest` 在同一份等待记录内比较三段，事务按等待者加权。
+- `READY` 表示在开始等待前已经发起通知，`UNPAIRED` 缺少可用的成功事务或时间顺序异常。两者与拒绝、失败、撤回、超时和中断均按请求线程观察时刻单列于 `sqlOutcomes`，不参与分位数。两种通知后的时间均含返回处理，不能直接解释为线程调度时间。
+- `resources` 提供同进程快照的 HTTP 活跃量、受理队深及距上次采样的时间、GC 和 JIT 累计毫秒增量。缺测或累计计数回退留空。比较不同指标时同时核对样本数、漏采和 `malformed`。
+
+#### 入口逐笔输出对照
+
+固定独立热门 API、`-SqlInbox -UnitPool -IngressDiagnostics` 和同一组业务参数。每轮只切换 `-IngressOutput`。保留 Worker、资源采样、校时及首次一致性检查，核对 `environment.ingressOutput`。关闭全部诊断时该值为 `OFF`。
+
+| 模式 | 热门入口行为 | 核对项 |
+| --- | --- | --- |
+| `Quiet` | 关闭 `vf.load.claimIngress` 和 `vf.load.inboxBatch` 的 DEBUG 采集与输出 | 客户端结果、队满计数、连接、资源与定时调度探针仍可比较。逐笔恢复时间无样本，不能当 0 ms。与 `-SessionSamples`、`-HotApiAtomicSessionTouch` 互斥 |
+| `Sync` | 默认诊断方式，由调用线程写日志 | 记录从调用 DEBUG 到返回的墙上耗时，包含中途暂停 |
+| `Batch` | 仅在压测探针内把两类 DEBUG 消息交给一个平台线程，每批最多 64 条。队列满 8,192 条时生产者等待，关闭时排空 | `inboxBatchTimings.batchedOutput` 应为真。调用耗时包含格式化与入队等待，后台写出时间另计在进程负载内 |
+
+SQL 压测的 `inboxBySecond` 按热门窗口计划秒统计。每秒区间左闭右开。先看计划数、已发起数、首次有效回执数和从计划到回执的 P95。`sentInSecond` 独立按实际发送时刻统计。`http429` 含各种限流，用全轮 `inboxAdmissionMetrics.rejectedByReason` 核对队满原因。`connectFailures` 仅计建连异常。`clientWithinTwoSeconds` 要求有效回执、账券匹配和本人详情验证，正式验收仍看含提交校时的 `eligibleWithinTwoSeconds`。门店核销按同一计划秒统计，延迟只取成功核销。
+
+比较 Sync 与 Batch 前，核对 `inboxBatchTracesComplete`、`inboxFinishBreakdownComplete`、`ingressTraceTimings.receiptTimings.complete` 及 `inboxBatchTimings.receipts` 中未配对和重复数量。查两组分段时均需保留样本量。
+
+- `writerDiagnostics.opening/steady` 按事务开始时刻归组。同一线程下一批携带上一条日志的调用时间。仅当上一批首次成功、下一批重新取批、时间顺序及事务起点匹配时，逐对计算事务结束到再次取批的 `endToTake`、`batchLog`、`endToTakeExcludingLog`。最后一条无法配对。剩余间隔含应用处理、线程暂停和可能的空队列等待。
+- `receipts.openingWriters/steadyWriters` 按申请计划时间和实际提交的写线程归组。看通知到等待返回的 `notifyToResume`，再看等待返回到控制器的 `resumeToController`，其中 `signalLog` 为通知日志调用，`logToController` 为调用结束至控制器开始处理回执。`controllerToFlush` 止于首次刷新开始。每段独立计算分位数，不能相加或相减。
+
+### Redis 会话续期对照
+
+沿用独立热门 API、Redis 7、`-SqlInbox -UnitPool -IngressDiagnostics`。每轮独立启动，核对 `workerJarSha256`、`environment.hotApiInboxEarlyTouch` 和 `environment.hotApiAtomicSessionTouch`。
+
+| 压测参数 | 已登录、仅改变访问时间的 SQL 排队申请 |
+| --- | --- |
+| 无额外开关 | 在控制器准入检查及活动可领检查之后、进入待办队列之前原子续期，回执阶段不再写入或检查 Redis 会话 |
+| `-SaveSessionOnResponse` | 恢复原始基准，按 Spring Session 默认方式在响应阶段保存 |
+| `-HotApiAtomicSessionTouch` | 复现此前的原子续期对照，自动选择响应阶段。该开关还作用于热门 API 的其他路由和独立结果查询进程 |
+
+应用中 `voucherflow.redis-inbox-early-touch` 默认开启，使用 Redis 会话并启用 SQL 受理入口时生效。只处理本次请求认证读出的现有会话。续期时已被注销或已过期返回 401，续期访问 Redis 失败返回 503，均发生在入队前。续期之后的并发注销不撤销已经在处理中的申请，该请求仍可能取得 202。旧会话不会被只读请求重新创建，凭旧 Cookie 不能取券。登录、会话属性变更、ID 轮换、超时设置变更仍由原仓库保存。设置该属性为 `false` 并重启可切回响应阶段。
+
+Spring Session 首次提交时清空对请求会话的缓存，过滤器退出时会重新解析 Cookie。只在当前同步请求已经提交 202、会话号相同且续期后无变更时，复用当前请求的会话，省去最后一次 HGETALL。请求退出即清除引用，后续查券仍重新认证。开场按 `sessionReads.opening.all.operations.RECEIPT_READ` 核对实际二次读取，方法调用次数 `findById` 包含在请求内复用的结果。
+
+**逐笔核对**使用 `inboxBatchTimings.receipts`。在热门 API 的同一 JVM 内，`VF_INBOX_HTTP` 依次记录续期起止、JDBC 提交返回、通知、HTTP 等待返回、首次会话哈希写操作开始、Lettuce 命令开始、Future 回调、同步操作返回、是否超时、首次 202 刷新起止。时间为单调时钟纳秒，缺失用 0。命令开始不代表 Redis 已收到请求。回调可能来自失败或取消，返回前未观测到的回调不补算。HTTP 刷新完成与客户端收到完整回执分别核对。
+
+- 仅在领取号和提交时刻同时匹配一次成功批次时配对。重复路由、同一领取号与提交时刻匹配多次、缺失 JDBC 时刻均不猜测。查看 `acceptedUnpaired`、`duplicates`、`unmatchedCommits` 和原始首次回执一致性。无对应提交的拒绝不进入批次统计。
+- `opening`、`later` 按计划发起时间对有效首次回执分组。缺失回执单列 `missing`，`affectedBatches` 通过从 0 开始的 `attemptIndex` 指向 `writerDiagnostics.attempts`，同批列出 `acknowledged` 和 `missing`。分位数单位为毫秒，各段独立计样本。前置模式看 `renew` 和刷新前后实际命令次数。过滤器仍调用两次保存方法，未变会话两次都没有 Redis 命令。
+
+#### 响应阶段的原子续期对照
+
+比较 `-SaveSessionOnResponse` 和 `-HotApiAtomicSessionTouch`。`start.cmd` 默认开启 `voucherflow.redis-session-atomic-touch`，独立应用未配置时关闭，仅适用于 Redis 会话。
+
+当现有会话仅更新访问时间时，一次 Lua 调用检查会话是否仍存在、比较空闲超时设置和绝对过期时间，再更新访问时间与到期时间。脚本依赖 Redis 7 的 `PEXPIRETIME`、项目当前的 Spring Session 哈希字段、序列化和默认保存模式。较早请求晚到不会缩短有效期，超时策略已变时保留新设置。过滤器退出时保留存在性检查。新会话、属性变更、ID 轮换和主动调整超时沿用原仓库。关闭开关并重启即可切回。
+
+查看 `ingressTraceTimings.receiptTimings` 各组内的 `sessionOperations`。先检查 `samples` 是否覆盖相应回执，再分别看 `beforeFlush` 与 `afterFlush` 的 `saves`、`calls`、`stages` 和 `longestStage`。仅对实际调用的请求计算耗时分位数。未观察到脚本调用的开启轮不能证明优化生效。
+
+- `acquire` 是获取 Spring Data Redis 连接对象的时间。`exists`、`hashWrite`、`expire`、`script` 计客户端调用耗时，包含排队、网络和调度。`other` 为同一请求的保存时间扣除这些子项的余量。
+- 每笔成功回执的会话保存请求数等于两段的 `exists + hashWrite + expire + script` 次数除以有效样本数。脚本缓存未命中时可观察到两次调用。连接获取、Lua 内部操作、会话读取、轮询、限流和门店请求不计入此值。
+- `VF_SESSION_NS` 位于 `VF_RECEIPT_NS` 之前，两组各 11 列。每组依次为保存次数、上面五项累计纳秒数和对应的调用次数。子项加总超过父段、次数不符或缺项时只舍弃子项。
+
+按相同资源预算摸底更高负载时，独立运行 `mixed`、`-Rounds 1 -BurstSeconds 60 -MixedSeconds 100`，只改变 `-BurstRate`。同时记录实际发送分布、入口拒绝原因、轮询峰值、开场和后 50 秒回执、中段确认提交和未完成量。每秒 1,000 人申请意味着 60,000 份独立申请，中间 40 秒须确认提交至少 40,000 张。单次摸底不能作为稳定吞吐结论。
+
+### 队满回查和连接分配
+
+使用独立热门 API 和 `-SqlInbox -UnitPool -IngressDiagnostics`。保持其他参数相同，分别不带和带 `-InboxBatchLookup` 独立启动，核对 `environment.inboxBatchLookup` 与应用包校验值。`start.cmd` 默认开启 `VF_CLAIM_INBOX_BATCH_LOOKUP`，独立应用未配置时关闭。开启后每个受理实例用一个线程处理主库回查，最多排队 256 项，每次取出不超过 64 项，按活动分组并去重用户。只合并已有积压，不额外等待凑批。原有四个写线程、写队列、持久名额和数据库总连接预算不变。
+
+开启时，等待受理超时的调用会尝试从本地写队列移除原待写项。只有成功移除才停止这次待写，仍要查主库确认此前是否已有同人同活动的领取号。已出队的事务可能稍后提交，绝不能因一次未查到而改判为限流。`inboxAdmissionMetrics.withdrawn` 只统计本地成功移除的项数，不代表拒绝数或避免晚提交的数量。回查等待也有独立上限，实际端到端耗时包含两段等待。
+
+对照时查看 `inboxAdmissionMetrics`，各项均扣除预热前后的累积差异。
+
+- `lookupRows.count` 是请求侧主库回查 SQL 次数，`total` 是查询覆盖的用户数之和，包含队满、重试和超时回查，不含写事务内的防重与事务失败后的恢复。两者相除可见平均每次回查人数。回查队列饱和和等待超时另记入 `lookupOverloaded` 和 `lookupTimeouts`，均保留结果未知语义。
+- `writerBorrowMs`、`writerBorrowFailedMs`、`lookupBorrowMs`、`lookupBorrowFailedMs` 分别给出写事务及回查成功、失败的借连接次数和累计毫秒数。仅独立热门 API 的诊断探针记录。批量模式在独立线程借连接，单笔入口日志保留回查总耗时，不能把一批的连接耗时重复记在每位用户上。
+- `inbox503Outcomes` 按客户端 503 原因核对决定、订单和券。SQL 待办出现 `decidedWithoutReceipt > 0` 时一致性检查失败。未知结果按本人和活动查询恢复，禁止把后续查到的券计为首次 202。
+
+固定独立热门 API、`-SqlInbox -UnitPool -IngressDiagnostics`、受理上限 16 笔和窗口 5 ms。保持 `-ApiConnections 10`，将 `-HotApiConnections` 和 `-WorkerConnections` 成对设为 6 / 24、9 / 21、6 / 24，每次独立启动。对照轮只改变连接分配，核销仍预留 2 个连接。
+
+- `ingressTraceTimings.notAccepted.stageTimingsMs.queueFullLookup` 记录本地入队失败后，向主库核实原申请的整段时间。`queueFullBorrow` 是其中首次调用连接池 `getConnection()` 到成功返回的时间，仅独立热门 API 的测试探针采集。两项按同一请求的毫秒时间戳计算，分位数不能直接相减。借连接失败或未触发回查时，对应样本缺失。
+- 在 `accepted` 中单独查看队满后成功重放的样本。共享同一次回查的等待者没有额外借连接记录。比较 `queue_full` 拒绝数与回查样本数时，应核对成功重放、重复用户和查询异常。旧日志仍可解析，缺少的分段不记为零。
+- `openingResourceSamples` 按进程日志文件和连接池名区分。用前 10 秒的采样点统计活跃和等待线程峰值。用起点前最后一次与终点后首次采样的 `acquire.totalMs` 差值除以 `acquire.count` 差值估算平均借用耗时，保留两端相对时间。无借用时均值留空。合并多台 Worker 时先分别累加耗时和次数，再相除。瞬时采样可能漏掉短时等待。
+
+### SQL 受理提交与连接归还
+
+使用独立热门 API（`-HotApiConnections` 大于 0）并开启 `-SqlInbox -UnitPool -IngressDiagnostics`。固定 `-InboxAdmissionBatchWindowMs 5`，按 16、8、1、16 分别设置 `-InboxAdmissionBatchSize`，每轮独立启动。上限为 1 时首笔即满批，无额外收集等待。测试探针只包装当前受理事务借出的连接。嵌入式 API 和旧版日志仍可看整体 `finish`，缺失的子项不会按零耗时处理。
+
+| `stages` 子项 | 单批计时范围 |
+| --- | --- |
+| `jdbcCommit` | 调用池连接的 `commit()` 至正常返回，包含驱动、网络、数据库提交和线程调度 |
+| `restoreAutoCommit` | Spring 在提交后调用 `setAutoCommit(true)` 恢复连接状态，可能发生额外往返 |
+| `connectionClose` | 池连接的 `close()` 调用，即把连接交还 Hikari 的耗时 |
+| `finishOther` | 逐批从 `finish` 扣除上述三项的剩余时间，含框架回调和其他清理 |
+
+比较前检查 `inboxFinishBreakdownComplete`。只有日志批次、行数和计量器一致，至少一批成功，且每个成功批次的三项均已采到、非负、合计不超过该批收尾时间时才为真。分位数各自独立计算，不可相加或相减。对照组均开启同一诊断，避免将探针开销解释为业务参数的影响。
 
 ### 本人取券两秒口径的 Broker 对照
 
@@ -358,7 +1006,7 @@ $case = @{
 
 ## 复现
 
-在项目根目录用 PowerShell 运行。以下命令使用当前默认配置，消费目标和全局积压估算均为 80 条/秒，三个场景各跑三轮，每轮使用不同活动。
+在项目根目录用 PowerShell 运行。以下是 `QueuedClaimLoadCheck` 的 Broker 对照，未覆盖参数时消费目标和全局积压估算均为每秒 80 条。三个场景各跑三轮，每轮使用不同活动。`start.cmd` 的 Broker 积压预算另按每秒 500 条和 7 秒计算。
 
 ```powershell
 . ./scripts/project-runtime.ps1
@@ -383,7 +1031,7 @@ Invoke-ProjectMaven -Environment @{ VF_CLAIM_SERVICE_RATE = '65' } -MavenArgumen
 Invoke-ProjectMaven -MavenArguments @('test-compile','-Dtest=QueuedClaimLoadCheck','-Dvf.load.scenarios=burst,soldout,mixed','-Dvf.load.rounds=1','-Dvf.load.burstRate=20','-Dvf.load.burstSeconds=1','-Dvf.load.mixedSeconds=2','surefire:test')
 ```
 
-报告逐轮写入 `target/queued-claim-load.json`，可用 `-Dvf.load.output` 指定项目内的独立路径。账号和 CSRF 会话在计时前准备；查券与核销使用独立活动中的预置有效券，包括真实门店、券码和店员。到达速率保持固定，同时在途默认最多 256 个，超过时记为 `NOT_SENT`。当前压测对排队活动使用容量 1,000、每秒补充 1,000 个令牌的桶，直领活动使用默认的固定窗口额度。
+报告逐轮写入 `target/queued-claim-load.json`，可用 `-Dvf.load.output` 指定项目内的独立路径。账号和 CSRF 会话在计时前准备；查券与核销使用独立活动中的预置有效券，包括真实门店、券码和店员。到达速率保持固定，同时在途默认最多 256 个，超过时记为 `NOT_SENT`。这组 Broker 压测对排队活动使用容量 1,000、每秒补充 1,000 个令牌的桶，直领活动使用默认的固定窗口额度。
 
 - 正式窗口前用独立活动按 40 请求/秒发出最多 200 个领取，等到全部出券。省略 `vf.load.workerJar` 即在 API 进程运行消费者。分进程默认使用 Redis 会话，加 `-Dvf.load.sessionStore=jdbc` 可复测 JDBC 会话。
 - 各接口 `successfulP95Ms` 从计划到达时刻计到成功 HTTP 响应。`dispatchP95Ms` 为计划到达到发压线程开始执行的时间。`meanBrokerAckMs` 单列应用发消息到 Broker 返回的平均耗时。失败响应、拒绝与未发送分别统计。

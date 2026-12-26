@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -15,6 +16,11 @@ import tools.jackson.databind.ObjectMapper;
 
 /** 分批对比本地订单与供应商结果，将差异和扫描进度一并持久化。 */
 @Component
+@ConditionalOnProperty(
+        prefix = "voucherflow.reconciliation",
+        name = "worker-enabled",
+        havingValue = "true",
+        matchIfMissing = true)
 public class ReconciliationWorker {
     private static final Logger log = LoggerFactory.getLogger(ReconciliationWorker.class);
     // 单次供应商请求最多等待五秒，每十单续租一次，留出距 120 秒租约到期的余量。

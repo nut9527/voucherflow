@@ -1,0 +1,11 @@
+# P4 cold-start comparison. Leave processor, heap, thread and connection limits unchanged.
+services:
+  app:
+    environment:
+      _JAVA_OPTIONS: "-XX:TieredStopAtLevel=1"
+  claim-hot-api:
+    environment:
+      _JAVA_OPTIONS: "-XX:TieredStopAtLevel=1"
+  claim-result-api:
+    environment:
+      _JAVA_OPTIONS: "-XX:TieredStopAtLevel=1"

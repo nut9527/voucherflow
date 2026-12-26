@@ -96,9 +96,15 @@ import tools.jackson.databind.ObjectMapper;
 @Import({QueuedClaimLoadCheck.StageRegistry.class, ApiLeaseProbe.class})
 class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         static final boolean DOCKER_PEERS = Boolean.getBoolean("vf.load.dockerPeers");
+        static final String DEPLOYMENT_IMAGE = System.getProperty("vf.load.deploymentImage", "");
+        static final boolean DEPLOYED = !DEPLOYMENT_IMAGE.isEmpty();
+        static final boolean VERIFY_ACCEPTANCE = Boolean.getBoolean("vf.load.verifyAcceptance");
+        static final boolean LEGACY_CHECK = Boolean.getBoolean("vf.load.legacyCheck");
+        static final boolean WORKER_CAPACITY = Boolean.getBoolean("vf.load.workerCapacity");
 
         @Container
-        static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379);
+        static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379)
+                        .withCommand("redis-server", "--appendonly", DEPLOYED ? "yes" : "no");
 
         static final IsolatedRocketMq MQ = new IsolatedRocketMq(DOCKER_PEERS);
         static final String WORKER_JAR = System.getProperty("vf.load.workerJar");
@@ -107,28 +113,53 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         static final int WORKER_POOL_SIZE = Integer.getInteger("vf.load.workerPoolSize", 6);
         static final int HOT_API_POOL_SIZE = Integer.getInteger("vf.load.hotApiPoolSize", 0);
         static final int RESULT_API_CONNECTIONS = Integer.getInteger("vf.load.resultApiConnections", 0);
+        private static final boolean WORKER_TIER_1 = Boolean.getBoolean("vf.load.workerTier1");
+        private static final boolean API_TIER_1 = Boolean.getBoolean("vf.load.apiTier1");
         static final int HOT_API_PROCESSORS = Integer.getInteger("vf.load.hotApiProcessors", 0);
+        static final boolean HOT_API_TIER_1 = Boolean.getBoolean("vf.load.hotApiTier1");
         static final boolean SEPARATE_STORE_API = Boolean.getBoolean("vf.load.separateStoreApi");
+        static final boolean DOCKER_STORE_API = Boolean.getBoolean("vf.load.dockerStoreApi");
         static final int API_CONNECTIONS = Integer.getInteger("spring.datasource.hikari.maximum-pool-size", 16);
+        static final int DIRECT_WAIT_MS = Integer.getInteger("voucherflow.write-isolation.direct-wait-ms", 0);
+        static final int DIRECT_BURST_WAIT_MS = Integer.getInteger("voucherflow.write-isolation.direct-burst-wait-ms", 0);
         static final int WORKER_BATCH_SIZE = Integer.getInteger("vf.load.workerBatchSize", 1);
         static final boolean BUCKET_GROUPS = Boolean.getBoolean("vf.load.bucketGroups");
         static final boolean SINGLE_LEDGER = Boolean.getBoolean("vf.load.singleLedger");
         static final boolean UNIT_POOL = Boolean.getBoolean("vf.load.unitPool");
         static final boolean SQL_INBOX = Boolean.getBoolean("vf.load.sqlInbox");
+        static final boolean INTEGRATED = Boolean.getBoolean("vf.load.integratedClaimFlow");
+        static final boolean ISSUE_STAGES = Boolean.getBoolean("vf.load.issueStages");
+        static final boolean ISSUE_VALUES = Boolean.getBoolean("vf.load.issueValues");
+        static final boolean VERIFY_FLOW = SQL_INBOX && SEPARATE_STORE_API && WORKER_JAR != null;
+        static final boolean EARLY_TOUCH = SQL_INBOX && HOT_API_POOL_SIZE > 0 && !Boolean.getBoolean("vf.load.saveSessionOnResponse");
+        static final boolean ISOLATED_SESSION_REDIS = Boolean.getBoolean("vf.load.hotApiIsolatedSessionRedis");
+        static final boolean INBOX_BATCH_LOOKUP = Boolean.getBoolean("vf.load.inboxBatchLookup");
         static final int INBOX_ADMISSION_BATCH_SIZE = Integer.getInteger("voucherflow.messaging.inbox-admission-batch-size", 16);
         static final int INBOX_ADMISSION_BATCH_WINDOW_MS = Integer.getInteger("voucherflow.messaging.inbox-admission-batch-window-ms", 5);
+        static final int INBOX_WAKEUP_MS = Integer.getInteger("voucherflow.messaging.inbox-wakeup-coalesce-ms", 24);
         static final boolean WAIT_FOR_RESULT = Boolean.getBoolean("vf.load.waitForResult");
         static final boolean INCLUDE_VOUCHER = Boolean.getBoolean("vf.load.includeVoucher");
         static final boolean WARMUP_RESULTS = Boolean.getBoolean("vf.load.warmupResults");
+        static final boolean WARMUP_OVERLAP = Boolean.getBoolean("vf.load.warmupOverlap");
         static final boolean LIVE_POLL = WAIT_FOR_RESULT || INCLUDE_VOUCHER || WARMUP_RESULTS || Boolean.getBoolean("vf.load.poll");
         static final boolean WORKER_DIAGNOSTICS = Boolean.getBoolean("vf.load.workerDiagnostics");
         static final boolean INGRESS_DIAGNOSTICS = WORKER_DIAGNOSTICS || Boolean.getBoolean("vf.load.ingressDiagnostics");
+        enum IngressOutput { QUIET, SYNC, BATCH }
+        static final IngressOutput INGRESS_OUTPUT = INGRESS_DIAGNOSTICS
+                        ? IngressOutput.valueOf(System.getProperty("vf.load.ingressOutput", "SYNC")) : IngressOutput.QUIET;
+        static final boolean TRACE_INGRESS = INGRESS_OUTPUT != IngressOutput.QUIET;
+        static final boolean COMPARE_CLOCKS = INGRESS_DIAGNOSTICS && SQL_INBOX && DOCKER_PEERS;
+        static final boolean LOCK_SAMPLES = Boolean.getBoolean("vf.load.lockSamples");
+        static final boolean SESSION_SAMPLES = Boolean.getBoolean("vf.load.sessionSamples");
+        static final boolean STORE_PROBE = Boolean.getBoolean("vf.load.storeProbe");
+        static final boolean STORE_LOCK_CONTROL = Boolean.getBoolean("vf.load.storeLockControl");
         static final boolean CONNECTION_ATTRIBUTION = Boolean.getBoolean("vf.load.connectionAttribution");
         private static final int PEER_HTTP_PORT = 8080;
         private static final String PEER_JAR = "/tmp/voucherflow.jar";
         private static final String PEER_PROBE = "/tmp/voucherflow-worker-probe.jar";
         static final String COMMIT_LOGGER = "vf.load.claimCommit";
         static final String INGRESS_LOGGER = "vf.load.claimIngress";
+        static final String BATCH_LOGGER = "vf.load.inboxBatch";
         static final String DELIVERY_LOGGER = "vf.load.claimDelivery";
         static final String TICKET_KEY = "bench-only-ticket-key-32-bytes-or-longer";
         static final List<String> QUEUE_STAGES = List.of("admission", "reserve", "broker.ack", "confirm");
@@ -141,6 +172,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 else MQ.start();
                 p.add("voucherflow.messaging.endpoints", MQ::endpoint);
                 p.add("voucherflow.messaging.enabled", () -> true);
+                p.add("voucherflow.messaging.integrated-claim-flow", () -> INTEGRATED);
+                p.add("voucherflow.messaging.issue-values", () -> ISSUE_VALUES);
                 p.add("voucherflow.messaging.consumer-enabled", () -> !SQL_INBOX && WORKER_JAR == null);
                 p.add("voucherflow.messaging.inbox-worker-enabled", () -> SQL_INBOX && WORKER_JAR == null);
                 p.add("voucherflow.messaging.inbox-producer-enabled", () -> SQL_INBOX && HOT_API_POOL_SIZE == 0);
@@ -196,6 +229,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         SessionRepository<?> sessions;
         @Autowired
         org.testcontainers.mysql.MySQLContainer database;
+        private boolean mysqlCurrentWaits;
         @Autowired
         ObjectMapper json;
         @Autowired
@@ -210,6 +244,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         ClaimService claims;
         @Autowired
         TransactionTemplate tx;
+        @Autowired
+        com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper admissionMapper;
         @Autowired
         LocalReconciliationService accounting;
         @Autowired
@@ -243,6 +279,26 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         @Value("${voucherflow.inventory.unit-pool-refill-ms:250}")
         long unitPoolRefillMs;
         final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+        // Dedicated connection cache for waits. A pending GET never ties up a reusable POST socket.
+        final HttpClient resultHttp = INTEGRATED
+                        ? HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build() : http;
+        private volatile ClientTransportDiagnostics activeTransport;
+        private static final String ENTRY = System.getProperty("vf.load.routingEntry", "");
+        private static final String GATEWAY_PATH = System.getProperty("vf.load.gatewayPath", "");
+        private static final String GATEWAY_CLIENT = System.getProperty("vf.load.gatewayClient", "java");
+        private static final String GATEWAY_ENGINE = System.getProperty("vf.load.gatewayEngine", "node");
+        private static final int NEW_CLAIMS_PER_SECOND = Integer.getInteger("vf.load.newClaimsPerSecond", -1);
+        private static final int QUERY_SLOTS = Integer.getInteger("vf.load.querySlots", 96);
+        private static final String SQL_POLICY = System.getProperty("vf.load.sqlFeedbackPolicy", "legacy");
+        private GatewayHttpTransport gatewayClient;
+        private static final int ROUTING_CONNECTIONS = Integer.getInteger("vf.load.routingClaimConnections", 0);
+        private final Semaphore claimConnections = ENTRY.isEmpty() || ROUTING_CONNECTIONS == 0
+                        ? null : new Semaphore(ROUTING_CONNECTIONS, true);
+        private static final String CAPACITY_CASE = System.getProperty("vf.load.sqlCapacityCase", "");
+        private static final String SQL_ADMISSION = System.getProperty("vf.load.sqlAdmission", "observe");
+        private int gatewayPort;
+        private volatile RoutingEvidence routing;
+        private SessionReadDiagnostics sessionReads;
 
         record Account(long id, String cookie, String csrf) {
         }
@@ -308,17 +364,38 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 }
         }
 
-        record InboxAdmissionMetrics(MeterTotal batchRows, MeterTotal queueTimeMs, MeterTotal commitTimeMs) {
+        record InboxAdmissionMetrics(MeterTotal batchRows, MeterTotal queueTimeMs, MeterTotal commitTimeMs,
+                        Map<String, Long> rejectedByReason, MeterTotal lookupRows, Long lookupOverloaded, Long lookupTimeouts,
+                        Long withdrawn, MeterTotal writerBorrowMs, MeterTotal writerBorrowFailedMs,
+                        MeterTotal lookupBorrowMs, MeterTotal lookupBorrowFailedMs) {
                 InboxAdmissionMetrics minus(InboxAdmissionMetrics before) {
+                        var reasons = new TreeMap<>(rejectedByReason);
+                        reasons.replaceAll((reason, count) -> count - before.rejectedByReason.get(reason));
                         return new InboxAdmissionMetrics(batchRows == null ? null : batchRows.minus(before.batchRows),
                                         queueTimeMs == null ? null : queueTimeMs.minus(before.queueTimeMs),
-                                        commitTimeMs == null ? null : commitTimeMs.minus(before.commitTimeMs));
+                                        commitTimeMs == null ? null : commitTimeMs.minus(before.commitTimeMs), reasons,
+                                        delta(lookupRows, before.lookupRows),
+                                        delta(lookupOverloaded, before.lookupOverloaded), delta(lookupTimeouts, before.lookupTimeouts),
+                                        delta(withdrawn, before.withdrawn),
+                                        delta(writerBorrowMs, before.writerBorrowMs), delta(writerBorrowFailedMs, before.writerBorrowFailedMs),
+                                        delta(lookupBorrowMs, before.lookupBorrowMs), delta(lookupBorrowFailedMs, before.lookupBorrowFailedMs));
+                }
+
+                // A missing snapshot or disabled probe must not be reported as zero or include warmup.
+                private static MeterTotal delta(MeterTotal after, MeterTotal before) {
+                        return after == null || before == null ? null : after.minus(before);
+                }
+
+                private static Long delta(Long after, Long before) {
+                        return after == null || before == null ? null : after - before;
                 }
         }
 
         record PendingSample(long sampledMs, long pending, long oldestAgeMs) {}
 
         record InboxAudit(long rows, long pending, long occupied, long missingDecision) {}
+
+        record Inbox503Outcome(int requests, int decided, int noDecision, long withOrder, long withVoucher) {}
 
         record ClientClock(long originNanos, long originEpochNanos) {
                 static ClientClock capture() {
@@ -338,45 +415,45 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
 
         final class RoundCalibration {
                 final ClientClock clock;
-                final ConcurrentLinkedQueue<CommitClockEvidence.Sample> redisClock = new ConcurrentLinkedQueue<>();
-                final ConcurrentLinkedQueue<CommitClockEvidence.Sample> hostClock = new ConcurrentLinkedQueue<>();
+                final RedisTimeConnection directTime;
+                final ContainerClockDiagnostics comparison;
+                final ClockDiagnostics redisClock = new ClockDiagnostics();
+                final ClockDiagnostics hostClock = new ClockDiagnostics();
 
-                RoundCalibration(ClientClock clock) {
+                RoundCalibration(ClientClock clock, ContainerClockDiagnostics comparison, RedisTimeConnection directTime) {
                         this.clock = clock;
+                        this.comparison = comparison;
+                        this.directTime = directTime;
                 }
 
-                void sample(CommitClockEvidence.Phase phase) {
+                synchronized void sample(CommitClockEvidence.Phase phase) {
                         long before = clock.epochNanos(System.nanoTime());
                         long source = TimeUnit.MILLISECONDS.toMicros(System.currentTimeMillis());
                         long after = clock.epochNanos(System.nanoTime());
-                        var sample = CommitClockEvidence.Sample.of(phase, before, after, source);
-                        // System.currentTimeMillis() may round the source time down by one millisecond.
-                        hostClock.add(new CommitClockEvidence.Sample(phase, sample.lowerOffsetMs() - 1, sample.upperOffsetMs()));
+                        hostClock.host(phase, before, after, source);
                         before = clock.epochNanos(System.nanoTime());
                         try {
-                                Long redisMicros = redis.execute((org.springframework.data.redis.core.RedisCallback<Long>)
+                                Long redisMicros = directTime != null ? directTime.micros() : redis.execute((org.springframework.data.redis.core.RedisCallback<Long>)
                                                 connection -> connection.serverCommands().time(TimeUnit.MICROSECONDS));
                                 after = clock.epochNanos(System.nanoTime());
-                                if (redisMicros != null && after - before <= TimeUnit.MILLISECONDS.toNanos(50)) {
-                                        redisClock.add(CommitClockEvidence.Sample.of(phase, before, after, redisMicros));
-                                }
-                        } catch (org.springframework.dao.DataAccessException ex) {
-                                // Missing calibration phases invalidate the round rather than substituting a zero offset.
+                                redisClock.redis(phase, before, after, redisMicros, false);
+                                if (comparison != null) comparison.redis(phase, before, after, redisMicros, null);
+                        } catch (IOException | org.springframework.dao.DataAccessException ex) {
+                                after = clock.epochNanos(System.nanoTime());
+                                redisClock.redis(phase, before, after, null, true);
+                                if (comparison != null) comparison.redis(phase, before, after, null, "ERROR");
                         }
-                }
-
-                CommitClockEvidence.Bounds database() {
-                        return CommitClockEvidence.summarize("docker-redis-time", new ArrayList<>(redisClock));
-                }
-
-                CommitClockEvidence.Bounds commit(CommitClockEvidence.Bounds database) {
-                        return DOCKER_PEERS ? database : CommitClockEvidence.summarize("client-host", new ArrayList<>(hostClock));
                 }
         }
 
-        record ThroughputSegment(int second, int durationSeconds, long sent, long accepted, long committed,
-                        long outstandingAtStart, long outstandingAtEnd, long peakSampledPending,
-                        long maxSampledOldestAgeMs) {}
+        record ThroughputSegment(int second, int durationSeconds, long sent, long accepted, Long committed,
+                        Long outstandingAtStart, Long outstandingAtEnd, long peakSampledPending,
+                        long maxSampledOldestAgeMs) {
+                boolean meetsThroughput(long expectedCommitted) {
+                        return committed != null && committed >= expectedCommitted
+                                        && outstandingAtEnd <= outstandingAtStart;
+                }
+        }
 
         record Visible(long observedNanos, String status, String order, String voucher, String rejection) {
                 boolean matches(Decision decision) {
@@ -420,14 +497,23 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 final Map<String, Long> outcomes = new ConcurrentHashMap<>();
                 final Map<Long, Long> requestsBySecond = new ConcurrentHashMap<>();
                 final Map<Long, Integer> requestsByUser = new ConcurrentHashMap<>();
+                final Map<Long, Long> firstSent = new ConcurrentHashMap<>(), firstResponse = new ConcurrentHashMap<>();
+                final Map<Long, Long> firstQueued = new ConcurrentHashMap<>();
+                final Semaphore resultConnections = new Semaphore(QUERY_SLOTS, true);
                 final ConcurrentLinkedQueue<Long> durations = new ConcurrentLinkedQueue<>();
                 final java.util.concurrent.atomic.LongAdder detailRequests = new java.util.concurrent.atomic.LongAdder();
                 final long startNanos;
                 final long deadlineNanos;
+                final ConcurrentLinkedQueue<Long> firstQueries;
 
                 LivePolls(long startNanos, long deadlineNanos) {
+                        this(startNanos, deadlineNanos, null);
+                }
+
+                LivePolls(long startNanos, long deadlineNanos, ConcurrentLinkedQueue<Long> firstQueries) {
                         this.startNanos = startNanos;
                         this.deadlineNanos = deadlineNanos;
+                        this.firstQueries = firstQueries;
                 }
 
                 void onReceipt(Sample sample) {
@@ -436,24 +522,35 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 }
 
                 void poll(Sample sample) {
-                        String statusUrl = "/api/me/claims/" + sample.claimId;
-                        if (WAIT_FOR_RESULT && !Objects.equals(sample.waitUrl, statusUrl + "/wait")) {
+                        String statusUrl = ("gateway".equals(ENTRY) ? "/hot" : "") + "/api/me/claims/" + sample.claimId;
+                        boolean wait = WAIT_FOR_RESULT && sample.waitUrl != null && !sample.waitUrl.isBlank();
+                        if (wait && !Objects.equals(sample.waitUrl, statusUrl + "/wait")) {
                                 outcomes.merge("WAIT_URL_MISMATCH", 1L, Long::sum);
                                 return;
                         }
-                        if (WAIT_FOR_RESULT) statusUrl = sample.waitUrl;
+                        if (wait) statusUrl = sample.waitUrl;
                         if (INCLUDE_VOUCHER) statusUrl += "?includeVoucher=true";
-                        long delaySeconds = WAIT_FOR_RESULT ? 0 : Math.max(1L, sample.retrySeconds);
+                        long delaySeconds = wait ? 0 : Math.max(1L, sample.retrySeconds);
                         try {
                                 while (true) {
                                         if (deadlineNanos - System.nanoTime() <= TimeUnit.SECONDS.toNanos(delaySeconds))
                                                 return;
                                         if (delaySeconds > 0) TimeUnit.SECONDS.sleep(delaySeconds);
+                                        long queued = System.nanoTime();
+                                        if (INTEGRATED && !resultConnections.tryAcquire(
+                                                        Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS)) return;
                                         long started = System.nanoTime();
-                                        if (started >= deadlineNanos)
+                                        if (started >= deadlineNanos) {
+                                                if (INTEGRATED) resultConnections.release();
                                                 return;
+                                        }
                                         requestsBySecond.merge(TimeUnit.NANOSECONDS.toSeconds(started - startNanos), 1L, Long::sum);
-                                        requestsByUser.merge(sample.user, 1, Integer::sum);
+                                        int attempt = requestsByUser.merge(sample.user, 1, Integer::sum);
+                                        if (firstQueries != null && attempt == 1) firstQueries.add(started);
+                                        if (attempt == 1) {
+                                                firstQueued.put(sample.user, queued);
+                                                firstSent.put(sample.user, started);
+                                        }
                                         Response reply;
                                         try {
                                                 reply = call(resultPort(), users.get(sample.event.index), statusUrl,
@@ -465,7 +562,10 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                 outcomes.merge("ERROR_" + ex.getClass().getSimpleName(), 1L, Long::sum);
                                                 delaySeconds = 1;
                                                 continue;
+                                        } finally {
+                                                if (INTEGRATED) resultConnections.release();
                                         }
+                                        if (attempt == 1) firstResponse.put(sample.user, reply.receivedNanos);
                                         durations.add(TimeUnit.NANOSECONDS.toMillis(reply.receivedNanos - started));
                                         var data = reply.body.path("data");
                                         boolean matches = reply.status == 200 && reply.body.path("code").asString("").equals("OK")
@@ -573,6 +673,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         int hotApiPort;
         int resultApiPort;
         int storeApiPort;
+        private int supplierDbPort;
+        private final String supplierDbPassword = UUID.randomUUID().toString();
 
         private boolean storeWriteIsolation() {
                 return SEPARATE_STORE_API ? Boolean.getBoolean("voucherflow.write-isolation.enabled") : writeIsolationEnabled;
@@ -580,25 +682,61 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
 
         @Test
         void measure() throws Exception {
+                if (NEW_CLAIMS_PER_SECOND != -1) {
+                        assertThat(NEW_CLAIMS_PER_SECOND).isIn(0, 30);
+                        assertThat(GATEWAY_CLIENT).isEqualTo("node");
+                        assertThat(burstRate).isEqualTo(600);
+                }
+                if (QUERY_SLOTS != 96) {
+                        assertThat(QUERY_SLOTS).isEqualTo(192);
+                        assertThat(DEPLOYED && "single".equals(ENTRY) && INTEGRATED).isTrue();
+                }
+                if ("node".equals(GATEWAY_CLIENT))
+                        assertThat(DEPLOYED && "gateway".equals(ENTRY) && !GATEWAY_PATH.isEmpty())
+                                        .as("Socket timings require an explicit isolated gateway path").isTrue();
                 var scenarios = List.of(System.getProperty("vf.load.scenarios", "burst,soldout,mixed").split(","));
                 assertThat(scenarios).allMatch(Set.of("burst", "soldout", "mixed", "overload")::contains);
                 int rounds = Integer.getInteger("vf.load.rounds", 3);
-                if (Boolean.getBoolean("vf.load.lockSamples")) {
+                if (STORE_LOCK_CONTROL)
+                        assertThat(STORE_PROBE && rounds == 1 && burstSeconds == 10 && mixedSeconds == 60
+                                        && scenarios.equals(List.of("mixed"))).as("Isolated lock control only").isTrue();
+                if (SESSION_SAMPLES)
+                        assertThat(COMPARE_CLOCKS && !LOCK_SAMPLES).as("Lightweight Docker inbox sampling").isTrue();
+                if (STORE_PROBE)
+                        assertThat(DEPLOYED && COMPARE_CLOCKS && DOCKER_STORE_API && !LOCK_SAMPLES && !SESSION_SAMPLES)
+                                        .as("Store probe requires isolated deployment").isTrue();
+                if (VERIFY_ACCEPTANCE)
+                        assertThat(DEPLOYED && SQL_INBOX && "gateway".equals(ENTRY) && RESULT_API_CONNECTIONS > 0)
+                                        .as("Acceptance exercise requires isolated SQL peers").isTrue();
+                if (LOCK_SAMPLES || SESSION_SAMPLES || STORE_PROBE || VERIFY_ACCEPTANCE) {
                         // Grant the benchmark account visibility into locks on this disposable MySQL instance.
                         try (var conn = java.sql.DriverManager.getConnection(
                                 database.getJdbcUrl(), "root", database.getPassword());
                                 var grant = conn.createStatement()) {
                                 grant.execute("GRANT SELECT ON performance_schema.* TO 'vf_test'@'%'");
                                 grant.execute("GRANT PROCESS ON *.* TO 'vf_test'@'%'");
+                                // Only the instrumented Docker run's disposable MySQL instance. No history or SQL capture.
+                                if (COMPARE_CLOCKS && (LOCK_SAMPLES || SESSION_SAMPLES || STORE_PROBE)) {
+                                        grant.executeUpdate("UPDATE performance_schema.setup_consumers SET ENABLED='YES' "
+                                                        + "WHERE NAME='events_waits_current'");
+                                        try (var rs = grant.executeQuery("SELECT ENABLED FROM performance_schema.setup_consumers "
+                                                        + "WHERE NAME='events_waits_current'")) {
+                                                mysqlCurrentWaits = rs.next() && "YES".equals(rs.getString(1));
+                                        }
+                                }
                         }
                         // MySQL applies static global privileges at login. Reconnect before fixture creation and preheat.
                         jdbc.getDataSource().unwrap(com.zaxxer.hikari.HikariDataSource.class)
                                 .getHikariPoolMXBean().softEvictConnections();
-                        jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.innodb_trx", Long.class);
+                        if (LOCK_SAMPLES) jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.innodb_trx", Long.class);
                 }
                 assertThat(WORKER_COUNT).isPositive();
                 assertThat(WORKER_POOL_SIZE).isPositive();
                 if (SQL_INBOX) assertThat(UNIT_POOL).as("SQL inbox uses queued local unit-pool campaigns").isTrue();
+                if (INBOX_BATCH_LOOKUP) {
+                        assertThat(SQL_INBOX).as("Batched receipt lookups require SQL inbox").isTrue();
+                        assertThat(HOT_API_POOL_SIZE).as("Batched receipt lookups require an isolated hot API").isPositive();
+                }
                 if (WORKER_JAR == null)
                         assertThat(WORKER_COUNT).as("Multiple workers require vf.load.workerJar").isOne();
                 if (DOCKER_PEERS) {
@@ -628,12 +766,12 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 int count = Math.max(
                                 burstRate * burstSeconds * (scenarios.contains("overload") ? 2 : 1),
                                 scenarios.contains("mixed") || scenarios.contains("overload") ? 30 * mixedSeconds : 1);
-                users = accounts(count);
+                users = accounts(LEGACY_CHECK ? 2 : WORKER_CAPACITY || !CAPACITY_CASE.isEmpty() ? 200 : count);
                 clerk = account(clerkId(), "queue-clerk", Role.CLERK, sessions);
                 if (UNIT_POOL || HOT_API_POOL_SIZE > 0) admin = account(count("SELECT id FROM users WHERE username=?", "admin-demo"),
                                 "admin-demo", Role.ADMIN, sessions);
                 var environment = benchmarkEnvironment();
-                var server = startSupplier();
+                var server = DEPLOYED ? null : startSupplier();
                 var reports = new ArrayList<Map<String, Object>>();
                 String artifactHash = null;
                 if (WORKER_JAR != null) {
@@ -658,41 +796,69 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 for (int i = 0; i < WORKER_COUNT; i++)
                         workerLogs.add(report.resolveSibling(WORKER_JAR == null ? "queued-embedded-commit.log"
                                         : WORKER_COUNT == 1 ? "queued-worker.log" : "queued-worker-" + (i + 1) + ".log"));
+                boolean inboxProbe = INGRESS_DIAGNOSTICS && SQL_INBOX && HOT_API_POOL_SIZE > 0;
+                if (HOT_API_TIER_1)
+                        assertThat(inboxProbe).as("Tier 1 requires SQL inbox and the isolated hot API probe").isTrue();
+                boolean warmupComplete = false;
+                if (ISOLATED_SESSION_REDIS)
+                        assertThat(inboxProbe).as("Session isolation requires SQL inbox and the hot API probe").isTrue();
                 try (var mysqlBridge = DOCKER_PEERS ? MQ.attachPeerService(database, "claim-mysql") : null;
                                 var redisBridge = DOCKER_PEERS ? MQ.attachPeerService(REDIS, "claim-redis") : null;
-                                var probe = WORKER_DIAGNOSTICS ? QueuedWorkerDiagnostics.prepare(report.getParent()) : null;
+                                var probe = WORKER_DIAGNOSTICS || inboxProbe ? QueuedWorkerDiagnostics.prepare(report.getParent()) : null;
+                                var deployed = DEPLOYED ? DeployedPeers.start(deploymentEnvironment(probe),
+                                                workerLogs, hotApiLog, storeApiLog) : null;
+                                var client = GATEWAY_PATH.isEmpty() ? null :
+                                                deployed.openGatewayClient(GATEWAY_PATH, probe.probeJar(), GATEWAY_CLIENT);
                                 var commitCapture = WORKER_JAR == null ? captureTrace(COMMIT_LOGGER, workerLogs.getFirst()) : null;
-                                var ingressCapture = INGRESS_DIAGNOSTICS && HOT_API_POOL_SIZE == 0 ? captureTrace(INGRESS_LOGGER, ingressLog) : null) {
+                                var ingressCapture = INGRESS_DIAGNOSTICS && HOT_API_POOL_SIZE == 0 ? captureTrace(INGRESS_LOGGER, ingressLog) : null;
+                                var batchCapture = INGRESS_DIAGNOSTICS && SQL_INBOX && HOT_API_POOL_SIZE == 0
+                                                ? captureTrace(BATCH_LOGGER, report.resolveSibling("queued-inbox.log")) : null) {
                     Peer hotApi = null;
                     try {
-                        if (WORKER_JAR != null) {
+                                if (deployed != null) {
+                                        supplierDbPort = deployed.supplierDbPort();
+                                        storeApiPort = deployed.storePort();
+                                        hotApiPort = deployed.hotPort();
+                                        gatewayPort = deployed.gatewayPort();
+                                        gatewayClient = client;
+                                        environment.put("deployment", deployed.evidence());
+                                } else if (WORKER_JAR != null) {
                                 for (Path log : workerLogs)
-                                        peers.add(startWorker(log, probe));
+                                        peers.add(startWorker(log, WORKER_DIAGNOSTICS ? probe : null));
                                 if (!DOCKER_PEERS) awaitWorkerStartup(peers, workerLogs);
                         }
                         if (HOT_API_POOL_SIZE > 0) {
-                                hotApi = startHotApi(hotApiLog, false);
-                                peers.add(hotApi);
-                                hotApiPort = DOCKER_PEERS ? hotApi.container().getMappedPort(PEER_HTTP_PORT)
-                                                : awaitApiPort(hotApi, hotApiLog);
+                                        if (deployed == null) {
+                                                hotApi = startHotApi(hotApiLog, false, inboxProbe ? probe : null);
+                                                peers.add(hotApi);
+                                                hotApiPort = DOCKER_PEERS ? hotApi.container().getMappedPort(PEER_HTTP_PORT)
+                                                                : awaitApiPort(hotApi, hotApiLog);
+                                        }
                                 double measuredPool = hotApiMeter("jdbc.connections.max", null, "VALUE");
                                 assertThat(measuredPool).as("Hot POST API connection pool limit")
                                                 .isEqualTo(HOT_API_POOL_SIZE - RESULT_API_CONNECTIONS);
                                 environment.put("hotApiGeneralConnections", (int) measuredPool);
                         }
                         if (RESULT_API_CONNECTIONS > 0) {
-                                var resultApi = startHotApi(resultApiLog, true);
-                                peers.add(resultApi);
-                                resultApiPort = DOCKER_PEERS ? resultApi.container().getMappedPort(PEER_HTTP_PORT)
-                                                : awaitApiPort(resultApi, resultApiLog);
+                                if (deployed != null) {
+                                        resultApiPort = deployed.resultPort();
+                                } else {
+                                        var resultApi = startHotApi(resultApiLog, true, null);
+                                        peers.add(resultApi);
+                                        resultApiPort = DOCKER_PEERS ? resultApi.container().getMappedPort(PEER_HTTP_PORT)
+                                                        : awaitApiPort(resultApi, resultApiLog);
+                                }
                                 double measuredPool = meterStatistic(apiMeter(resultApiPort, "jdbc.connections.max", null), "VALUE");
                                 assertThat(measuredPool).as("Result API connection pool limit").isEqualTo(RESULT_API_CONNECTIONS);
                                 environment.put("resultApiGeneralConnections", (int) measuredPool);
                         }
                         if (SEPARATE_STORE_API) {
-                                var storeApi = startStoreApi(storeApiLog, server.getAddress().getPort());
-                                peers.add(storeApi);
-                                storeApiPort = awaitApiPort(storeApi, storeApiLog);
+                                        if (deployed == null) {
+                                                var storeApi = startStoreApi(storeApiLog, server.getAddress().getPort());
+                                                peers.add(storeApi);
+                                                storeApiPort = DOCKER_STORE_API ? storeApi.container().getMappedPort(PEER_HTTP_PORT)
+                                                                : awaitApiPort(storeApi, storeApiLog);
+                                        }
                                 int reserved = storeWriteIsolation() ? reservedRedemptionConnections : 0;
                                 double measuredPool = meterStatistic(apiMeter(storeApiPort, "jdbc.connections.max", null), "VALUE");
                                 assertThat(measuredPool).as("Store API general connection pool limit")
@@ -700,20 +866,112 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 environment.put("apiGeneralConnections", (int) measuredPool);
                                 environment.put("apiRedemptionConnections", reserved);
                         }
+                        if (VERIFY_FLOW) {
+                                var verified = new LinkedHashMap<String, String>();
+                                for (Path log : workerLogs)
+                                        verifyPeer(verified, log, WORKER_POOL_SIZE, "worker=" + WORKER_BATCH_SIZE,
+                                                        "wait=" + WAIT_FOR_RESULT, "inboxSubscribed=" + INTEGRATED);
+                                verifyPeer(verified, hotApiLog, HOT_API_POOL_SIZE - RESULT_API_CONNECTIONS,
+                                                "wakeupMs=" + (INTEGRATED ? INBOX_WAKEUP_MS : -1),
+                                                "admission=" + INBOX_ADMISSION_BATCH_SIZE, "wait=" + WAIT_FOR_RESULT,
+                                                "details=" + (RESULT_API_CONNECTIONS == 0 ? resultVoucherBatchSize : 1));
+                                if (RESULT_API_CONNECTIONS > 0)
+                                        verifyPeer(verified, resultApiLog, RESULT_API_CONNECTIONS,
+                                                        "details=" + resultVoucherBatchSize, "wait=" + WAIT_FOR_RESULT,
+                                                        "resultsSubscribed=true");
+                                verifyPeer(verified, storeApiLog, API_CONNECTIONS - 1 - (storeWriteIsolation() ? reservedRedemptionConnections : 0),
+                                                "directMs=" + DIRECT_WAIT_MS, "burstWaitMs=" + DIRECT_BURST_WAIT_MS);
+                                environment.put("flowPeers", verified);
+                                environment.put("flowPeersVerified", true);
+                        }
+                        if (LEGACY_CHECK) {
+                                checkRollback();
+                                Files.writeString(report, json.writerWithDefaultPrettyPrinter().writeValueAsString(
+                                                Map.of("legacyCheck", true, "environment", environment,
+                                                                "verifiedRoutes", List.of("BROKER", "SQL_INBOX"),
+                                                                "workerJarSha256", artifactHash)));
+                                return;
+                        }
                         System.out.printf("Warming up %d worker(s)%n", WORKER_COUNT);
-                        var preheat = warmup(hotApi, hotApiLog);
+                        if (inboxProbe) sessionReads = new SessionReadDiagnostics();
+                                var preheat = warmup(deployed != null ? deployed::running : hotApi == null ? null : hotApi::isAlive, hotApiLog);
+                        warmupComplete = true;
+                        if (!CAPACITY_CASE.isEmpty()) {
+                                assertThat(DEPLOYED && SQL_INBOX && INTEGRATED && (ENTRY.isEmpty()
+                                                || ("gateway".equals(ENTRY) && RESULT_API_CONNECTIONS > 0
+                                                && "nginx".equals(GATEWAY_ENGINE) && NEW_CLAIMS_PER_SECOND >= 0))).isTrue();
+                                var capacityGateway = ENTRY.isEmpty() ? null
+                                                : new CapacityGateway(this, gatewayClient, NEW_CLAIMS_PER_SECOND, report);
+                                var result = new LinkedHashMap<String, Object>(
+                                                SqlCapacityExercise.run(this, jdbc, CAPACITY_CASE, SQL_ADMISSION, capacityGateway));
+                                if (capacityGateway != null) {
+                                        var logs = new ArrayList<>(workerLogs);
+                                        logs.addAll(List.of(hotApiLog, resultApiLog, storeApiLog));
+                                        result.put("compilationScope", CompilationScope.report(logs, HOT_API_TIER_1,
+                                                        WORKER_TIER_1, API_TIER_1, json));
+                                }
+                                result.put("environment", environment);
+                                result.put("workerJarSha256", artifactHash);
+                                result.put("warmup", preheat);
+                                Files.writeString(report, json.writerWithDefaultPrettyPrinter().writeValueAsString(result));
+                                System.out.printf("SqlCapacity %s %s passed=%s%n", CAPACITY_CASE, SQL_ADMISSION, result.get("passed"));
+                                assertThat(result.get("consistent")).isEqualTo(true);
+                                return;
+                        }
+                        if (WORKER_CAPACITY) {
+                                assertThat(DEPLOYED && INTEGRATED && SQL_INBOX && WORKER_DIAGNOSTICS).isTrue();
+                                assertThat(WORKER_COUNT).isEqualTo(3);
+                                assertThat(WORKER_POOL_SIZE).isEqualTo(8);
+                                assertThat(API_CONNECTIONS + HOT_API_POOL_SIZE + WORKER_COUNT * WORKER_POOL_SIZE).isEqualTo(40);
+                                var fixture = queuedCampaign(WorkerCapacity.STOCK);
+                                var experiment = new WorkerCapacity(jdbc, tx, admissionMapper, redis, fixture.campaignId());
+                                var result = experiment.run(workerLogs);
+                                long supplied = experiment.supplied();
+                                var stats = accounting.inspect(fixture.campaignId());
+                                var issued = localIssueAudit(fixture.campaignId(), supplied, stats);
+                                var inbox = inboxAudit(fixture.campaignId());
+                                boolean reconciled = stats.consistent() && issued.complete() && inbox.rows() == supplied
+                                                && inbox.pending() == 0 && inbox.occupied() == 0 && inbox.missingDecision() == 0;
+                                result.put("stock", fixture);
+                                result.put("localIssueAudit", issued);
+                                result.put("accounting", stats);
+                                result.put("inbox", inbox);
+                                result.put("reconciled", reconciled);
+                                if (!reconciled) result.put("verdict", "AUDIT_FAILED");
+                                result.put("environment", environment);
+                                result.put("warmup", preheat);
+                                result.put("workerJarSha256", artifactHash);
+                                Files.writeString(report, json.writerWithDefaultPrettyPrinter().writeValueAsString(result));
+                                System.out.printf("Worker capacity: %s, %d supplied%n", result.get("verdict"), supplied);
+                                return;
+                        }
                         for (String scenario : scenarios) {
                                 for (int i = 0; i < rounds; i++) {
                                         System.out.printf("Measuring %s %d%n", scenario, i + 1);
                                         var result = round(scenario, i + 1, workerLogs, report);
+                                        if (VERIFY_ACCEPTANCE) {
+                                                long campaign = publishQueued(16, true);
+                                                result.put("acceptanceExercise", new AcceptanceExercise(this, deployed, jdbc, campaign).run());
+                                                assertThat(accounting.inspect(campaign).consistent()).isTrue();
+                                        }
+                                        if ("gateway".equals(ENTRY)) {
+                                                long fixture = publishQueued(8, true);
+                                                long redemptionFixture = campaign(49, "DIRECT", false);
+                                                result.put("gatewayExercise", GatewayExercise.run(
+                                                                deployed, jdbc, json, fixture, testStoreId(),
+                                                                redemptionFixture, seedCards(redemptionFixture, 49)));
+                                                assertThat(accounting.inspect(fixture).consistent()).isTrue();
+                                                assertThat(accounting.inspect(redemptionFixture).consistent()).isTrue();
+                                                assertThat(inboxAudit(fixture).occupied()).isZero();
+                                        }
                                         result.put("environment", environment);
                                         result.put("warmup", preheat);
                                         result.put("workerJarSha256", artifactHash);
-                                        if (hotApi != null) result.put("hotApiLog", hotApiLog.getFileName().toString());
+                                        if (hotApiPort != 0) result.put("hotApiLog", hotApiLog.getFileName().toString());
                                         if (RESULT_API_CONNECTIONS > 0) result.put("resultApiLog", resultApiLog.getFileName().toString());
                                         if (SEPARATE_STORE_API) result.put("storeApiLog", storeApiLog.getFileName().toString());
                                         if (INGRESS_DIAGNOSTICS) result.put("traceLogs", Map.of(
-                                                        "ingress", (hotApi == null ? ingressLog : hotApiLog).getFileName().toString(),
+                                                        "ingress", (hotApiPort == 0 ? ingressLog : hotApiLog).getFileName().toString(),
                                                         "worker", WORKER_DIAGNOSTICS
                                                                 ? workerLogs.stream().map(p -> p.getFileName().toString()).toList()
                                                                 : List.of()));
@@ -733,15 +991,136 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         }
                     } finally {
                         stopPeers(peers);
+                        if (resultHttp != http) resultHttp.close();
+                        http.close();
                     }
+                } catch (Exception | AssertionError failure) {
+                        // The hot API log has been closed. Retain the client/lookup join even on a failed warmup.
+                        if (sessionReads != null && !warmupComplete) {
+                                try {
+                                        var logs = new ArrayList<>(workerLogs);
+                                        logs.add(hotApiLog);
+                                        if (RESULT_API_CONNECTIONS > 0) logs.add(resultApiLog);
+                                        if (SEPARATE_STORE_API) logs.add(storeApiLog);
+                                        var evidence = Map.of("phase", "warmup", "mixedStarted", false,
+                                                        "hotApiTier1", HOT_API_TIER_1,
+                                                        "compilationScope", CompilationScope.report(logs, HOT_API_TIER_1, WORKER_TIER_1, json),
+                                                        "workerJarSha256", artifactHash,
+                                                        "sessionReads", sessionReads.report(hotApiLog).warmup());
+                                        Files.writeString(report.resolveSibling("warmup-failure.json"),
+                                                        json.writerWithDefaultPrettyPrinter().writeValueAsString(evidence));
+                                } catch (Exception diagnosticFailure) {
+                                        failure.addSuppressed(diagnosticFailure);
+                                }
+                        }
+                        throw failure;
                 } finally {
-                        server.stop(0);
+                        if (server != null) server.stop(0);
                         http.close();
                 }
-                assertThat(reports).allMatch(r -> Boolean.TRUE.equals(r.get("consistent")));
-                if (Boolean.getBoolean("vf.load.strict")) {
-                        assertThat(reports).allMatch(r -> Boolean.TRUE.equals(r.get("targetMet")));
+                // The full evidence has already been written. Avoid rendering multi-MB diagnostics in test logs.
+                assertThat(reports).isNotEmpty();
+                for (var measured : reports) {
+                        String label = measured.get("scenario") + " round " + measured.get("round");
+                        assertThat(measured.get("consistent")).as("%s consistency", label).isEqualTo(true);
+                        if (Boolean.getBoolean("vf.load.strict")) {
+                                assertThat(measured.get("targetMet")).as("%s service target", label).isEqualTo(true);
+                        }
                 }
+        }
+
+        private Map<String, String> deploymentEnvironment(QueuedWorkerDiagnostics probe) {
+                var docker = database.getDockerClient();
+                String network = docker.inspectNetworkCmd().withNetworkId(MQ.network().getId()).exec().getName();
+                var env = new LinkedHashMap<String, String>();
+                env.put("VF_BENCH_NETWORK", network);
+                env.put("VF_BENCH_MQ", MQ.bridgeEndpoint());
+                env.put("VF_BENCH_IMAGE", DEPLOYMENT_IMAGE);
+                env.put("VF_SQL_ADMISSION_MODE", SQL_ADMISSION);
+                env.put("VF_SQL_FEEDBACK_POLICY", SQL_POLICY);
+                env.put("VF_DIRECT_BURST_WAIT_MS", Integer.toString(DIRECT_BURST_WAIT_MS));
+                env.put("VF_GATEWAY_WORKERS", System.getProperty("vf.load.gatewayWorkers", "1"));
+                if (!ENTRY.isEmpty()) env.put("VF_BENCH_ROUTING", ENTRY);
+                if ("nginx".equals(GATEWAY_ENGINE)) env.put("VF_BENCH_GATEWAY_ENGINE", GATEWAY_ENGINE);
+                if (RESULT_API_CONNECTIONS > 0) env.put("VF_BENCH_SEPARATE_RESULTS", "true");
+                if (WORKER_TIER_1) env.put("VF_BENCH_WORKER_TIER_1", "true");
+                if (API_TIER_1) env.put("VF_BENCH_API_TIER_1", "true");
+                if (!GATEWAY_PATH.isEmpty()) env.put("VF_BENCH_GATEWAY_PATH", GATEWAY_PATH);
+                env.put("VF_BENCH_LEGACY", Boolean.toString(LEGACY_CHECK));
+                env.put("VF_BENCH_ISSUE_STAGES", Boolean.toString(ISSUE_STAGES));
+                env.put("VF_BENCH_WAKEUP_MS", Integer.toString(INBOX_WAKEUP_MS));
+                env.put("VF_BENCH_INGRESS_LEVEL", TRACE_INGRESS ? "DEBUG" : "INFO");
+                env.put("VF_BENCH_BATCH_LOGS", Boolean.toString(INGRESS_OUTPUT == IngressOutput.BATCH));
+                if (WORKER_CAPACITY)
+                        env.put("VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN", Integer.toString(WorkerCapacity.SLOTS));
+                env.put("VF_BENCH_PROBE", probe.probeJar().toAbsolutePath().toString().replace('\\', '/'));
+                env.put("VF_DB_PASSWORD", database.getPassword());
+                env.put("VF_CLAIM_TICKET_SECRET", TICKET_KEY);
+                env.put("VF_SUPPLIER_DB_PASSWORD", supplierDbPassword);
+                for (String key : List.of("VF_MYSQL_ROOT_PASSWORD", "VF_SUPPLIER_MYSQL_ROOT_PASSWORD",
+                                "VF_SUPPLIER_API_TOKEN", "VF_SUPPLIER_CALLBACK_SECRET",
+                                "VF_DEMO_ADMIN_PASSWORD", "VF_DEMO_USER_PASSWORD")) {
+                        env.put(key, UUID.randomUUID().toString());
+                }
+                return env;
+        }
+
+        // Cross-check actual simulator rows independently of the application's supplier callback.
+        private Map<String, String> deployedSupplierVouchers() throws java.sql.SQLException {
+                var vouchers = new HashMap<String, String>();
+                try (var connection = java.sql.DriverManager.getConnection(
+                                "jdbc:mysql://127.0.0.1:" + supplierDbPort + "/vf_supplier", "vf_supplier", supplierDbPassword);
+                                var query = connection.createStatement();
+                                var data = query.executeQuery("SELECT request_no,voucher_ref FROM supplier_vouchers")) {
+                        while (data.next()) vouchers.put(data.getString(1), data.getString(2));
+                }
+                return vouchers;
+        }
+
+        // Exercise the default Broker route and the remaining SQL route against the rollback services.
+        private void checkRollback() throws Exception {
+                for (String dispatch : List.of("BROKER", "SQL_INBOX")) {
+                        boolean sql = dispatch.equals("SQL_INBOX");
+                        long campaign = publishQueued(8, sql);
+                        assertThat(count("SELECT claim_engine_version FROM campaigns WHERE id=?", campaign))
+                                        .isEqualTo(sql ? 2 : 1);
+                        var user = users.get(sql ? 1 : 0);
+                        String url = "/api/campaigns/" + campaign + "/claim";
+                        var reply = call(storePort(), user, url, "", Map.of());
+                        assertThat(reply.status).as("Legacy ingress %s", dispatch).isEqualTo(202);
+                        var receipt = reply.body.path("data");
+                        var headers = Map.of("X-Claim-Ticket", receipt.path("ticket").asString());
+                        String status = "/api/me/claims/" + receipt.path("claimId").asString() + "?includeVoucher=true";
+                        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> {
+                                var view = call(sql ? hotPort() : storePort(), user, status, null, headers);
+                                assertThat(view.status).isEqualTo(200);
+                                assertThat(view.body.path("data").path("status").asString()).isEqualTo("FULFILLED");
+                                assertThat(view.body.path("data").path("voucher").path("redemptionCode").asString("")).isNotBlank();
+                        });
+                        assertThat(count("SELECT COUNT(*) FROM user_vouchers WHERE campaign_id=?", campaign)).isOne();
+                        assertThat(accounting.inspect(campaign).consistent()).isTrue();
+                        if (sql) assertThat(inboxAudit(campaign).occupied()).isZero();
+                }
+        }
+
+        private static void verifyPeer(Map<String, String> verified, Path log, int pool, String... fields) throws Exception {
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                do {
+                        String text = Files.readString(log, StandardCharsets.ISO_8859_1);
+                        var line = text.lines().filter(s -> s.contains("VF_FLOW_READY ")).findFirst();
+                        boolean scanned = !log.getFileName().toString().startsWith("queued-worker")
+                                        || text.contains("SQL claim inbox worker ready");
+                        if (line.isPresent() && scanned) {
+                                String marker = line.get().substring(line.get().indexOf("VF_FLOW_READY "));
+                                var settings = List.of(marker.split(" "));
+                                assertThat(settings).contains("integrated=" + INTEGRATED, "pool=" + pool,
+                                                "issueValues=" + ISSUE_VALUES, "issueStages=" + ISSUE_STAGES).contains(fields);
+                                verified.put(log.getFileName().toString(), marker);
+                                return;
+                        }
+                        Thread.sleep(50);
+                } while (System.nanoTime() < deadline);
+                throw new IllegalStateException("Missing SQL readiness evidence in " + log);
         }
 
         private Map<String, Object> benchmarkEnvironment() throws Exception {
@@ -759,6 +1138,35 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 environment.put("dockerMemoryBytes", docker.getMemTotal());
                 environment.put("rocketMqFlushDiskType", IsolatedRocketMq.FLUSH_DISK_TYPE);
                 environment.put("claimDispatch", SQL_INBOX ? "SQL_INBOX" : "BROKER");
+                if (DEPLOYED) {
+                        environment.put("sqlAdmissionMode", SQL_ADMISSION);
+                        environment.put("sqlFeedbackPolicy", SQL_POLICY);
+                        if (!GATEWAY_PATH.isEmpty()) {
+                                environment.put("gatewayPath", GATEWAY_PATH);
+                                environment.put("gatewayClient", GATEWAY_CLIENT);
+                        }
+                        environment.put("gatewayWorkers", Integer.getInteger("vf.load.gatewayWorkers", 1));
+                        if (!ENTRY.isEmpty()) environment.put("gatewayEngine", GATEWAY_ENGINE);
+                        if (!ENTRY.isEmpty()) environment.put("routingClaimConnections", ROUTING_CONNECTIONS);
+                }
+                environment.put("mysqlStorage", mysqlStorageEvidence());
+                var mysqlCapacity = jdbc.queryForMap("""
+                                SELECT @@GLOBAL.innodb_buffer_pool_size AS bufferPoolBytes,
+                                       @@GLOBAL.innodb_redo_log_capacity AS redoCapacityBytes
+                                """);
+                if (Boolean.getBoolean("vf.load.mysqlWriteHeadroom")) {
+                        for (var bytes : mysqlCapacity.values()) assertThat(((Number) bytes).longValue()).isEqualTo(512L << 20);
+                }
+                environment.put("mysqlCapacity", mysqlCapacity);
+                var logSettings = jdbc.queryForMap("""
+                                SELECT @@GLOBAL.innodb_log_writer_threads + 0 AS dedicatedLogWriters,
+                                       @@GLOBAL.binlog_group_commit_sync_delay AS groupSyncDelayUs
+                                """);
+                if (Boolean.getBoolean("vf.load.mysqlGroupCommit")) {
+                        assertThat(((Number) logSettings.get("dedicatedLogWriters")).intValue()).isZero();
+                        assertThat(((Number) logSettings.get("groupSyncDelayUs")).intValue()).isEqualTo(2000);
+                }
+                environment.put("mysqlLogSettings", logSettings);
                 environment.put("mysqlDurability", jdbc.queryForMap("""
                                 SELECT VERSION() AS version,
                                        @@GLOBAL.innodb_flush_log_at_trx_commit AS innodbFlushLogAtTrxCommit,
@@ -767,6 +1175,15 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                        @@GLOBAL.sync_binlog AS syncBinlog
                                 """));
                 environment.put("apiGeneralConnections", apiPool.getMaximumPoolSize());
+                environment.put("directWaitMs", DIRECT_WAIT_MS);
+                environment.put("directBurstWaitMs", DIRECT_BURST_WAIT_MS);
+                environment.put("integratedClaimFlow", INTEGRATED);
+                environment.put("issueValues", ISSUE_VALUES);
+                environment.put("issueStages", ISSUE_STAGES);
+                if (INTEGRATED) environment.put("inboxWakeupMs", INBOX_WAKEUP_MS);
+                if (INTEGRATED) environment.put("maxParallelHotResultRequests", QUERY_SLOTS);
+                environment.put("directPermitScope", INTEGRATED ? "transaction" : "request");
+                environment.put("resultVoucherBatchSize", resultVoucherBatchSize);
                 environment.put("apiRedemptionConnections", redemptionConnections);
                 environment.put("hotApiConnections", HOT_API_POOL_SIZE);
                 environment.put("resultApiLayout", RESULT_API_CONNECTIONS > 0 ? "separate-result-api" : "shared-with-hot-api");
@@ -775,13 +1192,26 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 environment.put("loadLayout", SEPARATE_STORE_API ? "driver-and-store-api-separate" : "driver-and-store-api-shared-jvm");
                 if (SEPARATE_STORE_API) {
                         environment.put("driverFixtureConnections", apiPool.getMaximumPoolSize());
-                        environment.put("storeApiPlacement", "benchmark-host-native-jvm");
+                        environment.put("storeApiPlacement", DOCKER_STORE_API ? "isolated-docker-bridge" : "benchmark-host-native-jvm");
                         environment.put("driverAndStoreCpuAllocation", "shared-host-without-affinity");
                 }
                 environment.put("apiLayout", HOT_API_POOL_SIZE == 0 ? "shared-hot-and-store-jvm" : "separate-hot-and-store-jvms");
                 environment.put("peerPlacement", DOCKER_PEERS ? "isolated-docker-bridge" : "benchmark-host");
                 environment.put("hotApiVirtualThreads", Boolean.getBoolean("vf.load.hotApiVirtualThreads"));
+                environment.put("hotApiAtomicSessionTouch", DEPLOYED || INTEGRATED || Boolean.getBoolean("vf.load.hotApiAtomicSessionTouch"));
+                if (DEPLOYED || INTEGRATED) {
+                        // 独立 JVM 的 Map.of 迭代次序会变化。跨轮核验需要稳定的报告字段顺序。
+                        environment.put("compileThresholdScale", new TreeMap<>(Map.of("hot", 0.025, "worker", 0.10, "store", 1.0)));
+                        environment.put("jdbcLocalSessionState", true);
+                        environment.put("httpKeepAliveSeconds", Integer.getInteger("jdk.httpclient.keepalive.timeout", 30));
+                }
+                environment.put("hotApiInboxEarlyTouch", EARLY_TOUCH);
+                environment.put("ingressOutput", INGRESS_DIAGNOSTICS ? INGRESS_OUTPUT.name() : "OFF");
+                environment.put("hotApiIsolatedSessionRedis", ISOLATED_SESSION_REDIS);
+                environment.put("inboxBatchLookup", INBOX_BATCH_LOOKUP);
                 environment.put("hotApiProcessors", hotProcessorHint(false));
+                environment.put("hotApiTier1", HOT_API_TIER_1);
+                environment.put("apiTier1", API_TIER_1);
                 if (RESULT_API_CONNECTIONS > 0) environment.put("resultApiProcessors", hotProcessorHint(true));
                 environment.put("apiActiveProcessorCountScope", "JVM sizing hints on shared host");
                 environment.put("workerProcessors", Integer.getInteger("vf.load.workerProcessors", 0));
@@ -790,6 +1220,47 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 if (WORKER_JAR != null)
                         environment.put("workerTotalConnections", WORKER_COUNT * WORKER_POOL_SIZE);
                 return environment;
+        }
+
+        private Map<String, Object> mysqlStorageEvidence() throws Exception {
+                String scratch = System.getProperty("vf.load.mysqlScratch", "");
+                boolean bind = !scratch.isBlank();
+                var mounts = database.getCurrentContainerInfo().getMounts().stream()
+                                .filter(m -> m.getDestination().getPath().equals("/var/lib/mysql")).toList();
+                assertThat(mounts).hasSize(1);
+                var mount = mounts.getFirst();
+                // docker-java 3.7's Mount discards the Type property. Named volumes carry a driver and
+                // a Docker volume name. For a bind also verify the host-side data files below.
+                boolean volume = mount.getName() != null && !mount.getName().isBlank();
+                assertThat(volume).as("Docker volume vs host bind").isEqualTo(!bind);
+                if (volume) assertThat(mount.getDriver()).isEqualTo("local");
+                assertThat(mount.getRW()).isTrue();
+                var fs = database.execInContainer("stat", "-f", "-c", "%T", "/var/lib/mysql");
+                assertThat(fs.getExitCode()).isZero();
+                var location = jdbc.queryForMap("""
+                                SELECT @@datadir AS dataDir, @@log_bin_basename AS binlogPath,
+                                       @@innodb_log_group_home_dir AS redoHome,
+                                       @@lower_case_table_names AS lowerCaseTableNames
+                                """);
+                assertThat(location.get("dataDir")).isEqualTo("/var/lib/mysql/");
+                assertThat(location.get("binlogPath").toString()).startsWith("/var/lib/mysql/");
+                assertThat(location.get("redoHome").toString()).isIn(".", "./", "/var/lib/mysql", "/var/lib/mysql/");
+                var evidence = new LinkedHashMap<String, Object>();
+                evidence.put("mountType", volume ? "volume" : "bind");
+                evidence.put("readWrite", true);
+                evidence.put("fileSystem", fs.getStdout().strip());
+                evidence.putAll(location);
+                if (bind) {
+                        Path host = Path.of(scratch);
+                        assertThat(mount.getSource()).endsWith(host.getFileName().toString());
+                        assertThat(Files.size(host.resolve("auto.cnf"))).isPositive();
+                        assertThat(Files.isDirectory(host.resolve("#innodb_redo"))).isTrue();
+                        String prefix = Path.of(location.get("binlogPath").toString()).getFileName().toString();
+                        assertThat(Files.size(host.resolve(prefix + ".index"))).isPositive();
+                        evidence.put("hostRoot", host.getRoot().toString());
+                        evidence.put("hostFilesVerified", true);
+                }
+                return evidence;
         }
 
         private ProcessBuilder peerProcess(Path log, int poolSize, boolean httpApi, boolean dockerPeer) {
@@ -807,6 +1278,11 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 Path.of(WORKER_JAR).toAbsolutePath().toString(),
                                 "--server.port=" + (dockerPeer && httpApi ? PEER_HTTP_PORT : 0),
                                 "--spring.datasource.hikari.maximum-pool-size=" + poolSize,
+                                "--voucherflow.load.verify-flow=" + VERIFY_FLOW,
+                                "--voucherflow.messaging.integrated-claim-flow=" + INTEGRATED,
+                                "--voucherflow.messaging.issue-values=" + ISSUE_VALUES,
+                                "--voucherflow.load.issue-stages=" + ISSUE_STAGES,
+                                "--logging.level.vf.load.issueStages=INFO",
                                 "--spring.datasource.url=" + jdbcUrl,
                                 "--spring.datasource.username=" + database.getUsername(),
                                 "--spring.datasource.password=" + database.getPassword(),
@@ -819,12 +1295,23 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 "--voucherflow.messaging.feedback.max-rate=" + feedbackProperties.maxRate(),
                                 "--voucherflow.messaging.endpoints=" + (dockerPeer ? MQ.bridgeEndpoint() : MQ.endpoint()),
                                 "--voucherflow.messaging.ticket-secret=" + TICKET_KEY);
+                if (INTEGRATED) {
+                        // Compile the hot paths during the existing 200 users' warmup, keeping tier 4 enabled.
+                        if (!httpApi) builder.command().addAll(1, List.of("-Xms384m", "-XX:CompileThresholdScaling=0.10"));
+                        builder.command().addAll(List.of(
+                                        "--spring.datasource.hikari.data-source-properties.useLocalSessionState=true",
+                                        "--spring.datasource.hikari.data-source-properties.cachePrepStmts=true",
+                                        "--spring.datasource.hikari.data-source-properties.prepStmtCacheSize=256",
+                                        "--spring.datasource.hikari.data-source-properties.prepStmtCacheSqlLimit=4096"));
+                }
+                if (INGRESS_DIAGNOSTICS) builder.command().add("--voucherflow.load.resource-sampling=true");
                 builder.environment().keySet().removeIf(name -> name.startsWith("VF_"));
                 return builder.redirectErrorStream(true).redirectOutput(log.toFile());
         }
 
         private Peer startWorker(Path log, QueuedWorkerDiagnostics probe) throws Exception {
                 var builder = peerProcess(log, WORKER_POOL_SIZE, false, DOCKER_PEERS);
+                if (COMPARE_CLOCKS) builder.command().add("--voucherflow.load.peer-clock=true");
                 int processors = Integer.getInteger("vf.load.workerProcessors", 0);
                 if (processors > 0) builder.command().add(1, "-XX:ActiveProcessorCount=" + processors);
                 builder.command().addAll(List.of(
@@ -835,7 +1322,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 "--voucherflow.messaging.inbox-worker-parallelism=" + queueProperties.consumerThreads(),
                                 "--voucherflow.messaging.inbox-worker-batch-size=" + WORKER_BATCH_SIZE,
                                 "--voucherflow.messaging.result-wait-enabled=" + WAIT_FOR_RESULT,
-                                "--voucherflow.messaging.result-wait-subscribe-enabled=" + (RESULT_API_CONNECTIONS == 0),
+                                "--voucherflow.messaging.result-wait-subscribe-enabled=" + (!INTEGRATED && RESULT_API_CONNECTIONS == 0),
                                 "--voucherflow.fulfillment.worker-enabled=false",
                                 "--voucherflow.messaging.worker-engine=" + (UNIT_POOL ? "UNIT_POOL" : "COUNTER"),
                                 "--voucherflow.inventory.unit-pool-low-water=" + unitPoolLowWater,
@@ -852,22 +1339,31 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 return startPeer(builder, log, false, probe);
         }
 
-        private Peer startHotApi(Path log, boolean resultsOnly) throws Exception {
+        private Peer startHotApi(Path log, boolean resultsOnly, QueuedWorkerDiagnostics probe) throws Exception {
                 int poolSize = resultsOnly ? RESULT_API_CONNECTIONS : HOT_API_POOL_SIZE - RESULT_API_CONNECTIONS;
                 var builder = peerProcess(log, poolSize, true, DOCKER_PEERS);
+                if (INTEGRATED) builder.command().addAll(1, List.of("-Xms768m", "-XX:CompileThresholdScaling=0.025"));
+                if (INTEGRATED) builder.command().addAll(List.of("--server.tomcat.keep-alive-timeout=90s",
+                                "--server.tomcat.max-keep-alive-requests=10000", "--server.tomcat.accept-count=1024"));
+                if (COMPARE_CLOCKS && !resultsOnly) builder.command().add("--voucherflow.load.peer-clock=true");
                 int processors = hotProcessorHint(resultsOnly);
                 if (processors > 0) builder.command().add(1, "-XX:ActiveProcessorCount=" + processors);
+                CompilationScope.configureApi(builder.command(), resultsOnly, HOT_API_TIER_1);
                 String campaigns = feedbackProperties.campaigns().stream().sorted().map(String::valueOf)
                                 .collect(java.util.stream.Collectors.joining(","));
                 builder.command().addAll(List.of(
                                 "--server.address=" + (DOCKER_PEERS ? "0.0.0.0" : "127.0.0.1"),
                                 "--spring.threads.virtual.enabled=" + Boolean.getBoolean("vf.load.hotApiVirtualThreads"),
+                                "--voucherflow.redis-session-atomic-touch=" + (INTEGRATED || Boolean.getBoolean("vf.load.hotApiAtomicSessionTouch")),
+                                "--voucherflow.redis-inbox-early-touch=" + (EARLY_TOUCH && !resultsOnly),
                                 "--voucherflow.messaging.enabled=true",
                                 "--voucherflow.messaging.producer-enabled=" + (!resultsOnly && !SQL_INBOX),
                                 "--voucherflow.messaging.consumer-enabled=false",
                                 "--voucherflow.messaging.inbox-producer-enabled=" + (!resultsOnly && SQL_INBOX),
+                                "--voucherflow.messaging.inbox-batch-lookup=" + (!resultsOnly && INBOX_BATCH_LOOKUP),
                                 "--voucherflow.messaging.inbox-admission-batch-size=" + INBOX_ADMISSION_BATCH_SIZE,
                                 "--voucherflow.messaging.inbox-admission-batch-window-ms=" + INBOX_ADMISSION_BATCH_WINDOW_MS,
+                                "--voucherflow.messaging.inbox-wakeup-coalesce-ms=" + INBOX_WAKEUP_MS,
                                 "--voucherflow.messaging.result-wait-enabled=" + WAIT_FOR_RESULT,
                                 "--voucherflow.messaging.result-wait-subscribe-enabled=" + (resultsOnly || RESULT_API_CONNECTIONS == 0),
                                 "--voucherflow.fulfillment.worker-enabled=false",
@@ -885,8 +1381,21 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 "--voucherflow.rate-limit.queued-burst=" + rateLimitProperties.queuedBurst()));
                 if (resultsOnly || RESULT_API_CONNECTIONS == 0)
                         builder.command().add("--voucherflow.messaging.result-voucher-batch-size=" + resultVoucherBatchSize);
-                if (INGRESS_DIAGNOSTICS && !resultsOnly) builder.command().add("--logging.level." + INGRESS_LOGGER + "=DEBUG");
-                return startPeer(builder, log, true, null);
+                if (TRACE_INGRESS && !resultsOnly) builder.command().add("--logging.level." + INGRESS_LOGGER + "=DEBUG");
+                if (TRACE_INGRESS && SQL_INBOX && !resultsOnly)
+                        builder.command().add("--logging.level." + BATCH_LOGGER + "=DEBUG");
+                if (probe != null) {
+                        if (INGRESS_OUTPUT == IngressOutput.BATCH)
+                                builder.command().add("--voucherflow.load.batch-ingress-logs=true");
+                        probe.enableInbox(builder, Path.of(WORKER_JAR).toAbsolutePath());
+                        builder.command().addAll(List.of(
+                                        "--voucherflow.load.isolated-session-redis=" + ISOLATED_SESSION_REDIS,
+                                        "--logging.level.vfload.DispatchProbe=INFO",
+                                        "--logging.level.vfload.IsolatedSessionRedis=INFO"));
+                        if (DOCKER_PEERS) builder.command().addAll(List.of(
+                                        "--voucherflow.load.listener-probe=true", "--logging.level.vfload.HotListenerProbe=INFO"));
+                }
+                return startPeer(builder, log, true, probe);
         }
 
         private static int hotProcessorHint(boolean resultsOnly) {
@@ -898,10 +1407,13 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         }
 
         private Peer startStoreApi(Path log, int supplierPort) throws IOException {
-                // This peer and the supplier fixture use the same native loopback. Hot API and Workers may use Docker.
-                var builder = peerProcess(log, API_CONNECTIONS - 1, true, false);
+                // The driver still reaches the API over loopback. Only the backend database/Redis path changes.
+                var builder = peerProcess(log, API_CONNECTIONS - 1, true, DOCKER_STORE_API);
+                if (DOCKER_STORE_API) builder.command().add(1, "-XX:ActiveProcessorCount=4");
+                if ((INGRESS_DIAGNOSTICS || ISSUE_STAGES) && storeWriteIsolation())
+                        builder.command().add("--logging.level.vf.load.directClaim=DEBUG");
                 builder.command().addAll(List.of(
-                                "--server.address=127.0.0.1",
+                                "--server.address=" + (DOCKER_STORE_API ? "0.0.0.0" : "127.0.0.1"),
                                 "--voucherflow.messaging.enabled=true",
                                 "--voucherflow.messaging.producer-enabled=false",
                                 "--voucherflow.messaging.consumer-enabled=false",
@@ -912,12 +1424,14 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 "--voucherflow.rate-limit.campaign-limit=" + rateLimitProperties.campaignLimit(),
                                 "--voucherflow.rate-limit.window=" + rateLimitProperties.window(),
                                 "--voucherflow.write-isolation.enabled=" + storeWriteIsolation(),
+                                "--voucherflow.write-isolation.direct-wait-ms=" + DIRECT_WAIT_MS,
+                                "--voucherflow.write-isolation.direct-burst-wait-ms=" + DIRECT_BURST_WAIT_MS,
                                 "--voucherflow.write-isolation.redeem-connections=" + reservedRedemptionConnections,
                                 "--voucherflow.fulfillment.enabled=true",
-                                "--voucherflow.fulfillment.base-url=http://127.0.0.1:" + supplierPort,
+                                "--voucherflow.fulfillment.base-url=http://" + (DOCKER_STORE_API ? "host.docker.internal" : "127.0.0.1") + ":" + supplierPort,
                                 "--voucherflow.fulfillment.api-token=" + supplier.getApiToken(),
                                 "--voucherflow.fulfillment.callback-secret=" + supplier.getCallbackSecret()));
-                return new Peer(builder.start(), null, null);
+                return DOCKER_STORE_API ? startPeer(builder, log, true, null) : new Peer(builder.start(), null, null);
         }
 
         private record Peer(Process process, GenericContainer<?> container, OutputStream logOutput) implements AutoCloseable {
@@ -1019,6 +1533,29 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 return meterStatistic(hotApiMeter(name, tag), statistic);
         }
 
+        private long storeCounter(String name, String flow, String reason) throws Exception {
+                if (storeApiPort == 0) {
+                        var meter = metrics.get(name);
+                        if (flow != null) meter.tags("flow", flow, "reason", reason);
+                        return (long) meter.counter().count();
+                }
+                var meter = apiMeter(storeApiPort, name, flow == null ? null : "flow:" + flow + "&tag=reason:" + reason);
+                assertThat(meter.path("measurements").isEmpty()).as("Missing store counter %s/%s/%s", name, flow, reason).isFalse();
+                return (long) meterStatistic(meter, "COUNT");
+        }
+
+        private Map<String, Map<String, Long>> storeRejections() throws Exception {
+                var counts = new LinkedHashMap<String, Map<String, Long>>();
+                for (String flow : List.of("direct", "supplier")) {
+                        var reasons = new TreeMap<String, Long>();
+                        for (String reason : List.of("claim_user", "claim_campaign", "concurrency")) {
+                                reasons.put(reason, storeCounter("vf.claim.direct.rejected", flow, reason));
+                        }
+                        counts.put(flow, reasons);
+                }
+                return counts;
+        }
+
         private static double meterStatistic(JsonNode meter, String statistic) {
                 for (var measurement : meter.path("measurements")) {
                         if (statistic.equals(measurement.path("statistic").asString("")))
@@ -1054,10 +1591,83 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 timerTotal(port, "vf.claim.result.voucher.origin.time"));
         }
 
+        private record WaitMetrics(long saturation, long detailTimeout, long atCapacity, MeterTotal callbacks,
+                        MeterTotal queueDelayMs, long timeouts, long rechecks, long inlineReads) {
+                WaitMetrics minus(WaitMetrics initial) {
+                        return new WaitMetrics(saturation - initial.saturation, detailTimeout - initial.detailTimeout,
+                                        atCapacity - initial.atCapacity, callbacks.minus(initial.callbacks),
+                                        queueDelayMs.minus(initial.queueDelayMs), timeouts - initial.timeouts,
+                                        rechecks - initial.rechecks, inlineReads - initial.inlineReads);
+                }
+        }
+
+        private WaitMetrics waitMetrics() throws Exception {
+                return new WaitMetrics((long) meterStatistic(apiMeter(resultPort(), "vf.claim.result.wait.read.saturated", null), "COUNT"),
+                                (long) meterStatistic(apiMeter(resultPort(), "vf.claim.result.wait.detail.timeout", null), "COUNT"),
+                                (long) meterStatistic(apiMeter(resultPort(), "vf.claim.result.wait.capacity.rejections", null), "COUNT"),
+                                timerTotal(resultPort(), "vf.claim.result.wait.callback.delay"),
+                                timerTotal(resultPort(), "vf.claim.result.wait.queue.delay"),
+                                counterAt(resultPort(), "vf.claim.result.wait.timeout"),
+                                counterAt(resultPort(), "vf.claim.result.wait.recheck"),
+                                counterAt(resultPort(), "vf.claim.result.wait.inline"));
+        }
+
+        long counterAt(int port, String name) throws Exception {
+                return (long) meterStatistic(apiMeter(port, name, null), "COUNT");
+        }
+
+        private static ClaimDeliveryEvidence.Latencies publicationDelays(List<Path> logs, long campaign) throws IOException {
+                var samples = new ArrayList<Long>();
+                var pattern = Pattern.compile("VF_INBOX_PUBLISHED " + campaign + " (\\d+) (\\d+)");
+                for (var file : logs) {
+                        try (var reader = Files.newBufferedReader(file, StandardCharsets.ISO_8859_1)) {
+                                for (String line; (line = reader.readLine()) != null;) {
+                                        if (!line.contains("VF_INBOX_PUBLISHED")) continue;
+                                        var marker = pattern.matcher(line);
+                                        if (marker.find()) {
+                                                int rows = Integer.parseInt(marker.group(1));
+                                                if (rows <= 0 || rows > WORKER_BATCH_SIZE) throw new IllegalStateException("Invalid publication size");
+                                                samples.addAll(Collections.nCopies(rows, Math.ceilDiv(Long.parseLong(marker.group(2)), 1000L)));
+                                        }
+                                }
+                        }
+                }
+                return ClaimDeliveryEvidence.Latencies.of(samples);
+        }
+
         private InboxAdmissionMetrics inboxAdmissionMetrics() throws Exception {
-                return new InboxAdmissionMetrics(summaryTotal(hotApiPort, "vf.claim.inbox.admission.batch.rows"),
-                                timerTotal(hotApiPort, "vf.claim.inbox.admission.queue.time"),
-                                timerTotal(hotApiPort, "vf.claim.inbox.admission.commit.time"));
+                String name = "vf.claim.inbox.admission.rejected";
+                var reasons = new TreeMap<String, Long>();
+                for (String reason : List.of("queue_full", "stopping", "slots_unavailable")) {
+                        if (hotApiPort == 0) {
+                                reasons.put(reason, (long) metrics.get(name).tag("reason", reason).counter().count());
+                        } else {
+                                var meter = hotApiMeter(name, "reason:" + reason);
+                                assertThat(meter.path("measurements").isEmpty()).as("Missing inbox rejection counter %s", reason).isFalse();
+                                reasons.put(reason, (long) meterStatistic(meter, "COUNT"));
+                        }
+                }
+                String prefix = "vf.claim.inbox.admission.";
+                boolean probe = hotApiPort > 0 && TRACE_INGRESS;
+                return new InboxAdmissionMetrics(summaryTotal(hotApiPort, prefix + "batch.rows"),
+                                timerTotal(hotApiPort, prefix + "queue.time"),
+                                timerTotal(hotApiPort, prefix + "commit.time"), reasons,
+                                summaryTotal(hotApiPort, prefix + "lookup.rows"),
+                                inboxCounter(prefix + "lookup.overloaded"), inboxCounter(prefix + "lookup.timeouts"),
+                                inboxCounter(prefix + "withdrawn"),
+                                probe ? timerTotal(hotApiPort, prefix + "borrow.writer.ok") : null,
+                                probe ? timerTotal(hotApiPort, prefix + "borrow.writer.error") : null,
+                                probe ? timerTotal(hotApiPort, prefix + "borrow.lookup.ok") : null,
+                                probe ? timerTotal(hotApiPort, prefix + "borrow.lookup.error") : null);
+        }
+
+        private Long inboxCounter(String name) throws Exception {
+                if (hotApiPort == 0) {
+                        var meter = metrics.find(name).counter();
+                        return meter == null ? null : (long) meter.count();
+                }
+                var meter = hotApiMeter(name, null);
+                return meter.has("measurements") ? (long) meterStatistic(meter, "COUNT") : null;
         }
 
         private MeterTotal summaryTotal(int apiPort, String name) throws Exception {
@@ -1124,7 +1734,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 };
         }
 
-        private static Map<Long, Long> commitTimes(List<Path> logs, long campaign, int expected,
+        static Map<Long, Long> commitTimes(List<Path> logs, long campaign, int expected,
                         Map<String, Integer> perWorker) throws Exception {
                 var event = Pattern.compile("VF_CLAIM_COMMITTED " + campaign + " ([0-9]+) ([0-9]{13})$");
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
@@ -1152,41 +1762,71 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
 
         record Warmup(int count, int rate, long elapsedMs, boolean resultsEnabled, String resultProtocol,
                         int resultCount, long resultsVerified, int resultRequests, long detailEndpointRequests,
-                        Map<String, Long> resultOutcomes, long resultsElapsedMs) {}
+                        Map<String, Long> resultOutcomes, long resultsElapsedMs, boolean overlap, WarmupTraffic traffic) {}
 
-        private Warmup warmup(Peer hotApi, Path log) throws Exception {
+        private Warmup warmup(java.util.function.BooleanSupplier hotApi, Path log) throws Exception {
                 int size = Integer.getInteger("vf.load.warmupCount", Math.min(200, users.size()));
                 int rate = Integer.getInteger("vf.load.warmupRate", 40);
-                assertThat(size).as("Warmup uses existing benchmark users").isBetween(1, users.size());
+                assertThat(size).as("Warmup uses existing benchmark users").isBetween(0, users.size());
                 assertThat(rate).as("Warmup arrivals per second").isPositive();
+                if (WARMUP_OVERLAP && (!WARMUP_RESULTS || size < 2))
+                        throw new IllegalArgumentException("Overlap requires at least two warmup users and result queries");
+                if (size == 0) {
+                        if (WARMUP_RESULTS) throw new IllegalArgumentException("Zero warmup cannot query results");
+                        // Peers passed their startup and pool checks. Do not send a business readiness probe.
+                        return new Warmup(0, rate, 0, false, null, 0, 0, 0, 0, Map.of(), 0, false, null);
+                }
                 long campaign = queuedCampaign(size).campaignId();
-                int first = hotApi == null ? 0 : 1;
                 var accepted = new ArrayList<Sample>(size);
                 if (hotApi != null) accepted.add(awaitHotApiReceipt(hotApi, log, campaign));
+                int first = accepted.size();
                 long start = System.nanoTime();
                 var clientClock = ClientClock.capture();
+                var queries = new ConcurrentLinkedQueue<Long>();
+                long allowance = size * Math.ceilDiv(1_000_000_000L, rate) + TimeUnit.SECONDS.toNanos(45);
+                var concurrent = WARMUP_OVERLAP ? new LivePolls(start, start + allowance, queries) : null;
+                long elapsed;
+                try (concurrent) {
+                        if (concurrent != null && first > 0) concurrent.onReceipt(accepted.getFirst());
+                        warmupClaims(campaign, size, rate, accepted, start, clientClock, concurrent);
+                        elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                }
+                if (!WARMUP_RESULTS) return new Warmup(size, rate, elapsed, false, null, 0, 0, 0, 0, Map.of(), 0, false, null);
+                long pollStart = concurrent == null ? System.nanoTime() : start;
+                var polls = concurrent != null ? concurrent : new LivePolls(pollStart, pollStart + allowance, queries);
+                if (concurrent == null) warmupResults(accepted, rate, polls);
+                long resultsElapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - pollStart);
+                var traffic = WarmupTraffic.summarize(accepted, queries);
+                if (WARMUP_OVERLAP && !traffic.observed())
+                        throw new AssertionError("No overlapping first checks and POSTs. Increase warmup duration: " + traffic);
+                verifyWarmup(campaign, accepted, polls, clientClock);
+                return new Warmup(size, rate, elapsed, true, resultProtocol(), size, polls.details.size(),
+                                polls.durations.size(), polls.detailRequests.sum(), new TreeMap<>(polls.outcomes),
+                                resultsElapsed, WARMUP_OVERLAP, traffic);
+        }
+
+        private void warmupClaims(long campaign, int size, int rate, List<Sample> accepted, long start,
+                        ClientClock clientClock, LivePolls concurrent) throws Exception {
+                int first = accepted.size();
                 try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
                         var receipts = new ArrayList<Future<Sample>>();
                         for (int i = first; i < size; i++) {
                                 long due = start + (i - first) * 1_000_000_000L / rate;
                                 awaitArrival(due);
                                 var event = new Event("queued", i, 0);
-                                receipts.add(
-                                                pool.submit(
-                                                                () -> execute(
-                                                                                event,
-                                                                                clientClock.millis(due),
-                                                                                clientClock,
-                                                                                campaign,
-                                                                                0,
-                                                                                0,
-                                                                                List.of())));
+                                receipts.add(pool.submit(() -> {
+                                        var sample = execute(event, clientClock.millis(due), clientClock, campaign, 0, 0, List.of());
+                                        if (concurrent != null) concurrent.onReceipt(sample);
+                                        return sample;
+                                }));
                         }
+                        var failures = new TreeMap<String, Integer>();
                         for (var receipt : receipts) {
                                 Sample sample = receipt.get();
-                                assertThat(sample.valid).isTrue();
-                                accepted.add(sample);
+                                if (sample.valid) accepted.add(sample);
+                                else failures.merge(sample.code, 1, Integer::sum);
                         }
+                        assertThat(failures).as("Warmup POST failures").isEmpty();
                 }
                 long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
                 while (count("SELECT COUNT(*) FROM user_vouchers WHERE campaign_id=?", campaign) != size
@@ -1195,9 +1835,6 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 throw new AssertionError("Claim worker did not drain warmup");
                         Thread.sleep(100);
                 }
-                long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
-                if (!WARMUP_RESULTS) return new Warmup(size, rate, elapsed, false, null, 0, 0, 0, 0, Map.of(), 0);
-                return warmupResults(campaign, accepted, rate, elapsed);
         }
 
         private boolean warmupPending(long campaign) {
@@ -1208,17 +1845,12 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         || redis.opsForZSet().zCard("vf:{claim-queue}:sending") != 0;
         }
 
-        private Warmup warmupResults(long campaign, List<Sample> accepted, int rate, long postElapsed) throws InterruptedException {
-                var decisions = new HashMap<Long, Decision>();
-                decisionsFor(campaign).forEach(decision -> decisions.put(decision.user, decision));
-                var clock = ClientClock.capture();
-                long start = System.nanoTime();
+        private void warmupResults(List<Sample> accepted, int rate, LivePolls polls) throws InterruptedException {
                 long spacing = Math.ceilDiv(1_000_000_000L, rate);
                 int inflight = Math.max(1, Math.min(rate, Integer.getInteger("vf.load.inflight", 256)));
                 var slots = new Semaphore(inflight);
-                var polls = new LivePolls(start, start + accepted.size() * spacing + TimeUnit.SECONDS.toNanos(45));
                 try (polls) {
-                        long due = start;
+                        long due = polls.startNanos;
                         for (Sample sample : accepted) {
                                 awaitArrival(due);
                                 slots.acquire();
@@ -1232,6 +1864,11 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 due = System.nanoTime() + spacing;
                         }
                 }
+        }
+
+        private void verifyWarmup(long campaign, List<Sample> accepted, LivePolls polls, ClientClock clock) {
+                var decisions = new HashMap<Long, Decision>();
+                decisionsFor(campaign).forEach(decision -> decisions.put(decision.user, decision));
                 long verified = accepted.stream().filter(sample -> {
                         var decision = decisions.get(sample.user);
                         var visible = polls.terminal.get(sample.user);
@@ -1243,16 +1880,13 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 }).count();
                 assertThat(verified).as("Warmup owner voucher results, status outcomes: %s", new TreeMap<>(polls.outcomes))
                                 .isEqualTo(accepted.size());
-                return new Warmup(accepted.size(), rate, postElapsed, true, resultProtocol(), accepted.size(), verified,
-                                polls.durations.size(), polls.detailRequests.sum(), new TreeMap<>(polls.outcomes),
-                                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
         }
 
-        private Sample awaitHotApiReceipt(Peer process, Path log, long campaign) throws InterruptedException {
+        private Sample awaitHotApiReceipt(java.util.function.BooleanSupplier process, Path log, long campaign) throws InterruptedException {
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
                 var event = new Event("queued", 0, 0);
                 var clientClock = ClientClock.capture();
-                while (process.isAlive() && System.nanoTime() < deadline) {
+                while (process.getAsBoolean() && System.nanoTime() < deadline) {
                         var probe = execute(event, clientClock.millis(System.nanoTime()), clientClock, campaign, 0, 0, List.of());
                         if (probe.valid) return probe;
                         if (probe.status != 0 && probe.status != 503 && probe.status != 429) {
@@ -1286,6 +1920,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         add(plan, "supplier", 2, 2 * mixedSeconds, 0);
                 }
                 plan.sort(Comparator.comparingLong(Event::offset));
+                String clientVersion = NEW_CLAIMS_PER_SECOND < 0 ? null : gatewayClient.prepareClaims();
+                if (clientVersion != null) assertThat(clientVersion).isEqualTo("22.14.0");
                 var samples = new ArrayList<Sample>();
                 var slots = new Semaphore(Integer.getInteger("vf.load.inflight", 256));
                 var oldestAge = new AtomicLong();
@@ -1293,17 +1929,25 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 var minimumRate = new AtomicLong(Long.MAX_VALUE);
                 var peakPending = new AtomicLong();
                 var pendingSamples = new ConcurrentLinkedQueue<PendingSample>();
-                int remoteBefore = remote.size();
+                int remoteBefore = DEPLOYED ? deployedSupplierVouchers().size() : remote.size();
                 var origins = metrics.counter("vf.claim.status.origin");
                 var hits = metrics.counter("vf.claim.status.cache", "outcome", "hit");
                 double originsBefore = origins.count(), hitsBefore = hits.count();
                 var initialHotApiMetrics = hotApiPort == 0 ? null : hotApiMetrics();
+                var initialStoreRejections = mixed ? storeRejections() : null;
+                long contended = mixed ? storeCounter("vf.claim.direct.contended", null, null) : 0;
+                long granted = mixed ? storeCounter("vf.claim.direct.wait.granted", null, null) : 0;
                 var initialVoucherMetrics = INCLUDE_VOUCHER ? voucherResultMetrics() : null;
+                var initialWaitMetrics = INTEGRATED ? waitMetrics() : null;
                 var initialInboxMetrics = SQL_INBOX ? inboxAdmissionMetrics() : null;
                 try (var leaseWindow = CONNECTION_ATTRIBUTION ? new ApiLeaseProbe.Window(
                                 jdbc.getDataSource().unwrap(ApiLeaseProbe.Pool.class), hot, direct, supplierCampaign) : null;
                                 var diagnostics = QueuedLoadDiagnostics.start(jdbc);
+                                var redisServer = INGRESS_DIAGNOSTICS ? RedisServerDiagnostics.start(redis) : null;
+                                var directTime = VERIFY_FLOW && DOCKER_PEERS ? new RedisTimeConnection(REDIS.getHost(), REDIS.getMappedPort(6379)) : null;
                                 var monitor = Executors.newSingleThreadScheduledExecutor()) {
+                        var comparison = COMPARE_CLOCKS ? new ContainerClockDiagnostics(
+                                        workerLogs, reportPath.resolveSibling("queued-hot-api.log")) : null;
                         var monitoring = monitor.scheduleAtFixedRate(
                                         () -> {
                                                 var activeOrigin = metrics.find("vf.claim.status.origin.active").gauge();
@@ -1312,7 +1956,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                 if (recommendation != null && Double.isFinite(recommendation.value())) {
                                                         minimumRate.accumulateAndGet((long) recommendation.value(), Math::min);
                                                 }
-                                                var pending = samplePending(hot);
+                                                var pending = samplePending(hot, comparison);
                                                 oldestAge.accumulateAndGet(pending.oldestAgeMs(), Math::max);
                                                 peakPending.accumulateAndGet(pending.pending(), Math::max);
                                                 pendingSamples.add(pending);
@@ -1321,9 +1965,10 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         250,
                                         TimeUnit.MILLISECONDS);
                         var clientClock = ClientClock.capture();
-                        var calibration = new RoundCalibration(clientClock);
+                        var calibration = new RoundCalibration(clientClock, comparison, directTime);
                         for (int reading = 0; reading < 3; reading++) calibration.sample(CommitClockEvidence.Phase.BEFORE);
                         stageRegistry.beginRound();
+                        long storeStartMs = System.currentTimeMillis();
                         long startNs = System.nanoTime(), startMs = clientClock.millis(startNs);
                         var brokerAck = metrics.timer("vf.claim.queue.broker.ack.time");
                         var initialThrottleReasons = throttleReasons();
@@ -1331,15 +1976,29 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         long initialAckCount = brokerAck.count();
                         double initialAckMs = brokerAck.totalTime(TimeUnit.MILLISECONDS);
                         long burstStartMs = startMs + surgeStart * 1000L;
+                        if (sessionReads != null) sessionReads.startWindow(burstStartMs);
                         long burstEndMs = burstStartMs + hotCount * 1000L / burstRate;
                         long burstStartNs = startNs + TimeUnit.SECONDS.toNanos(surgeStart);
                         long burstEndNs = burstStartNs + hotCount * 1_000_000_000L / burstRate;
+                        if (STORE_PROBE) diagnostics.sampleStore(burstStartNs);
+                        var lockControl = STORE_LOCK_CONTROL ? monitor.schedule(
+                                        () -> holdTestCampaign(direct, burstStartNs),
+                                        burstStartNs + TimeUnit.MILLISECONDS.toNanos(25_020) - System.nanoTime(),
+                                        TimeUnit.NANOSECONDS) : null;
+                        var snapshots = INGRESS_DIAGNOSTICS && SQL_INBOX && mixed && burstSeconds >= 60 && !soldout && !overload
+                                        ? MixedCommitSnapshots.schedule(monitor, jdbc, hot, burstStartNs, burstSeconds, clientClock)
+                                        : null;
                         var calibrationTask = monitor.scheduleAtFixedRate(() -> {
                                 if (System.nanoTime() < burstEndNs) calibration.sample(CommitClockEvidence.Phase.DURING);
                         }, surgeStart, 1, TimeUnit.SECONDS);
                         var polls = new LivePolls(startNs, burstEndNs + TimeUnit.SECONDS.toNanos(drainSeconds));
                         int minAvailableSlots = slots.availablePermits();
-                        try (polls; var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                        var transport = INGRESS_DIAGNOSTICS && SQL_INBOX && hotApiPort != 0
+                                        ? new ClientTransportDiagnostics(burstStartNs, clientClock, claimTargetPort()) : null;
+                        try (transport; polls; var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                                activeTransport = transport;
+                                if (!ENTRY.isEmpty()) routing = new RoutingEvidence(ENTRY, hotApiPort, storeApiPort,
+                                                DEPLOYED && RESULT_API_CONNECTIONS > 0);
                                 var futures = new ArrayList<Future<Sample>>();
                                 for (Event e : plan) {
                                         long due = startNs + e.offset;
@@ -1384,6 +2043,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 }
                                 for (var f : futures)
                                         samples.add(f.get());
+                        } finally {
+                                activeTransport = null;
                         }
 
                         // 核对所有计划用户。HTTP 回执丢失的指令也可能已经落库。
@@ -1410,6 +2071,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 Thread.sleep(150);
                         }
                         long leaseWindowEndMs = System.currentTimeMillis();
+                        long drainEndMs = clientClock.millis(System.nanoTime());
                         if (leaseWindow != null) leaseWindow.close();
                         List<Decision> decisions = decisionsFor(hot);
                         Map<Long, Decision> byUser = new HashMap<>();
@@ -1426,6 +2088,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         terminalMs.add(Math.max(0, d.completedMs - s.plannedMs));
                         }
                         var apiDiagnostics = diagnostics.finish();
+                        var redisStats = redisServer == null ? null : redisServer.finish();
                         long statusOrigins = (long) (origins.count() - originsBefore);
                         long statusHits = (long) (hits.count() - hitsBefore);
                         var finalHotApiMetrics = initialHotApiMetrics == null ? null : hotApiMetrics();
@@ -1441,8 +2104,12 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         var committed = commitTimes(workerLogs, hot, decisions.size(), perWorker);
                         calibrationTask.cancel(false);
                         for (int reading = 0; reading < 3; reading++) calibration.sample(CommitClockEvidence.Phase.AFTER);
-                        var databaseClock = calibration.database();
-                        var commitClock = calibration.commit(databaseClock);
+                        var redisReadings = calibration.redisClock.report("docker-redis-time", burstStartMs);
+                        var hostReadings = calibration.hostClock.report("client-host", burstStartMs);
+                        var databaseClock = redisReadings.bounds();
+                        var hostClock = hostReadings.bounds();
+                        var commitClock = DOCKER_PEERS ? databaseClock : hostClock;
+                        var comparisonReport = comparison == null ? null : comparison.report(clientClock, burstStartMs, json);
                         boolean allDecisionsCaptured = !byUser.isEmpty() && committed.keySet().equals(byUser.keySet());
                         long committedDecisionSamples = byUser.keySet().stream().filter(committed::containsKey).count();
                         Long committedDrainMs = null;
@@ -1459,7 +2126,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         var arrivals = deliveryEvidence(hotSamples, byUser, committed, commitClock, databaseClock,
                                         polls, startNs, clientClock, hot);
                         int hotDurationSeconds = (int) Math.ceil((burstEndMs - burstStartMs) / 1000.0);
-                        var delivery = ClaimDeliveryEvidence.summarize(arrivals, burstStartMs, 0, hotDurationSeconds);
+                        boolean calibrated = commitClock.valid() && databaseClock.valid();
+                        var delivery = ClaimDeliveryEvidence.summarize(arrivals, burstStartMs, 0, hotDurationSeconds, calibrated);
                         long uniqueReceipts = hotSamples.stream()
                                         .filter(Sample::valid)
                                         .map(Sample::claimId)
@@ -1467,6 +2135,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         .count();
                         long missingAccepted = hotSamples.stream().filter(s -> s.valid && !byUser.containsKey(s.user))
                                         .count();
+                        long decidedWithoutReceipt = hotSamples.stream()
+                                        .filter(s -> !s.valid && byUser.containsKey(s.user)).count();
                         long unresolved = submittedUsers.stream().filter(id -> !byUser.containsKey(id)).count();
                         var stats = accounting.inspect(hot);
                         boolean hotSingleLedger = count("SELECT local_ledger_version FROM campaigns WHERE id=?", hot) == 2;
@@ -1485,7 +2155,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         && uniqueReceipts == accepted
                                         && missingAccepted == 0
                                         && unresolved == 0
-                                        && (inboxAudit == null || (inboxAudit.rows() == decisions.size()
+                                        && (inboxAudit == null || (decidedWithoutReceipt == 0
+                                                && inboxAudit.rows() == decisions.size()
                                                 && inboxAudit.pending() == 0 && inboxAudit.occupied() == 0
                                                 && inboxAudit.missingDecision() == 0))
                                         && decisions.size() == issued + rejected
@@ -1497,21 +2168,39 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         && stats.localIssueCount() == (hotSingleLedger ? issued : 0);
 
                         var report = new LinkedHashMap<String, Object>();
+                        if (routing != null) {
+                                report.put("routing", routing.finish(reportPath, samples, arrivals,
+                                                clientClock, polls.firstSent, polls.firstResponse, polls.firstQueued,
+                                                NEW_CLAIMS_PER_SECOND));
+                                if (clientVersion != null)
+                                        report.put("connectionPlan", Map.of("nodeVersion", clientVersion,
+                                                        "warmSockets", 256, "freshPerSecond", NEW_CLAIMS_PER_SECOND));
+                                routing = null;
+                        }
+                        if (STORE_PROBE) report.put("storeProbe", true);
+                        if (lockControl != null) report.put("storeLockControl", lockControl.get());
                         report.put("scenario", scenario);
+                        if (SQL_INBOX && mixed && !soldout && !overload)
+                                report.put("applicationAudit", ApplicationAudit.report(jdbc, hot, hotSamples));
                         report.put("startEpochMs", startMs);
+                        report.put("redisClockTransport", directTime == null ? "lettuce" : "dedicated-resp");
                         report.put("sameHostClock", !DOCKER_PEERS);
                         report.put("commitClock", commitClock);
                         report.put("databaseClock", databaseClock);
+                        if (comparisonReport != null) report.put("clockComparison", comparisonReport);
+                        if (INGRESS_DIAGNOSTICS)
+                                report.put("clockDiagnostics", Map.of("redis", redisReadings, "host", hostReadings));
                         report.put("hotCampaignId", hot);
                         report.put("claimEngineVersion", UNIT_POOL ? 2 : 1);
                         report.put("missingOrMismatchedHotFacts", mismatchedHotFacts);
                         if (leaseWindow != null)
                                 report.put("connectionAttribution", ConnectionAttribution.report(
                                                 leaseWindow.samples, workerLogs, startMs, leaseWindowEndMs));
+                        var windows = new HashMap<Long, CommitBoundaryDiagnostics.CommitWindow>();
                         if (WORKER_DIAGNOSTICS)
                                 report.put("workerTimeline", QueuedWorkerDiagnostics.timeline(
                                                 workerLogs, hot, startMs, hotSamples, polls.requestsBySecond,
-                                                byUser.keySet(), WORKER_POOL_SIZE));
+                                                byUser.keySet(), WORKER_POOL_SIZE, windows));
                         if (!apiDiagnostics.isEmpty()) {
                                 report.put("apiDiagnostics", apiDiagnostics);
                                 if (SEPARATE_STORE_API) report.put("apiDiagnosticsScope", "driver-fixture");
@@ -1534,6 +2223,12 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         report.put("statusOriginReads", statusOrigins);
                         report.put("statusCacheHits", statusHits);
                         if (resultVoucherMetrics != null) report.put("resultVoucherMetrics", resultVoucherMetrics);
+                        if (initialWaitMetrics != null) {
+                                report.put("waitMetrics", waitMetrics().minus(initialWaitMetrics));
+                                report.put("peakWaitersSinceStartup", meterStatistic(
+                                                apiMeter(resultPort(), "vf.claim.result.wait.peak", null), "VALUE"));
+                                report.put("commitToPublicationMs", publicationDelays(workerLogs, hot));
+                        }
                         report.put("peakSampledStatusOriginConcurrency", finalHotApiMetrics == null ? peakOrigin.get() : null);
                         report.put("feedbackMode", feedbackProperties.mode().name().toLowerCase(java.util.Locale.ROOT));
                         report.put("minimumSuggestedAdmissionRate", minimumRate.get() == Long.MAX_VALUE ? null : minimumRate.get());
@@ -1566,14 +2261,71 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         report.put("apiStageTimingsMs", stageTimings);
                         report.put("apiStageMetricSource", finalHotApiMetrics == null ? "embedded-api" : "hot-api-actuator");
                         if (INGRESS_DIAGNOSTICS) {
+                                if (transport != null) report.put("clientTransport", transport.report(commitClock));
+                                report.put("redisServerDiagnostics", redisStats);
                                 Path log = reportPath.resolveSibling(hotApiPort == 0 ? "queued-api-ingress.log" : "queued-hot-api.log");
-                                report.put("ingressTraceTimings", QueuedIngressDiagnostics.report(log, hot, hotSamples, commitClock));
+                                if (TRACE_INGRESS && sessionReads != null) report.put("sessionReads", sessionReads.report(log));
+                                if (transport != null && DOCKER_PEERS)
+                                        report.put("listenerDiagnostics", ListenerDiagnostics.report(
+                                                        log, burstStartMs, drainEndMs, commitClock, json));
+                                report.put("ingressTraceTimings", QueuedIngressDiagnostics.report(
+                                                log, hot, hotSamples, commitClock, burstStartMs, byUser));
+                                if (SQL_INBOX && TRACE_INGRESS) {
+                                        Path batches = hotApiPort == 0 ? log.resolveSibling("queued-inbox.log") : log;
+                                        var timeouts = new InboxTimeoutDiagnostics();
+                                        var timeline = hotApiPort == 0 ? null : new InboxReceiptTimeline(hot, hotSamples, burstStartMs);
+                                        var batchReport = InboxBatchDiagnostics.report(batches, hot, burstStartMs, commitClock, timeouts, timeline);
+                                        report.put("inboxTimeoutTraces", timeouts.report(hot, arrivals));
+                                        var all = (InboxBatchDiagnostics.Summary) batchReport.get("all");
+                                        report.put("inboxBatchTimings", batchReport);
+                                        if (batchReport.get("writerDiagnostics") instanceof InboxWriterDiagnostics.Report writers
+                                                        && (LOCK_SAMPLES || SESSION_SAMPLES)) {
+                                                report.put("mysqlSampling", SESSION_SAMPLES ? "SESSION" : "FULL");
+                                                if (COMPARE_CLOCKS) report.put("mysqlCurrentWaits", mysqlCurrentWaits);
+                                                report.put("inboxMysqlObservations", InboxMysqlDiagnostics.report(
+                                                                writers.attempts(), apiDiagnostics, clientClock, burstStartMs, commitClock));
+                                        }
+                                        boolean tracesComplete = inboxMetrics.batchRows != null
+                                                        && inboxMetrics.batchRows.count == all.attempts()
+                                                        && inboxMetrics.batchRows.total == all.attemptedRows();
+                                        report.put("inboxBatchTracesComplete", tracesComplete);
+                                        report.put("inboxFinishBreakdownComplete", tracesComplete && all.finishBreakdownComplete());
+                                }
+                                var resourceLogs = new ArrayList<>(workerLogs);
+                                if (hotApiPort != 0) resourceLogs.add(log);
+                                if (RESULT_API_CONNECTIONS > 0) resourceLogs.add(log.resolveSibling("queued-result-api.log"));
+                                if (storeApiPort != 0) resourceLogs.add(log.resolveSibling("queued-store-api.log"));
+                                var storeClock = DOCKER_STORE_API ? commitClock : hostClock;
+                                long storeOffset = DOCKER_STORE_API && storeClock.valid()
+                                                ? (storeClock.lowerClientOffsetMs() + storeClock.upperClientOffsetMs()) / 2 : 0;
+                                if (storeApiPort != 0 && mixed && storeWriteIsolation() && (!DOCKER_STORE_API || storeClock.valid()))
+                                        report.put("storeClaimTimings", StoreClaimDiagnostics.report(
+                                                        log.resolveSibling("queued-store-api.log"), storeStartMs - storeOffset, leaseWindowEndMs + 1 - storeOffset));
+                                if (WORKER_JAR != null) {
+                                        report.put("hostClock", hostClock);
+                                        var resources = QueuedIngressDiagnostics.resources(
+                                                        resourceLogs, burstStartMs, drainEndMs, commitClock, storeClock, json);
+                                        report.put("openingResourceSamples", resources.opening());
+                                        report.put("resourceWindow", resources);
+                                        if (sessionReads != null) {
+                                                report.put("compilationScope", CompilationScope.report(
+                                                                resourceLogs, HOT_API_TIER_1, WORKER_TIER_1, json));
+                                                report.put("requestResume", RequestResumeDiagnostics.report(log,
+                                                                resources.samples().get(log.getFileName().toString()),
+                                                                burstStartMs, burstEndMs, commitClock));
+                                        }
+                                        if (storeApiPort != 0 && mixed)
+                                                report.put("storeOpening", StoreOpeningDiagnostics.report(
+                                                                log.resolveSibling("queued-store-api.log"), samples,
+                                                                burstStartMs, storeClock, resources));
+                                }
                         }
                         report.put("sessionStore", sessionStore());
                         report.put("meanBrokerAckMs", SQL_INBOX ? null : meanBrokerAckMs);
                         report.put("claimDispatch", SQL_INBOX ? "SQL_INBOX" : "BROKER");
                         if (inboxAudit != null) {
                                 report.put("inboxAudit", inboxAudit);
+                                report.put("inbox503Outcomes", inbox503Outcomes(hotSamples, byUser));
                                 report.put("inboxAdmissionMetrics", inboxMetrics);
                                 report.put("inboxAdmissionBatchSize", INBOX_ADMISSION_BATCH_SIZE);
                                 report.put("inboxAdmissionBatchWindowMs", INBOX_ADMISSION_BATCH_WINDOW_MS);
@@ -1617,9 +2369,14 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         report.put("hotPlannedBySecond", hotSamples.stream().collect(java.util.stream.Collectors.groupingBy(
                                         s -> Math.floorDiv(s.plannedMs - burstStartMs, 1000), TreeMap::new,
                                         java.util.stream.Collectors.counting())));
-                        report.put("hotSendsBySecond", sentHot.stream().collect(java.util.stream.Collectors.groupingBy(
+                        var sendsBySecond = sentHot.stream().collect(java.util.stream.Collectors.groupingBy(
                                         s -> Math.floorDiv(s.sentNanos - burstStartNs, 1_000_000_000L), TreeMap::new,
-                                        java.util.stream.Collectors.counting())));
+                                        java.util.stream.Collectors.counting()));
+                        report.put("hotSendsBySecond", sendsBySecond);
+                        report.put("hotOpeningSeconds", ClaimOpeningDiagnostics.summarize(
+                                        arrivals, burstStartMs, hotDurationSeconds, sendsBySecond, calibrated));
+                        if (SQL_INBOX) report.put("inboxBySecond", InboxOpeningReport.summarize(
+                                        arrivals, samples, startNs, burstStartMs, hotDurationSeconds, sendsBySecond, calibrated));
                         report.put("rateLimitedHot", rateLimited);
                         var throttleReasons = throttleReasons();
                         var admissionRejections = admissionRejections();
@@ -1628,6 +2385,26 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                 count - initialHotApiMetrics.throttles.get(key), Long::sum));
                                 finalHotApiMetrics.admissionRejections.forEach((key, count) -> admissionRejections.merge(key,
                                                 count - initialHotApiMetrics.admissionRejections.get(key), Long::sum));
+                        }
+                        if (mixed) {
+                                var finalStoreRejections = storeRejections();
+                                var storeReport = new LinkedHashMap<String, Object>();
+                                for (var entry : finalStoreRejections.entrySet()) {
+                                        String flow = entry.getKey();
+                                        var reasons = counterDeltas(entry.getValue(), initialStoreRejections.get(flow));
+                                        long observed = samples.stream().filter(s -> s.event.type.equals(flow) && s.status == 429).count();
+                                        long counted = reasons.values().stream().mapToLong(Long::longValue).sum();
+                                        storeReport.put(flow, Map.of("client429", observed, "byReason", reasons,
+                                                        "countsMatch", observed == counted));
+                                        // Embedded store Redis rejections are already counted by admissionRejections().
+                                        if (storeApiPort != 0) reasons.forEach((reason, count) -> {
+                                                if (!reason.equals("concurrency")) admissionRejections.merge(reason, count, Long::sum);
+                                        });
+                                }
+                                report.put("storeClaimRejections", storeReport);
+                                report.put("storePermitContention", Map.of(
+                                                "contended", storeCounter("vf.claim.direct.contended", null, null) - contended,
+                                                "grantedAfterWait", storeCounter("vf.claim.direct.wait.granted", null, null) - granted));
                         }
                         report.put("queueThrottleReasons", counterDeltas(throttleReasons, initialThrottleReasons));
                         report.put("claimAdmissionRejectionsByScope",
@@ -1656,11 +2433,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         report.put("issued", issued);
                         report.put("soldOut", rejected);
                         report.put("pendingOrUnknown", unresolved);
-                        report.put(
-                                        "decidedWithoutReceipt",
-                                        hotSamples.stream()
-                                                        .filter(s -> !s.valid && byUser.containsKey(s.user))
-                                                        .count());
+                        report.put("decidedWithoutReceipt", decidedWithoutReceipt);
                         report.put("missingAccepted", missingAccepted);
                         report.put("requestToVoucherP95Ms", p95(terminalMs));
                         report.put("committedDecisionSamples", committedDecisionSamples);
@@ -1706,6 +2479,9 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                 visibleVoucherMs.add(latency);
                                 }
                                 pollReport.put("requests", polls.durations.size());
+                                var opening = hotSamples.stream().filter(s -> s.event.offset < TimeUnit.SECONDS.toNanos(surgeStart + 10)).toList();
+                                pollReport.put("openingHandoffs", handoffs(opening, polls));
+                                pollReport.put("allHandoffs", handoffs(hotSamples, polls));
                                 pollReport.put("initialRetryAfterSeconds", hotSamples.stream()
                                                 .filter(Sample::valid)
                                                 .collect(java.util.stream.Collectors.groupingBy(
@@ -1738,8 +2514,9 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 for (Sample s : group)
                                         histogram.merge(s.valid ? "OK" : s.code, 1L, Long::sum);
                                 var good = group.stream().filter(Sample::valid).toList();
-                                long latency = p95(good.stream().map(s ->
-                                                Math.ceilDiv(s.receivedNanos - startNs - s.event.offset, 1_000_000)).toList());
+                                var timings = ClaimDeliveryEvidence.Latencies.of(new ArrayList<>(good.stream().map(s ->
+                                                Math.ceilDiv(s.receivedNanos - startNs - s.event.offset, 1_000_000)).toList()));
+                                long latency = timings.samples() == 0 ? -1 : timings.p95Ms();
                                 byFlow.put(
                                                 type,
                                                 Map.of(
@@ -1751,7 +2528,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                                                 .map(s -> Math.ceilDiv(s.sentNanos - startNs - s.event.offset, 1_000_000)).toList()),
                                                                 "actualSuccessfulP95Ms", p95(good.stream()
                                                                                 .map(s -> Math.ceilDiv(s.receivedNanos - s.sentNanos, 1_000_000)).toList()),
-                                                                "successfulP95Ms", latency));
+                                                                "successfulP95Ms", latency,
+                                                                "successfulP99Ms", timings.samples() == 0 ? -1L : timings.p99Ms()));
                                 int target = switch (type) {
                                         case "queued", "read" -> 200;
                                         case "redeem" -> 300;
@@ -1764,9 +2542,11 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         if (mixed) {
                                 var hotRedemption = samples.stream().filter(s -> s.event.type.equals("redeem") && s.valid)
                                                 .filter(s -> inWindow(s.sentNanos, burstStartNs, burstEndNs)).toList();
+                                var hotTimings = ClaimDeliveryEvidence.Latencies.of(new ArrayList<>(hotRedemption.stream().map(s ->
+                                                Math.ceilDiv(s.receivedNanos - startNs - s.event.offset, 1_000_000)).toList()));
                                 report.put("hotWindowRedemption", Map.of("samples", hotRedemption.size(),
-                                                "successfulP95Ms", p95(hotRedemption.stream().map(s ->
-                                                                Math.ceilDiv(s.receivedNanos - startNs - s.event.offset, 1_000_000)).toList()),
+                                                "successfulP95Ms", hotTimings.samples() == 0 ? -1L : hotTimings.p95Ms(),
+                                                "successfulP99Ms", hotTimings.samples() == 0 ? -1L : hotTimings.p99Ms(),
                                                 "actualSuccessfulP95Ms", p95(hotRedemption.stream().map(s ->
                                                                 Math.ceilDiv(s.receivedNanos - s.sentNanos, 1_000_000)).toList())));
                                 var supplierLatency = new ArrayList<Long>();
@@ -1776,6 +2556,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                 .forEach(s -> supplierStarts.put(s.user, s.plannedMs));
                                 boolean matched = true;
                                 Map<Long, String> fulfilledSupplier = new HashMap<>();
+                                var supplierVouchers = DEPLOYED ? deployedSupplierVouchers() : remote.entrySet().stream()
+                                                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, e -> e.getValue().voucherRef()));
                                 for (var row : jdbc.queryForList(
                                                 """
                                                                 SELECT o.user_id,o.id,o.request_no,v.supplier_voucher_ref,CAST(UNIX_TIMESTAMP(o.completed_at)*1000 AS SIGNED) AS done_ms
@@ -1785,9 +2567,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         fulfilledSupplier.put(
                                                         ((Number) row.get("user_id")).longValue(),
                                                         row.get("id").toString());
-                                        var ref = remote.get(row.get("request_no").toString());
-                                        matched &= ref != null
-                                                        && ref.voucherRef().equals(row.get("supplier_voucher_ref"));
+                                        var ref = supplierVouchers.get(row.get("request_no").toString());
+                                        matched &= ref != null && ref.equals(row.get("supplier_voucher_ref"));
                                         long completed = ((Number) row.get("done_ms")).longValue();
                                         Long planned = supplierStarts.get(((Number) row.get("user_id")).longValue());
                                         if (databaseClock.valid() && planned != null && databaseClock.latest(completed) >= planned)
@@ -1824,13 +2605,24 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                                         default -> false;
                                                                 })
                                                 .count();
-                                matched &= remote.size() - remoteBefore == fulfilledSupplier.size();
+                                matched &= supplierVouchers.size() - remoteBefore == fulfilledSupplier.size();
                                 report.put("missingOrMismatchedBusinessFacts", mismatch);
+                                var directStats = accounting.inspect(direct);
                                 consistent &= matched
                                                 && bank.consistent()
                                                 && mismatch == 0
-                                                && accounting.inspect(direct).consistent()
+                                                && directStats.consistent()
                                                 && accounting.inspect(supplierCampaign).consistent();
+                                if (SQL_INBOX && !overload) {
+                                        long directIssued = samples.stream()
+                                                        .filter(s -> s.valid && s.event.type.equals("direct")).count();
+                                        var hotAudit = localIssueAudit(hot, issued, stats);
+                                        var directAudit = localIssueAudit(direct, directIssued, directStats);
+                                        boolean complete = hotAudit.complete() && directAudit.complete();
+                                        report.put("localIssueAudit", Map.of("hot", hotAudit, "direct", directAudit,
+                                                        "complete", complete));
+                                        consistent &= complete;
+                                }
                                 report.put("supplierRequestToVoucherP95Ms", p95(supplierLatency));
                                 report.put("supplierVouchersMatched", matched);
                                 report.put("redemptions", bank.redemptionCount());
@@ -1839,13 +2631,13 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                 && bank.redemptionCount() == 10 * mixedSeconds;
                         }
                         report.put("flows", byFlow);
-                        boolean allPlannedCompleted = samples.size() == plan.size() && samples.stream().allMatch(Sample::valid)
-                                        && accepted == hotCount && decisions.size() == hotCount && consistent
+                        boolean hotCompleted = accepted == hotCount && decisions.size() == hotCount && consistent
                                         && committedDecisionSamples == hotCount && allDecisionsCaptured;
+                        boolean allPlannedCompleted = hotCompleted && samples.size() == plan.size() && samples.stream().allMatch(Sample::valid);
                         boolean allPlannedIssued = allPlannedCompleted && !soldout && issued == hotCount
                                         && hotCount > 0 && committedVoucherMs.size() == hotCount;
                         boolean committedWithin5s = allPlannedIssued && p95(committedVoucherMs) <= 5000;
-                        boolean drainedWithin5s = allPlannedCompleted && committedDrainMs != null && committedDrainMs <= 5000;
+                        boolean drainedWithin5s = hotCompleted && committedDrainMs != null && committedDrainMs <= 5000;
                         report.put("voucherCommittedP95Within5s", committedWithin5s);
                         boolean committedWithin3s = allPlannedIssued && qualifies(delivery);
                         report.put("voucherCommittedP95Within3s", committedWithin3s);
@@ -1862,9 +2654,17 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 var interval = throughputSegment(10, burstSeconds - 20, burstStartMs, burstStartNs, sentHot,
                                                 byUser, committed, commitClock, databaseClock, pendingSamples);
                                 long expectedCommitted = (long) interval.durationSeconds * burstRate;
-                                sustainedThroughputMet = commitClock.valid() && allPlannedIssued && interval.committed >= expectedCommitted
-                                                && interval.outstandingAtEnd <= interval.outstandingAtStart;
+                                sustainedThroughputMet = allPlannedIssued && interval.meetsThroughput(expectedCommitted);
                                 report.put("sustainedInterval", interval);
+                                if (snapshots != null) report.put("mixedCommitSnapshots",
+                                                snapshots.report(sentHot, hotCompleted && issued == hotCount, expectedCommitted));
+                                if (snapshots != null && ISSUE_STAGES && UNIT_POOL)
+                                        report.put("boundaryStockSources", MixedCommitSnapshots.stockSources(
+                                                        jdbc, hot, arrivals, burstStartMs + 10_000, burstEndMs - 10_000));
+                                if (INGRESS_DIAGNOSTICS && SQL_INBOX)
+                                        report.put("commitBoundaries", CommitBoundaryDiagnostics.report(
+                                                        interval, burstStartMs, sentHot, byUser, committed, windows,
+                                                        DOCKER_PEERS ? redisReadings : hostReadings, redisReadings));
                                 report.put("sustainedRequiredCommits", expectedCommitted);
                                 report.put("sustainedThroughputMet", sustainedThroughputMet);
                                 report.put("sustainedOutstandingBasis", "minimum outstanding at start, maximum at end using commit bounds");
@@ -1875,7 +2675,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 int duration = Math.min(10, hotDurationSeconds - second);
                                 segments.add(throughputSegment(second, duration, burstStartMs, burstStartNs, sentHot,
                                                 byUser, committed, commitClock, databaseClock, pendingSamples));
-                                cohorts.add(ClaimDeliveryEvidence.summarize(arrivals, burstStartMs, second, duration));
+                                cohorts.add(ClaimDeliveryEvidence.summarize(arrivals, burstStartMs, second, duration, calibrated));
                         }
                         report.put("hotThroughputSegments", segments);
                         report.put("hotArrivalCohorts", cohorts);
@@ -1917,11 +2717,157 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 }
                         }
                         report.put("hotArrivalEvidence", evidenceName);
+                        if (DEPLOYED && RESULT_API_CONNECTIONS > 0) {
+                                report.put("resultReads", resultReads(hot, hotSamples, byUser, arrivals, polls,
+                                                clientClock, commitClock));
+                        }
+                        // 窗口、门店、入口诊断和逐用户证据均已固定。恢复查询不补记首次受理或本人取券。
+                        if (SQL_INBOX && INGRESS_DIAGNOSTICS) {
+                                report.put("inboxReceiptRecovery", InboxReceiptRecovery.inspect(hot, hotSamples, byUser,
+                                                users, clientClock, (owner, path) -> call(resultPort(), owner, path, null, Map.of())));
+                        }
                         return report;
                 }
         }
 
-        private List<Decision> decisionsFor(long campaign) {
+        // Record only verified owner responses. Standalone probes never count toward burst delivery.
+        private Map<String, Object> resultReads(long campaign, List<Sample> samples, Map<Long, Decision> decisions,
+                        List<ClaimDeliveryEvidence.Arrival> arrivals, LivePolls polls, ClientClock clock,
+                        CommitClockEvidence.Bounds commits) throws Exception {
+                var report = new LinkedHashMap<String, Object>();
+                var readyAtDispatch = new ArrayList<Long>();
+                var afterReady = new ArrayList<Long>();
+                var queueBySecond = new TreeMap<Integer, List<Long>>();
+                for (var a : arrivals) {
+                        var sent = polls.firstSent.get(a.userId());
+                        var queued = polls.firstQueued.get(a.userId());
+                        if (queued != null && sent != null) {
+                                int second = (int) ((a.plannedAtMs() - arrivals.getFirst().plannedAtMs()) / 1000);
+                                queueBySecond.computeIfAbsent(second, k -> new ArrayList<>())
+                                                .add(Math.ceilDiv(sent - queued, 1_000_000L));
+                        }
+                        if (!commits.valid() || a.workerCommitAtMs() == null || a.firstDetailAtMs() == null
+                                        || !"DETAIL_VERIFIED".equals(a.detailOutcome())) continue;
+                        afterReady.add(a.firstDetailAtMs() - commits.earliest(a.workerCommitAtMs()));
+                        if (sent != null && clock.millis(sent) > a.committedAtMs())
+                                readyAtDispatch.add(Math.ceilDiv(polls.details.get(a.userId()).observedNanos - sent,
+                                                1_000_000L));
+                }
+                var queues = new TreeMap<Integer, ClaimDeliveryEvidence.Latencies>();
+                queueBySecond.forEach((second, values) -> queues.put(second, ClaimDeliveryEvidence.Latencies.of(values)));
+                report.put("queueByPlannedSecond", queues);
+                report.put("commitToDetailUpper", ClaimDeliveryEvidence.Latencies.of(afterReady));
+                report.put("alreadyCommittedAtFirstGet", ClaimDeliveryEvidence.Latencies.of(readyAtDispatch));
+                var valid = samples.stream().filter(s -> s.valid && decisions.containsKey(s.user)
+                                && decisions.get(s.user).usableAndOwned).limit(600).toList();
+                report.put("readyProbe", probeReads(campaign, valid, decisions, clock, false));
+                report.put("receiptProbe", probeReads(campaign, valid, decisions, clock, true));
+                report.put("recoveryQueueMs", timerTotal(storeApiPort, "vf.claim.recovery.queue"));
+                report.put("recoveryOriginMs", timerTotal(storeApiPort, "vf.claim.recovery.origin"));
+                for (String name : List.of("overflow", "timeout", "unavailable"))
+                        report.put(name, counterAt(storeApiPort, "vf.claim.recovery." + name));
+                return report;
+        }
+
+        private Map<String, Object> probeReads(long campaign, List<Sample> samples, Map<Long, Decision> decisions,
+                        ClientClock clock, boolean recovery) throws Exception {
+                var durations = new ArrayList<Long>();
+                var failures = new ConcurrentHashMap<String, Long>();
+                var permits = new java.util.concurrent.Semaphore(QUERY_SLOTS);
+                var futures = new ArrayList<Future<Long>>();
+                try (var clients = Executors.newVirtualThreadPerTaskExecutor()) {
+                        long start = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(20);
+                        // 600 ready reads/s, or 30 users/s each making four simultaneous recovery attempts.
+                        int count = recovery ? Math.min(samples.size(), 30) * 4 : samples.size();
+                        for (int i = 0; i < count; i++) {
+                                int index = recovery ? i / 4 : i;
+                                long due = start + index * 1_000_000_000L / (recovery ? 30 : 600);
+                                var sample = samples.get(index);
+                                awaitArrival(due);
+                                futures.add(clients.submit(() -> {
+                                        permits.acquire();
+                                        try {
+                                                String url = recovery ? "/api/me/claims/by-campaign/" + campaign : sample.waitUrl;
+                                                var reply = call(resultPort(), users.get(sample.event.index),
+                                                                url + "?includeVoucher=true", null,
+                                                                recovery ? Map.of() : Map.of("X-Claim-Ticket", sample.ticket));
+                                                String outcome = InboxReceiptRecovery.verify(reply, decisions.get(sample.user),
+                                                                campaign, clock.millis(reply.receivedNanos));
+                                                if (!"DETAIL_VERIFIED".equals(outcome)) {
+                                                        failures.merge(outcome, 1L, Long::sum);
+                                                        return null;
+                                                }
+                                                return Math.ceilDiv(reply.receivedNanos - due, 1_000_000L);
+                                        } finally {
+                                                permits.release();
+                                        }
+                                }));
+                        }
+                        for (var f : futures) {
+                                Long duration = f.get();
+                                if (duration != null) durations.add(duration);
+                        }
+                }
+                return Map.of("sent", futures.size(), "verified", durations.size(), "failures", failures,
+                                "planToDetail", ClaimDeliveryEvidence.Latencies.of(durations));
+        }
+
+        @FunctionalInterface
+        interface OwnerLookup {
+                Response get(Account owner, String path) throws Exception;
+        }
+
+        record InboxReceiptRecovery(int eligible, int attempted, int verified, int untested, Map<String, Integer> failures) {
+                static InboxReceiptRecovery inspect(long campaign, List<Sample> samples, Map<Long, Decision> decisions,
+                                List<Account> users, ClientClock clock, OwnerLookup lookup) throws InterruptedException {
+                        String path = "/api/me/claims/by-campaign/" + campaign + "?includeVoucher=true";
+                        var failures = new TreeMap<String, Integer>();
+                        int eligible = 0, attempted = 0, verified = 0;
+                        // 按原计划顺序串行查一次，12 秒后停止发起新请求，单次沿用原 HTTP 超时。
+                        long start = System.nanoTime();
+                        for (var sample : samples) {
+                                var decision = decisions.get(sample.user);
+                                if (sample.valid || sample.sentNanos == 0 || decision == null || decision.voucher == null
+                                                || !decision.usableAndOwned) continue;
+                                eligible++;
+                                if (attempted >= 256 || System.nanoTime() - start >= TimeUnit.SECONDS.toNanos(12)) continue;
+                                var owner = users.get(sample.event.index);
+                                if (owner.id != sample.user || decision.user != sample.user) continue;
+                                attempted++;
+                                String outcome;
+                                try {
+                                        var reply = lookup.get(owner, path);
+                                        outcome = verify(reply, decision, campaign, clock.millis(reply.receivedNanos));
+                                } catch (InterruptedException ex) {
+                                        throw ex;
+                                } catch (Exception ex) {
+                                        outcome = "ERROR_" + ClientTransportDiagnostics.classify(ex);
+                                }
+                                if ("DETAIL_VERIFIED".equals(outcome)) verified++;
+                                else failures.merge(outcome, 1, Integer::sum);
+                        }
+                        return new InboxReceiptRecovery(eligible, attempted, verified, eligible - attempted, failures);
+                }
+
+                static String verify(Response reply, Decision decision, long campaign, long observedMs) {
+                        if (reply.status != 200) return "HTTP_" + reply.status;
+                        if (!"OK".equals(reply.body.path("code").asString(""))) return "INVALID_ENVELOPE";
+                        var data = reply.body.path("data");
+                        if (!ClaimCommand.idFor(campaign, decision.user).toString().equals(decision.claimId)
+                                        || !decision.claimId.equals(data.path("claimId").asString(""))) return "CLAIM_MISMATCH";
+                        var status = data.path("status").asString("");
+                        if ("QUEUED".equals(status) || "PROCESSING".equals(status)) return "PENDING";
+                        var result = new Visible(reply.receivedNanos, status, data.path("orderId").asString(null),
+                                        data.path("voucherId").asString(null), null);
+                        if (!result.matches(decision)) return "RESULT_MISMATCH";
+                        var voucher = data.path("voucher");
+                        if (!voucher.isObject()) return "DETAIL_MISSING_FROM_RESULT";
+                        return DetailObservation.read(reply.receivedNanos, "DETAIL_RECEIVED", voucher)
+                                        .verify(decision, campaign, observedMs);
+                }
+        }
+
+        List<Decision> decisionsFor(long campaign) {
                 return jdbc.query("""
                                 SELECT r.user_id,r.claim_id,r.rejection,r.order_id,v.id,
                                        CAST(UNIX_TIMESTAMP(o.completed_at)*1000 AS SIGNED),
@@ -1940,21 +2886,67 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 campaign);
         }
 
+        private static Map<String, Object> handoffs(List<Sample> samples, LivePolls polls) {
+                var dispatch = new ArrayList<Long>();
+                var schedule = new ArrayList<Long>();
+                var permit = new ArrayList<Long>();
+                var roundTrip = new ArrayList<Long>();
+                var remaining = new ArrayList<Long>();
+                for (var sample : samples) {
+                        var sent = polls.firstSent.get(sample.user);
+                        var queued = polls.firstQueued.get(sample.user);
+                        if (queued != null) schedule.add(Math.ceilDiv(queued - sample.receivedNanos, 1_000_000L));
+                        if (sent != null && queued != null) permit.add(Math.ceilDiv(sent - queued, 1_000_000L));
+                        var response = polls.firstResponse.get(sample.user);
+                        var detail = polls.details.get(sample.user);
+                        if (sent != null) dispatch.add(Math.ceilDiv(sent - sample.receivedNanos, 1_000_000L));
+                        if (response == null || sent == null) continue;
+                        roundTrip.add(Math.ceilDiv(response - sent, 1_000_000L));
+                        if (detail != null && detail.observedNanos != null)
+                                remaining.add(Math.ceilDiv(detail.observedNanos - response, 1_000_000L));
+                }
+                return Map.of("receiptToFirstGet", ClaimDeliveryEvidence.Latencies.of(dispatch),
+                                "receiptToQueue", ClaimDeliveryEvidence.Latencies.of(schedule),
+                                "queueToPermit", ClaimDeliveryEvidence.Latencies.of(permit),
+                                "firstGetToBody", ClaimDeliveryEvidence.Latencies.of(roundTrip),
+                                "firstBodyToDetail", ClaimDeliveryEvidence.Latencies.of(remaining));
+        }
+
         private static String resultProtocol() {
                 String protocol = WAIT_FOR_RESULT ? "wait" : LIVE_POLL ? "poll" : "verify-after-run";
                 return INCLUDE_VOUCHER ? protocol + "-with-voucher" : protocol;
         }
 
-        private static void awaitArrival(long due) throws InterruptedException {
-                // Windows can round a sub-millisecond park to a 15 ms tick, bunching Redis admissions.
-                long spinNanos = TimeUnit.MILLISECONDS.toNanos(2);
-                long remaining;
-                while ((remaining = due - System.nanoTime()) > 0) {
-                        if (remaining > spinNanos)
-                                Thread.sleep(Duration.ofNanos(remaining - spinNanos));
-                        else
-                                Thread.onSpinWait();
-                }
+        // 正对照只锁本次临时创建的门店活动。复用驱动连接读取阻塞关系，不改库存或事务配置。
+        private Map<String, Object> holdTestCampaign(long campaignId, long hotStart) {
+                var control = new LinkedHashMap<String, Object>();
+                tx.executeWithoutResult(status -> {
+                        jdbc.queryForObject("SELECT id FROM campaigns WHERE id=? FOR UPDATE", Long.class, campaignId);
+                        control.put("acquiredUs", (System.nanoTime() - hotStart) / 1000);
+                        pauseUntil(hotStart + TimeUnit.MILLISECONDS.toNanos(25_425));
+                        control.put("waiters", jdbc.queryForList("""
+                                        SELECT DISTINCT waiter.PROCESSLIST_ID
+                                        FROM performance_schema.data_lock_waits w
+                                        JOIN performance_schema.threads waiter ON waiter.THREAD_ID=w.REQUESTING_THREAD_ID
+                                        JOIN performance_schema.threads holder ON holder.THREAD_ID=w.BLOCKING_THREAD_ID
+                                        WHERE holder.PROCESSLIST_ID=CONNECTION_ID()
+                                        """, Long.class));
+                        pauseUntil(hotStart + TimeUnit.MILLISECONDS.toNanos(25_490));
+                        status.setRollbackOnly();
+                        control.put("releaseRequestedUs", (System.nanoTime() - hotStart) / 1000);
+                });
+                control.put("releasedUs", (System.nanoTime() - hotStart) / 1000);
+                return control;
+        }
+
+        private static void pauseUntil(long deadline) {
+                long left;
+                while ((left = deadline - System.nanoTime()) > 0 && !Thread.currentThread().isInterrupted())
+                        java.util.concurrent.locks.LockSupport.parkNanos(left);
+        }
+
+        static void awaitArrival(long due) throws InterruptedException {
+                ArrivalPacer.awaitArrival(due);
         }
 
         private static void add(List<Event> plan, String type, int rate, int count, int startSeconds) {
@@ -2009,7 +3001,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 }).toList();
         }
 
-        private static ThroughputSegment throughputSegment(int second, int durationSeconds, long hotStart, long hotStartNanos,
+        static ThroughputSegment throughputSegment(int second, int durationSeconds, long hotStart, long hotStartNanos,
                         List<Sample> sent, Map<Long, Decision> byUser, Map<Long, Long> committed,
                         CommitClockEvidence.Bounds commitClock, CommitClockEvidence.Bounds databaseClock,
                         Iterable<PendingSample> pendingSamples) {
@@ -2019,15 +3011,17 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 long endNanos = startNanos + TimeUnit.SECONDS.toNanos(durationSeconds);
                 long sentCount = 0, acceptedCount = 0, committedCount = 0;
                 long outstandingAtStart = 0, outstandingAtEnd = 0;
+                boolean calibrated = commitClock.valid() && databaseClock.valid();
                 for (Sample sample : sent) {
                         if (inWindow(sample.sentNanos, startNanos, endNanos))
                                 sentCount++;
                         if (sample.valid && inWindow(sample.responseMs, start, end))
                                 acceptedCount++;
+                        if (!calibrated) continue;
                         Decision decision = byUser.get(sample.user);
                         Long committedAt = committed.get(sample.user);
-                        Long lowerCommit = decision != null && databaseClock.valid() ? databaseClock.earliest(decision.decidedMs) : null;
-                        Long upperCommit = committedAt != null && commitClock.valid() ? commitClock.latest(committedAt) : null;
+                        Long lowerCommit = decision != null ? databaseClock.earliest(decision.decidedMs) : null;
+                        Long upperCommit = committedAt != null ? commitClock.latest(committedAt) : null;
                         if (decision != null && decision.usableAndOwned && lowerCommit != null && upperCommit != null
                                         && lowerCommit <= upperCommit && lowerCommit >= start && upperCommit < end)
                                 committedCount++;
@@ -2043,18 +3037,26 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 maxOldestAge = Math.max(maxOldestAge, sample.oldestAgeMs);
                         }
                 }
-                return new ThroughputSegment(second, durationSeconds, sentCount, acceptedCount, committedCount,
-                                outstandingAtStart, outstandingAtEnd, peakPending, maxOldestAge);
+                return new ThroughputSegment(second, durationSeconds, sentCount, acceptedCount,
+                                calibrated ? committedCount : null, calibrated ? outstandingAtStart : null,
+                                calibrated ? outstandingAtEnd : null, peakPending, maxOldestAge);
         }
 
-        private PendingSample samplePending(long campaign) {
+        private PendingSample samplePending(long campaign, ContainerClockDiagnostics comparison) {
                 if (SQL_INBOX) {
-                        return jdbc.queryForObject("""
-                                        SELECT COUNT(*) AS count_pending,
+                        String clockColumn = comparison == null ? "" :
+                                        "TIMESTAMPDIFF(MICROSECOND, '1970-01-01 00:00:00', UTC_TIMESTAMP(6)) AS clock_us, ";
+                        record Snapshot(PendingSample pending, Long micros) {}
+                        long before = System.nanoTime();
+                        var snapshot = jdbc.queryForObject("SELECT " + clockColumn + """
+                                               COUNT(*) AS count_pending,
                                                COALESCE(TIMESTAMPDIFF(MICROSECOND, MIN(accepted_at), UTC_TIMESTAMP(3)) DIV 1000, 0) AS oldest_ms
                                         FROM claim_inbox WHERE campaign_id=? AND status='PENDING'
-                                        """, (r, i) -> new PendingSample(System.currentTimeMillis(), r.getLong("count_pending"),
-                                                Math.max(0, r.getLong("oldest_ms"))), campaign);
+                                        """, (r, i) -> new Snapshot(new PendingSample(System.currentTimeMillis(),
+                                                r.getLong("count_pending"), Math.max(0, r.getLong("oldest_ms"))),
+                                                comparison == null ? null : r.getObject("clock_us", Long.class)), campaign);
+                        if (comparison != null) comparison.mysql(before, System.nanoTime(), snapshot.micros());
+                        return snapshot.pending();
                 }
                 String key = "vf:{claim-queue}:accepted";
                 var oldest = redis.opsForZSet().rangeWithScores(key, 0, 0);
@@ -2063,6 +3065,52 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 long age = oldest == null || oldest.isEmpty() ? 0
                         : Math.max(0, now - oldest.iterator().next().getScore().longValue());
                 return new PendingSample(now, pending, age);
+        }
+
+        private static Map<String, Inbox503Outcome> inbox503Outcomes(List<Sample> samples, Map<Long, Decision> byUser) {
+                var outcomes = new TreeMap<String, Inbox503Outcome>();
+                var failures = samples.stream().filter(s -> s.status == 503)
+                                .collect(java.util.stream.Collectors.groupingBy(Sample::code));
+                failures.forEach((code, requests) -> {
+                        var decided = requests.stream().map(s -> byUser.get(s.user)).filter(Objects::nonNull).toList();
+                        outcomes.put(code, new Inbox503Outcome(requests.size(), decided.size(), requests.size() - decided.size(),
+                                        decided.stream().filter(d -> d.order != null).count(),
+                                        decided.stream().filter(d -> d.voucher != null).count()));
+                });
+                return outcomes;
+        }
+
+        private record LocalIssueAudit(int ledgerVersion, long expectedOrders, long orders, long fulfilledOrders,
+                        long ownedVouchers, long linkedNotifications, long reserves, long confirms, long localIssues,
+                        long releases, long brokenLinks) {
+                boolean complete() {
+                        return orders == expectedOrders && fulfilledOrders == orders && ownedVouchers == orders
+                                        && linkedNotifications == orders && brokenLinks == 0 && releases == 0
+                                        && reserves == (ledgerVersion == 1 ? orders : 0) && confirms == reserves
+                                        && localIssues == (ledgerVersion == 2 ? orders : 0);
+                }
+        }
+
+        // inspect 的 brokenLinks 已逐单核查流水归属、类型和库存桶。这里补查门店、券和站内通知。
+        private LocalIssueAudit localIssueAudit(long campaign, long expectedOrders,
+                        com.example.voucherflow.reconciliation.LocalStats stats) {
+                return jdbc.queryForObject("""
+                                SELECT c.local_ledger_version, COUNT(o.id) AS orders_total,
+                                       COUNT(CASE WHEN o.status='FULFILLED' AND o.fulfillment_mode='LOCAL' THEN 1 END) AS fulfilled,
+                                       COUNT(v.id) AS owned, COUNT(n.id) AS linked
+                                FROM campaigns c
+                                LEFT JOIN fulfillment_orders o ON o.campaign_id=c.id
+                                LEFT JOIN user_vouchers v ON v.order_id=o.id AND v.campaign_id=c.id AND v.user_id=o.user_id
+                                    AND v.store_id=c.store_id AND v.expires_at=o.expires_at
+                                    AND v.status='UNUSED' AND v.redemption_code IS NOT NULL
+                                LEFT JOIN notifications n ON n.order_id=o.id AND n.user_id=o.user_id AND n.voucher_id=v.id
+                                    AND n.channel='IN_APP' AND n.content=?
+                                WHERE c.id=? GROUP BY c.local_ledger_version
+                                """, (r, row) -> new LocalIssueAudit(r.getInt("local_ledger_version"), expectedOrders,
+                                r.getLong("orders_total"), r.getLong("fulfilled"), r.getLong("owned"), r.getLong("linked"),
+                                stats.reserveCount(), stats.confirmCount(), stats.localIssueCount(), stats.releaseCount(),
+                                stats.brokenLinks()), com.example.voucherflow.notification.NotificationService.ISSUED_CONTENT,
+                                campaign);
         }
 
         private InboxAudit inboxAudit(long campaign) {
@@ -2104,6 +3152,15 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
 
         private Sample execute(
                         Event e, long planned, ClientClock clientClock, long hot, long direct, long partner, List<Coupon> cards) {
+                int sequence = sessionReads != null && e.type.equals("queued")
+                                ? sessionReads.sequence(clientClock.millis(System.nanoTime())) : 0;
+                var sample = execute(e, planned, clientClock, hot, direct, partner, cards, sequence);
+                if (sequence != 0 && sample.sentNanos != 0) sessionReads.record(sequence, sample);
+                return sample;
+        }
+
+        private Sample execute(Event e, long planned, ClientClock clientClock, long hot, long direct,
+                        long partner, List<Coupon> cards, int sequence) {
                 long started = 0;
                 long sentNanos = 0;
                 int i = e.index;
@@ -2129,11 +3186,23 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                                 Map.of());
                         } else {
                                 int targetPort = e.type.equals("queued") ? hotPort() : storePort();
-                                request = request(targetPort, account, "/api/campaigns/" + id + "/claim", "", Map.of());
+                                String prefix = e.type.equals("queued") && "nginx".equals(GATEWAY_ENGINE) ? "/hot" : "";
+                                request = request(targetPort, account, prefix + "/api/campaigns/" + id + "/claim", "",
+                                                sessionReads == null || !e.type.equals("queued") ? Map.of()
+                                                                : Map.of("X-VF-Load-Sequence", sequence == 0
+                                                                                ? "steady" : Integer.toString(sequence)));
                         }
-                        sentNanos = System.nanoTime();
-                        started = clientClock.millis(sentNanos);
-                        var response = send(request);
+                        // Diagnostic only. Keep every planned arrival and include client pool wait in end-to-end latency.
+                        boolean pooled = claimConnections != null && routing != null && e.type.equals("queued");
+                        if (pooled) claimConnections.acquire();
+                        Response response;
+                        try {
+                                sentNanos = System.nanoTime();
+                                started = clientClock.millis(sentNanos);
+                                response = send(request, sentNanos, e);
+                        } finally {
+                                if (pooled) claimConnections.release();
+                        }
                         long received = clientClock.millis(response.receivedNanos);
                         var data = response.body.path("data");
                         boolean valid = response.body.path("code").asString("").equals("OK")
@@ -2184,7 +3253,9 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         clientClock.millis(receivedNanos),
                                         0,
                                         false,
-                                        ex.getClass().getSimpleName(),
+                                        INGRESS_DIAGNOSTICS && SQL_INBOX && hotApiPort != 0
+                                                        && e.type.equals("queued")
+                                                        ? ClientTransportDiagnostics.classify(ex) : ex.getClass().getSimpleName(),
                                         null,
                                         null,
                                         null, null, 0, sentNanos, receivedNanos);
@@ -2240,7 +3311,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 }
         }
 
-        private List<Coupon> seedCards(long campaign, int count) throws Exception {
+        List<Coupon> seedCards(long campaign, int count) throws Exception {
                 try (var pool = Executors.newFixedThreadPool(8)) {
                         List<Callable<Object>> tasks = new ArrayList<>();
                         for (int i = 0; i < count; i++) {
@@ -2259,7 +3330,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 campaign);
         }
 
-        private long campaign(int stock, String mode, boolean partner) {
+        long campaign(int stock, String mode, boolean partner) {
                 String name = UUID.randomUUID().toString();
                 int buckets = partner ? 1 : Integer.getInteger("vf.load.buckets", 8);
                 jdbc.update(
@@ -2284,16 +3355,18 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 return id;
         }
 
-        private QueuedFixture queuedCampaign(int stock) throws Exception {
-                if (!UNIT_POOL) return new QueuedFixture(campaign(stock, "QUEUED", false), 0, 0);
+        long publishQueued(int stock, boolean explicitSql) throws Exception {
                 var now = Instant.now();
                 var draftBody = json.createObjectNode()
                                 .put("name", UUID.randomUUID().toString()).put("totalStock", stock)
                                 .put("startAt", now.minusSeconds(60).toString()).put("endAt", now.plusSeconds(7200).toString())
                                 .put("redeemEndAt", now.plusSeconds(86400).toString()).put("fulfillmentMode", "LOCAL")
-                                .put("claimMode", "QUEUED").put("claimEngineVersion", 2).put("storeId", testStoreId())
+                                .put("claimMode", "QUEUED").put("storeId", testStoreId())
                                 .put("redeemableItem", "Coffee").put("usageRules", "In store");
-                if (SQL_INBOX) draftBody.put("claimDispatch", "SQL_INBOX");
+                if (!DEPLOYED || explicitSql) {
+                        draftBody.put("claimEngineVersion", 2);
+                        if (SQL_INBOX) draftBody.put("claimDispatch", "SQL_INBOX");
+                }
                 var created = call(admin, "/api/admin/campaigns", json.writeValueAsString(draftBody), Map.of());
                 assertThat(created.status).as("Unit-pool draft: %s", created.body).isEqualTo(201);
                 long id = created.body.path("data").path("id").asLong();
@@ -2301,11 +3374,19 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 assertThat(published.status).as("Unit-pool publish: %s", published.body).isEqualTo(200);
                 assertThat(published.body.path("data").path("status").asString()).isEqualTo("ACTIVE");
                 assertThat(published.body.path("data").path("claimDispatch").asString())
-                                .isEqualTo(SQL_INBOX ? "SQL_INBOX" : "BROKER");
+                                .isEqualTo((LEGACY_CHECK ? explicitSql : SQL_INBOX) ? "SQL_INBOX" : "BROKER");
+                return id;
+        }
+
+        private QueuedFixture queuedCampaign(int stock) throws Exception {
+                if (!UNIT_POOL) return new QueuedFixture(campaign(stock, "QUEUED", false), 0, 0);
+                long id = publishQueued(stock, false);
                 assertThat(count("SELECT claim_engine_version FROM campaigns WHERE id=?", id)).isEqualTo(2);
                 long available = count("SELECT COUNT(*) FROM stock_units WHERE campaign_id=? AND is_available=1", id);
                 long remaining = count("SELECT COALESCE(SUM(remaining_quota),0) FROM stock_unit_quotas WHERE campaign_id=?", id);
                 long capacity = (long) unitPoolTarget * Integer.getInteger("vf.load.buckets", 8);
+                if (INTEGRATED) assertThat(available).as("Stock pool readiness before traffic")
+                                .isGreaterThanOrEqualTo(Math.min(stock, (long) unitPoolLowWater * Integer.getInteger("vf.load.buckets", 8)));
                 assertThat(available).isPositive().isLessThanOrEqualTo(capacity);
                 assertThat(remaining + available).isEqualTo(stock);
                 assertThat(count("SELECT COUNT(*) FROM fulfillment_orders WHERE campaign_id=?", id)).isZero();
@@ -2365,15 +3446,15 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
 
         private Response call(Account a, String path, String body, Map<String, String> headers)
                         throws Exception {
-                return call(port, a, path, body, headers);
+                return call(DEPLOYED ? storePort() : port, a, path, body, headers);
         }
 
-        private Response call(int targetPort, Account a, String path, String body, Map<String, String> headers)
+        Response call(int targetPort, Account a, String path, String body, Map<String, String> headers)
                         throws Exception {
                 return send(request(targetPort, a, path, body, headers));
         }
 
-        private int hotPort() {
+        int hotPort() {
                 return hotApiPort == 0 ? port : hotApiPort;
         }
 
@@ -2381,15 +3462,27 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 return resultApiPort == 0 ? hotPort() : resultApiPort;
         }
 
-        private int storePort() {
+        int storePort() {
                 return storeApiPort == 0 ? port : storeApiPort;
+        }
+
+        private int claimTargetPort() {
+                return switch (ENTRY) {
+                        case "gateway" -> gatewayPort;
+                        case "single" -> storeApiPort;
+                        default -> hotPort();
+                };
         }
 
         private HttpRequest request(Account a, String path, String body, Map<String, String> headers) {
                 return request(storePort(), a, path, body, headers);
         }
 
-        private HttpRequest request(int targetPort, Account a, String path, String body, Map<String, String> headers) {
+        HttpRequest request(int targetPort, Account a, String path, String body, Map<String, String> headers) {
+                if (gatewayPort != 0 && (path.startsWith("/api/") || path.startsWith("/hot/"))) {
+                        if ("gateway".equals(ENTRY)) targetPort = gatewayPort;
+                        else if ("single".equals(ENTRY)) targetPort = storeApiPort;
+                }
                 var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + targetPort + path))
                                 .header("Cookie", a.cookie)
                                 .timeout(Duration.ofSeconds(12));
@@ -2402,8 +3495,45 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         }
 
         private Response send(HttpRequest request) throws Exception {
-                var reply = http.send(request, HttpResponse.BodyHandlers.ofString());
-                long receivedNanos = System.nanoTime();
+                return send(request, System.nanoTime(), null);
+        }
+
+        private Response send(HttpRequest request, long sentNanos, Event event) throws Exception {
+                var transport = activeTransport;
+                String path = request.uri().getPath();
+                boolean routedResult = !ENTRY.isEmpty() && path.contains("/me/claims/");
+                if (gatewayClient != null && request.uri().getPort() == gatewayPort) {
+                        boolean measuredClaim = NEW_CLAIMS_PER_SECOND >= 0 && routing != null
+                                        && event != null && event.type.equals("queued");
+                        var result = measuredClaim
+                                        ? gatewayClient.sendClaim(request, RoutingEvidence.fresh(event.index, NEW_CLAIMS_PER_SECOND))
+                                        : gatewayClient.send(request, routedResult);
+                        long received = System.nanoTime();
+                        var evidence = routing;
+                        if (evidence != null) evidence.record(event, request, result.headers(), result.sent(), result.received());
+                        if (result.status() == 0) throw new java.io.IOException("Gateway client request failed");
+                        var data = result.body().length == 0 ? json.createObjectNode() : json.readTree(result.body());
+                        return new Response(result.status(), data, result.headers()
+                                        .firstValueAsLong("Retry-After").orElse(1), received);
+                }
+                var exchange = transport != null && request.uri().getPort() == claimTargetPort()
+                                && (routedResult || (ENTRY.isEmpty() ? path.startsWith("/api/")
+                                        : event != null && event.type().equals("queued")))
+                                ? transport.begin(request.method(), sentNanos) : null;
+                HttpResponse<String> reply;
+                long receivedNanos;
+                try {
+                        var client = (routedResult || request.uri().getPort() == resultPort()) && request.method().equals("GET")
+                                        ? resultHttp : http;
+                        reply = client.send(request, exchange == null ? HttpResponse.BodyHandlers.ofString() : exchange);
+                        receivedNanos = System.nanoTime();
+                } catch (Exception failure) {
+                        if (exchange != null) exchange.finish(System.nanoTime(), failure);
+                        throw failure;
+                }
+                if (exchange != null) exchange.finish(receivedNanos, null);
+                var evidence = routing;
+                if (evidence != null) evidence.record(event, request, reply.headers(), 0, 0);
                 var body = reply.body().isEmpty() ? json.createObjectNode() : json.readTree(reply.body());
                 return new Response(reply.statusCode(), body, reply.headers()
                                 .firstValueAsLong("Retry-After").orElse(1), receivedNanos);

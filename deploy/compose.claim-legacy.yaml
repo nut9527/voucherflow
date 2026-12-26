@@ -1,0 +1,16 @@
+# 已发布活动仍按库中记录的引擎和通道运行。Broker 恢复原计数桶消费者的积压预算。
+x-legacy: &legacy
+  VF_CLAIM_SQL_DEFAULT: "false"
+  VF_INTEGRATED_CLAIM_FLOW: "false"
+  VF_ISSUE_VALUES: "false"
+  VF_CLAIM_INBOX_ADMISSION_BATCH_SIZE: "16"
+  VF_CLAIM_SERVICE_RATE: "${VF_CLAIM_SERVICE_RATE:-80}"
+  VF_CLAIM_QUEUE_BUDGET: "${VF_CLAIM_QUEUE_BUDGET:-40s}"
+
+services:
+  app:
+    environment: *legacy
+  claim-hot-api:
+    environment: *legacy
+  claim-inbox-worker:
+    environment: *legacy

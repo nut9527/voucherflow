@@ -1,6 +1,7 @@
 package com.example.voucherflow.identity;
 
 import com.example.voucherflow.protection.LoginRateLimitFilter;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -35,8 +36,14 @@ public class SecurityConfig {
             HttpSecurity http,
             JsonSecurityHandlers handlers,
             DaoAuthenticationProvider provider,
-            LoginRateLimitFilter loginRateLimit)
+            LoginRateLimitFilter loginRateLimit,
+            @Value("${voucherflow.runtime.role:store}") String role)
             throws Exception {
+        if ("result".equals(role)) {
+            http.authorizeHttpRequests(auth -> auth
+                    .requestMatchers(HttpMethod.GET, "/api/me/claims/*", "/api/me/claims/*/wait").hasRole("USER")
+                    .requestMatchers("/api/**").denyAll());
+        }
         return http.authenticationProvider(provider)
                 // 先限流，再执行密码认证，减少登录高频请求占用认证资源。
                 .addFilterBefore(loginRateLimit, UsernamePasswordAuthenticationFilter.class)

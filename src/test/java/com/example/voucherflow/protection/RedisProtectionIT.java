@@ -453,7 +453,7 @@ class RedisProtectionIT {
         void missingCacheEntryExpiresAndMalformedCacheFallsBack() {
                 var metrics = new SimpleMeterRegistry();
                 var cache = cache(redis, metrics);
-                String key = "vf:campaign:detail:v2:7654321";
+                String key = CampaignDetailCache.key(7654321);
                 try {
                         assertThat(cache.get(7654321)).isEmpty();
                         cache.put(7654321, Optional.empty());

@@ -27,6 +27,7 @@ public class FulfillmentWorker {
     private final ExecutionProbe probe;
     private final ExecutorService executor;
     private final Semaphore slots;
+    private final Semaphore retrySlots;
     private volatile boolean stopping;
 
     public FulfillmentWorker(
@@ -47,6 +48,7 @@ public class FulfillmentWorker {
         this.receipts = receipts;
         this.probe = probe;
         slots = new Semaphore(properties.getConcurrency());
+        retrySlots = new Semaphore(properties.getRetryConcurrency());
         executor =
                 new ThreadPoolExecutor(
                         properties.getConcurrency(),
@@ -62,12 +64,13 @@ public class FulfillmentWorker {
     @Scheduled(fixedDelayString = "${voucherflow.fulfillment.poll-ms:500}")
     public void tick() {
         if (stopping || !properties.isEnabled() || !properties.isWorkerEnabled()) return;
-        int reserved = 0;
-        while (slots.tryAcquire()) reserved++;
+        int reserved = slots.drainPermits();
         if (reserved == 0) return;
+        int retries = retrySlots.drainPermits();
         int handed = 0;
+        int retried = 0;
         try {
-            for (var execution : jobs.claim(reserved)) {
+            for (var execution : jobs.claim(reserved, retries)) {
                 executor.execute(
                         () -> {
                             try {
@@ -78,12 +81,15 @@ public class FulfillmentWorker {
                                         execution.order().id(),
                                         ex.getClass().getSimpleName());
                             } finally {
+                                if (execution.retry()) retrySlots.release();
                                 slots.release();
                             }
                         });
                 handed++;
+                if (execution.retry()) retried++;
             }
         } finally {
+            retrySlots.release(retries - retried);
             slots.release(reserved - handed);
         }
     }

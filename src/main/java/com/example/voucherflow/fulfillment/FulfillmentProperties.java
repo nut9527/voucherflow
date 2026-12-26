@@ -12,6 +12,7 @@ public class FulfillmentProperties {
     private boolean workerEnabled = true;
     private boolean acceptingNew = true;
     private int concurrency = 4;
+    private Integer retryConcurrency;
     private int leaseSeconds = 30;
     private int maxAttempts = 12;
     private int maxElapsedSeconds = 3600;
@@ -54,6 +55,15 @@ public class FulfillmentProperties {
 
     public void setConcurrency(int v) {
         concurrency = v;
+    }
+
+    /** 查单和再次发放共用总额度中的一部分，默认给首次发放保留一半并发。 */
+    public Integer getRetryConcurrency() {
+        return retryConcurrency == null ? Math.max(1, concurrency / 2) : retryConcurrency;
+    }
+
+    public void setRetryConcurrency(Integer v) {
+        retryConcurrency = v;
     }
 
     public int getLeaseSeconds() {
@@ -140,6 +150,8 @@ public class FulfillmentProperties {
     void validate() {
         if (concurrency < 1
                 || concurrency > 32
+                || getRetryConcurrency() < 1
+                || getRetryConcurrency() > concurrency
                 || leaseSeconds < 10
                 || maxAttempts < 1
                 || maxReservedPerCampaign < 1

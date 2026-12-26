@@ -1,0 +1,9 @@
+# Restore the original host ports without changing the claim engine, roles or data.
+services:
+  app:
+    ports: !override ["127.0.0.1:8080:8080"]
+    environment:
+      SERVER_FORWARD_HEADERS_STRATEGY: none
+  gateway:
+    profiles: !override [gateway-only]
+    ports: !reset []

@@ -1,7 +1,9 @@
 package com.example.voucherflow.queue;
 
+import com.example.voucherflow.inventory.StockUnitPool;
 import com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper;
 import jakarta.annotation.PreDestroy;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -18,13 +20,17 @@ import org.springframework.stereotype.Component;
 final class ClaimInboxWorker {
     private static final Logger log = LoggerFactory.getLogger(ClaimInboxWorker.class);
     private static final int CAMPAIGNS_PER_SCAN = 16;
+    private static final long SCAN_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
     private final ClaimInboxWorkerMapper inbox;
     private final ClaimInboxProcessor processor;
     private final ExecutorService executor;
     private final int parallelism;
     private final int batchSize;
+    private final InboxWakeup wakeup;
+    private final StockUnitPool stock;
 
     ClaimInboxWorker(ClaimInboxWorkerMapper inbox, ClaimInboxProcessor processor,
+            Optional<InboxWakeup> wakeup, StockUnitPool stock,
             @Value("${voucherflow.messaging.inbox-worker-parallelism:2}") int parallelism,
             @Value("${voucherflow.messaging.inbox-worker-batch-size:24}") int batchSize) {
         if (parallelism < 1 || parallelism > 32) throw new IllegalArgumentException("SQL inbox parallelism must be 1..32");
@@ -33,6 +39,8 @@ final class ClaimInboxWorker {
         }
         this.inbox = inbox;
         this.processor = processor;
+        this.wakeup = wakeup.orElse(null);
+        this.stock = stock;
         this.parallelism = parallelism;
         this.batchSize = batchSize;
         this.executor = Executors.newFixedThreadPool(parallelism,
@@ -41,9 +49,56 @@ final class ClaimInboxWorker {
 
     @EventListener(ApplicationReadyEvent.class)
     void start() {
-        inbox.dueCampaigns(1);
-        for (int worker = 0; worker < parallelism; worker++) executor.submit(this::consume);
-        log.info("SQL claim inbox worker ready, threads={}, batchSize={}", parallelism, batchSize);
+        if (wakeup == null) {
+            inbox.dueCampaigns(1);
+            for (int worker = 0; worker < parallelism; worker++) executor.submit(this::consume);
+        } else {
+            stock.refillLowBuckets();
+            inbox.dueCampaigns(CAMPAIGNS_PER_SCAN).forEach(wakeup::offer);
+            for (int worker = 0; worker < parallelism; worker++) {
+                boolean scanner = worker == 0;
+                executor.submit(() -> consumeHints(scanner));
+            }
+        }
+        log.info("SQL claim inbox worker ready, threads={}, batchSize={}, integrated={}",
+                parallelism, batchSize, wakeup != null);
+    }
+
+    // 每实例只让一个工作线程做定期兜底。持续收到提示也按时扫描，避免遗漏安静活动。
+    private void consumeHints(boolean scanner) {
+        long nextScan = System.nanoTime() + SCAN_NANOS;
+        while (!Thread.currentThread().isInterrupted()) {
+            try {
+                long remaining = scanner ? nextScan - System.nanoTime() : TimeUnit.SECONDS.toNanos(1);
+                if (remaining <= 0) {
+                    // 直接办理扫描结果，即使提示队列已满也可以恢复。
+                    for (long id : inbox.dueCampaigns(CAMPAIGNS_PER_SCAN)) {
+                        if (Thread.currentThread().isInterrupted()) return;
+                        processReady(id);
+                    }
+                    nextScan = System.nanoTime() + SCAN_NANOS;
+                } else {
+                    Long id = wakeup.awaitCampaign(remaining);
+                    if (id != null) processReady(id);
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            } catch (RuntimeException failure) {
+                log.warn("SQL claim inbox scan will retry", failure);
+                if (!pauseAfterFailure()) return;
+            }
+        }
+    }
+
+    private void processReady(long campaignId) {
+        try {
+            // 满批活动放回队尾，可立即取下一批，不越过先到的其他活动。
+            if (processor.process(campaignId, batchSize) == batchSize) wakeup.offer(campaignId);
+        } catch (RuntimeException failure) {
+            log.warn("SQL claim inbox batch will retry, campaignId={}", campaignId, failure);
+            pauseAfterFailure();
+        }
     }
 
     private void consume() {

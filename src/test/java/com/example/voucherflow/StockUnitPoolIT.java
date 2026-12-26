@@ -81,6 +81,20 @@ class StockUnitPoolIT extends MySqlIntegrationTest {
     }
 
     @Test
+    void unconfiguredQueuedCampaignKeepsTheCountedBrokerRoute() {
+        authenticateAdmin();
+        try {
+            long id = Long.parseLong(campaigns.create(queuedDraft(5, null, null)).id());
+            var published = campaigns.publish(id);
+            assertThat(published.claimEngineVersion()).isEqualTo(1);
+            assertThat(published.claimDispatch()).isEqualTo(ClaimDispatch.BROKER);
+            assertThat(scalar("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=?", id)).isZero();
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    @Test
     void sqlInboxPublicationReservesSlotsAndFixesTheDispatchRoute() {
         authenticateAdmin();
         try {

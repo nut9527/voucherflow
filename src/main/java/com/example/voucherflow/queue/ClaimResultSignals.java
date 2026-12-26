@@ -23,6 +23,8 @@ import org.springframework.stereotype.Component;
 /** Post-commit hints carry only the claim ID. The caller verifies the outcome through an owned read. */
 @Component
 final class ClaimResultSignals implements MessageListener, SubscriptionListener {
+    enum Publication { DISABLED, FAILED, PUBLISHED }
+
     static final String CHANNEL = "vf:claim:result:v1";
     private static final DefaultRedisScript<Long> PUBLISH =
             new DefaultRedisScript<>(
@@ -67,21 +69,23 @@ final class ClaimResultSignals implements MessageListener, SubscriptionListener 
         }
     }
 
-    void publishCommitted(List<UUID> claimIds) {
-        if (enabled && !claimIds.isEmpty()) {
-            var args = new String[claimIds.size() + 1];
-            args[0] = CHANNEL;
-            for (int i = 0; i < claimIds.size(); i++) {
-                UUID id = claimIds.get(i);
-                waiters.signal(id);
-                args[i + 1] = id.toString();
-            }
-            try {
-                redis.execute(PUBLISH, List.of(), (Object[]) args);
-            } catch (RuntimeException ex) {
-                publishErrors.increment(claimIds.size());
-            }
+    Publication publishCommitted(List<UUID> claimIds) {
+        if (!enabled || claimIds.isEmpty()) return Publication.DISABLED;
+        var args = new String[claimIds.size() + 1];
+        args[0] = CHANNEL;
+        for (int i = 0; i < claimIds.size(); i++) {
+            UUID id = claimIds.get(i);
+            waiters.signal(id);
+            args[i + 1] = id.toString();
         }
+        try {
+            Long published = redis.execute(PUBLISH, List.of(), (Object[]) args);
+            if (published != null && published == claimIds.size()) return Publication.PUBLISHED;
+        } catch (RuntimeException unavailable) {
+            // 本机等待者已唤醒，跨实例发布失败仍须留给本人回源复核。
+        }
+        publishErrors.increment(claimIds.size());
+        return Publication.FAILED;
     }
 
     @Override

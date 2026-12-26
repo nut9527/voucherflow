@@ -1,0 +1,215 @@
+package com.example.voucherflow.queue;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
+
+import com.example.voucherflow.campaign.CampaignDtos.DraftRequest;
+import com.example.voucherflow.campaign.CampaignService;
+import com.example.voucherflow.campaign.model.ClaimDispatch;
+import com.example.voucherflow.campaign.model.ClaimMode;
+import com.example.voucherflow.campaign.model.FulfillmentMode;
+import com.example.voucherflow.identity.LoginPrincipal;
+import com.example.voucherflow.identity.model.Role;
+import com.example.voucherflow.inventory.StockUnitPool;
+import com.example.voucherflow.notification.NotificationService;
+import com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper;
+import com.example.voucherflow.support.MySqlIntegrationTest;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.test.context.TestPropertySource;
+import org.testcontainers.containers.GenericContainer;
+
+@Import(InboxIntegratedWorkerIT.Fixture.class)
+@TestPropertySource(properties = {
+    "voucherflow.inventory.local-buckets=2",
+    "voucherflow.inventory.unit-pool-publication-enabled=true",
+    "voucherflow.inventory.unit-pool-low-water=8",
+    "voucherflow.inventory.unit-pool-target=16",
+    "voucherflow.messaging.inbox-producer-enabled=true",
+    "voucherflow.messaging.inbox-worker-enabled=true",
+    "voucherflow.messaging.inbox-admission-batch-size=32",
+    "voucherflow.messaging.inbox-worker-batch-size=32",
+    "voucherflow.messaging.inbox-capacity-per-campaign=32",
+    "voucherflow.messaging.integrated-claim-flow=true",
+    "voucherflow.messaging.issue-values=true",
+    "voucherflow.messaging.status-cache-enabled=true",
+    "voucherflow.messaging.result-wait-enabled=true",
+    "voucherflow.messaging.ticket-secret=isolated-integrated-worker-test-only-32-bytes"
+})
+class InboxIntegratedWorkerIT extends MySqlIntegrationTest {
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Fixture {
+        @Bean @ServiceConnection(name = "redis")
+        GenericContainer<?> redis() {
+            return new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379);
+        }
+    }
+
+    @Autowired CampaignService campaigns;
+    @Autowired ClaimInboxWorker worker;
+    @Autowired ClaimInboxAdmission admission;
+    @Autowired ClaimInboxProcessor processor;
+    @Autowired ClaimInboxWorkerMapper inbox;
+    @Autowired StockUnitPool stock;
+    @Autowired ClaimStatusCache cache;
+    @Autowired ClaimDecisions decisions;
+    @Autowired InboxWakeup wakeup;
+    @Autowired @Qualifier("inboxSubscription") RedisMessageListenerContainer subscription;
+
+    @Test
+    void fullBatchThenLostHintsStockRefillAndLastUnitSettleExactlyOnce() throws Exception {
+        worker.stop();
+        long campaign = publish();
+        var customers = new ArrayList<Long>();
+        for (int i = 0; i < 32; i++) customers.add(user());
+        for (long owner : customers.reversed()) {
+            assertThat(admission.submit(campaign, owner)).isEqualTo(ClaimCommand.idFor(campaign, owner));
+        }
+        await().atMost(Duration.ofSeconds(3)).until(() -> Long.valueOf(campaign).equals(wakeup.awaitCampaign(0)));
+        assertThat(processor.process(Long.MAX_VALUE, 32)).isZero();
+        assertThat(jdbc.update("UPDATE claim_inbox_slots SET occupied=0 WHERE campaign_id=? AND slot_id=1",
+                campaign)).isOne();
+        assertThatThrownBy(() -> processor.process(campaign, 32)).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("state changed while locked");
+        assertThat(count("SELECT COUNT(*) FROM claim_inbox WHERE campaign_id=? AND status='PENDING'", campaign))
+                .isEqualTo(32);
+        assertThat(count("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=1", campaign))
+                .isEqualTo(31);
+        assertThat(count("SELECT COUNT(*) FROM user_vouchers WHERE campaign_id=?", campaign)).isZero();
+        assertThat(jdbc.update("UPDATE claim_inbox_slots SET occupied=1 WHERE campaign_id=? AND slot_id=1",
+                campaign)).isOne();
+        assertThat(processor.process(campaign, 32)).isEqualTo(32);
+        assertThat(processor.process(campaign, 32)).isZero();
+        assertThat(issuedOwners(campaign)).containsExactlyInAnyOrderElementsOf(customers);
+        await().atMost(Duration.ofSeconds(5)).until(() -> customers.stream().allMatch(
+                id -> cache.cachedTerminal(ClaimCommand.idFor(campaign, id), id).isPresent()));
+        for (long owner : customers) {
+            UUID claim = ClaimCommand.idFor(campaign, owner);
+            assertThat(cache.cachedTerminal(claim, owner)).isEqualTo(decisions.find(claim, owner));
+            assertThat(cache.cachedTerminal(claim, owner + 1)).isEmpty();
+        }
+        assertThat(admission.submit(campaign, customers.getFirst()))
+                .isEqualTo(ClaimCommand.idFor(campaign, customers.getFirst()));
+
+        subscription.stop();
+        wakeup.awaitCampaign(0);
+        var replacement = new ClaimInboxWorker(inbox, processor, Optional.of(wakeup), stock, 2, 32);
+        try {
+            replacement.start();
+            for (int i = 0; i < 3; i++) admission.submit(campaign, user());
+            await().atMost(Duration.ofSeconds(8)).until(() -> count(
+                    "SELECT COUNT(*) FROM claim_inbox WHERE campaign_id=? AND status='DONE'", campaign) == 35);
+            assertThat(count("SELECT COUNT(*) FROM stock_unit_replenishments WHERE campaign_id=?", campaign)).isEqualTo(4);
+            assertThat(count("SELECT COUNT(*) FROM stock_units WHERE campaign_id=? AND order_id IS NOT NULL", campaign))
+                    .isEqualTo(34);
+            assertThat(count("SELECT COUNT(*) FROM user_vouchers WHERE campaign_id=?", campaign)).isEqualTo(34);
+            assertThat(issuedOwners(campaign)).hasSize(34).doesNotHaveDuplicates().containsAll(customers);
+            assertThat(count("SELECT COUNT(*) FROM claim_results WHERE campaign_id=? AND rejection='OUT_OF_STOCK'",
+                    campaign)).isOne();
+            assertThat(count("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=1", campaign))
+                    .isZero();
+        } finally {
+            replacement.stop();
+        }
+    }
+
+    @Test
+    void failedNotificationRollsBackTheWholeBatchAndRetryIssuesExactlyOnce() {
+        worker.stop();
+        long campaign = publish();
+        long first = user(), middle = user(), last = user();
+        for (long owner : List.of(last, first, middle)) admission.submit(campaign, owner);
+
+        // 由数据库拒绝中间一人的通知，让实际订单、库存、券和流水写入一起回滚。
+        jdbc.execute("ALTER TABLE notifications ADD CONSTRAINT ck_test_notification CHECK (user_id <> " + middle + ")");
+        try {
+            assertThatThrownBy(() -> processor.process(campaign, 32))
+                    .isInstanceOf(DataAccessException.class).hasStackTraceContaining("ck_test_notification");
+        } finally {
+            jdbc.execute("ALTER TABLE notifications DROP CHECK ck_test_notification");
+        }
+        assertThat(count("SELECT COUNT(*) FROM claim_inbox WHERE campaign_id=? AND status='PENDING'", campaign))
+                .isEqualTo(3);
+        assertThat(count("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=1", campaign))
+                .isEqualTo(3);
+        for (String table : List.of("claim_results", "fulfillment_orders", "stock_ledger", "user_vouchers")) {
+            assertThat(count("SELECT COUNT(*) FROM " + table + " WHERE campaign_id=?", campaign)).as(table).isZero();
+        }
+        assertThat(count("SELECT COUNT(*) FROM stock_units WHERE campaign_id=? AND order_id IS NOT NULL", campaign))
+                .isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notifications WHERE user_id IN (?,?,?)",
+                Integer.class, first, middle, last)).isZero();
+
+        assertThat(processor.process(campaign, 1)).isOne();
+        assertThat(issuedOwners(campaign)).hasSize(1);
+        assertThat(processor.process(campaign, 32)).isEqualTo(2);
+        assertThat(processor.process(campaign, 32)).isZero();
+        assertThat(issuedOwners(campaign)).containsExactlyInAnyOrder(first, middle, last);
+        assertThat(count("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=1", campaign))
+                .isZero();
+    }
+
+    private List<Long> issuedOwners(long campaign) {
+        var owners = jdbc.queryForList("""
+                SELECT i.user_id FROM claim_inbox i
+                JOIN claim_results r ON r.claim_id=i.claim_id AND r.campaign_id=i.campaign_id AND r.user_id=i.user_id
+                JOIN fulfillment_orders o ON o.id=r.order_id AND o.campaign_id=i.campaign_id AND o.user_id=i.user_id
+                JOIN stock_units u ON u.order_id=o.id AND u.campaign_id=o.campaign_id AND u.bucket_no=o.stock_bucket
+                JOIN stock_ledger l ON l.order_id=o.id AND l.campaign_id=o.campaign_id AND l.stock_bucket=o.stock_bucket
+                JOIN user_vouchers v ON v.order_id=o.id AND v.campaign_id=o.campaign_id AND v.user_id=o.user_id
+                JOIN notifications n ON n.order_id=o.id AND n.user_id=o.user_id AND n.voucher_id=v.id
+                WHERE i.campaign_id=? AND i.status='DONE' AND o.status='FULFILLED' AND l.entry_type='LOCAL_ISSUE'
+                  AND v.status='UNUSED' AND v.store_id=? AND v.expires_at=o.expires_at
+                  AND v.redemption_code REGEXP '^[0-9a-f]{32}$' AND n.channel='IN_APP' AND n.content=?
+                """, Long.class, campaign, testStoreId(), NotificationService.ISSUED_CONTENT);
+        assertThat(count("SELECT COUNT(*) FROM stock_ledger WHERE campaign_id=?", campaign)).isEqualTo(owners.size());
+        return owners;
+    }
+
+    private int count(String sql, long campaign) {
+        return jdbc.queryForObject(sql, Integer.class, campaign);
+    }
+
+    private long publish() {
+        long admin = jdbc.queryForObject("SELECT id FROM users WHERE username='admin-demo'", Long.class);
+        var principal = new LoginPrincipal(admin, "admin-demo", Role.ADMIN, null);
+        SecurityContextHolder.getContext().setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(principal, null, List.of()));
+        try {
+            var now = Instant.now();
+            var created = campaigns.create(new DraftRequest("联合领券", "", 34, now.minusSeconds(1),
+                    now.plusSeconds(60), now.plusSeconds(120), FulfillmentMode.LOCAL, null, null, null,
+                    testStoreId(), "饮品", "到店兑换", ClaimMode.QUEUED, 2, ClaimDispatch.SQL_INBOX));
+            long id = Long.parseLong(created.id());
+            campaigns.publish(id);
+            return id;
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    private long user() {
+        return new SimpleJdbcInsert(jdbc).withTableName("users").usingColumns("username", "password_hash", "role")
+                .usingGeneratedKeyColumns("id")
+                .executeAndReturnKey(Map.of("username", UUID.randomUUID().toString(), "password_hash", "unused",
+                        "role", "USER")).longValue();
+    }
+}

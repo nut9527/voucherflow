@@ -4,6 +4,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -11,6 +12,11 @@ import org.springframework.stereotype.Component;
 
 /** 定时汇总履约停滞与对账差异，供监控系统读取业务指标。 */
 @Component
+@ConditionalOnProperty(
+        prefix = "voucherflow.metrics",
+        name = "enabled",
+        havingValue = "true",
+        matchIfMissing = true)
 public class BusinessMetrics {
     private static final Logger log = LoggerFactory.getLogger(BusinessMetrics.class);
     private final JdbcTemplate jdbc;

@@ -33,6 +33,8 @@ public class CampaignService {
     private boolean singleLedger;
     @org.springframework.beans.factory.annotation.Value("${voucherflow.inventory.unit-pool-publication-enabled:${VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED:false}}")
     private boolean unitPoolPublicationEnabled;
+    @org.springframework.beans.factory.annotation.Value("${voucherflow.messaging.sql-default:${VF_CLAIM_SQL_DEFAULT:false}}")
+    private boolean sqlDefault;
     @org.springframework.beans.factory.annotation.Value("${voucherflow.messaging.inbox-capacity-per-campaign:${VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN:512}}")
     private int inboxCapacity = 512;
 
@@ -70,8 +72,13 @@ public class CampaignService {
     public CampaignDtos.Created create(CampaignDtos.DraftRequest request) {
         long adminId = currentUser.requireAdminId();
         policy.validateDraft(request);
-        int engine = Objects.requireNonNullElse(request.claimEngineVersion(), CampaignRow.COUNTED_ENGINE);
-        ClaimDispatch dispatch = Objects.requireNonNullElse(request.claimDispatch(), ClaimDispatch.BROKER);
+        boolean useInbox = sqlDefault && request.claimMode() == ClaimMode.QUEUED
+                && request.fulfillmentMode() == FulfillmentMode.LOCAL
+                && request.claimEngineVersion() == null && request.claimDispatch() == null;
+        int engine = useInbox ? CampaignRow.UNIT_POOL_ENGINE
+                : Objects.requireNonNullElse(request.claimEngineVersion(), CampaignRow.COUNTED_ENGINE);
+        ClaimDispatch dispatch = useInbox ? ClaimDispatch.SQL_INBOX
+                : Objects.requireNonNullElse(request.claimDispatch(), ClaimDispatch.BROKER);
         policy.validateDispatch(dispatch, request.claimMode(), request.fulfillmentMode(), engine, ErrorCode.VALIDATION_ERROR);
         CampaignRow row = new CampaignRow();
         row.setName(request.name().strip());

@@ -2,6 +2,7 @@ package com.example.voucherflow.reconciliation;
 
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
+import com.example.voucherflow.fulfillment.FulfillmentProperties;
 import com.example.voucherflow.reconciliation.DifferenceClassifier.Observation;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.DiffDetail;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RepairReceipt;
@@ -39,16 +40,19 @@ public class ReconciliationStore {
     private final TransactionTemplate tx;
     private final ObjectMapper json;
     private final ReconciliationProperties properties;
+    private final FulfillmentProperties fulfillment;
 
     public ReconciliationStore(
             JdbcTemplate jdbc,
             TransactionTemplate tx,
             ObjectMapper json,
-            ReconciliationProperties properties) {
+            ReconciliationProperties properties,
+            FulfillmentProperties fulfillment) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.json = json;
         this.properties = properties;
+        this.fulfillment = fulfillment;
     }
 
     public Instant now() {
@@ -108,9 +112,12 @@ public class ReconciliationStore {
                     var rows =
                             jdbc.query(
                                     """
-                                                                        SELECT * FROM reconciliation_runs WHERE state='READY'
-                                                                        OR (state='RUNNING' AND lease_until<=UTC_TIMESTAMP(3)) ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED
-                                                                        """,
+                                    SELECT r.* FROM reconciliation_runs r
+                                    JOIN campaigns c ON c.id=r.campaign_id
+                                    WHERE (r.state='READY' OR (r.state='RUNNING' AND r.lease_until<=UTC_TIMESTAMP(3)))
+                                      AND (c.fulfillment_mode='LOCAL' OR ?)
+                                    ORDER BY r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+                                    """,
                                     (r, n) ->
                                             new Lease(
                                                     r.getLong("id"),
@@ -118,7 +125,8 @@ public class ReconciliationStore {
                                                     r.getLong("last_seen_id"),
                                                     r.getLong("upper_order_id"),
                                                     UUID.randomUUID().toString(),
-                                                    accounting(r)));
+                                                    accounting(r)),
+                                    fulfillment.isEnabled());
                     if (rows.isEmpty()) return Optional.empty();
                     var lease = rows.getFirst();
                     jdbc.update(

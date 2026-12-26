@@ -1,0 +1,161 @@
+# 叠加在 compose.container.yaml 上。三个角色共享 MySQL、Redis 会话与受理票据。
+x-claim-settings: &claim-settings
+  SPRING_APPLICATION_JSON: >-
+    {"spring.datasource.hikari.data-source-properties":{
+    "useLocalSessionState":"true","cachePrepStmts":"true",
+    "prepStmtCacheSize":"256","prepStmtCacheSqlLimit":"4096"}}
+  VF_SESSION_STORE: redis
+  VF_CLAIM_SQL_DEFAULT: "${VF_CLAIM_SQL_DEFAULT:-true}"
+  VOUCHERFLOW_SQLADMISSION_MODE: "${VF_SQL_ADMISSION_MODE:-observe}"
+  VOUCHERFLOW_SQLADMISSION_FEEDBACKPOLICY: "${VF_SQL_FEEDBACK_POLICY:-legacy}"
+  VOUCHERFLOW_SQLADMISSION_MAXRATE: "${VF_SQL_ADMISSION_MAX_RATE:-720}"
+  VOUCHERFLOW_SQLADMISSION_BURST: "${VF_SQL_ADMISSION_BURST:-144}"
+  VOUCHERFLOW_MESSAGING_INBOXSELLOUTENABLED: "${VF_CLAIM_INBOX_SELLOUT_ENABLED:-true}"
+  VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED: "${VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED:-true}"
+  VF_LOCAL_BUCKETS: "${VF_LOCAL_BUCKETS:-16}"
+  VF_LOCAL_SINGLE_LEDGER: "${VF_LOCAL_SINGLE_LEDGER:-true}"
+  VF_INTEGRATED_CLAIM_FLOW: "${VF_INTEGRATED_CLAIM_FLOW:-true}"
+  VF_ISSUE_VALUES: "${VF_ISSUE_VALUES:-true}"
+  VF_CLAIM_QUEUED_RATE: "${VF_CLAIM_QUEUED_RATE:-1300}"
+  VF_CLAIM_QUEUED_BURST: "${VF_CLAIM_QUEUED_BURST:-1300}"
+  VF_CLAIM_SERVICE_RATE: "${VF_CLAIM_SERVICE_RATE:-500}"
+  VF_CLAIM_QUEUE_BUDGET: "${VF_CLAIM_QUEUE_BUDGET:-7s}"
+  VF_CLAIM_FEEDBACK_MODE: "${VF_CLAIM_FEEDBACK_MODE:-enforce}"
+  VF_CLAIM_FEEDBACK_MAX_RATE: "${VF_CLAIM_FEEDBACK_MAX_RATE:-1100}"
+  VF_CLAIM_STATUS_CACHE_ENABLED: "true"
+  VF_CLAIM_RESULT_WAIT_ENABLED: "true"
+  VF_CLAIM_INITIAL_POLL_BACKOFF: "true"
+
+x-claim-api: &claim-api
+  <<: *claim-settings
+  VF_CLAIM_INBOX_PRODUCER_ENABLED: "true"
+  VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN: "${VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN:-512}"
+  VF_CLAIM_INBOX_ADMISSION_BATCH_SIZE: "${VF_CLAIM_INBOX_ADMISSION_BATCH_SIZE:-32}"
+  VF_CLAIM_INBOX_ADMISSION_BATCH_WINDOW_MS: "5"
+  VF_CLAIM_INBOX_BATCH_LOOKUP: "true"
+  VF_CLAIM_RESULT_VOUCHER_BATCH_SIZE: "32"
+  VOUCHERFLOW_REDISSESSIONATOMICTOUCH: "true"
+  VOUCHERFLOW_REDISSESSIONREQUESTREUSE: "${VF_SESSION_REQUEST_REUSE:-true}"
+
+x-claim-health: &claim-health
+  test:
+    - CMD
+    - bash
+    - -c
+    - >-
+      exec 3<>/dev/tcp/127.0.0.1/8080 &&
+      printf 'GET /actuator/health/readiness HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 &&
+      grep -q '^HTTP/1.1 200 ' <&3
+  interval: 5s
+  timeout: 3s
+  start_period: 60s
+  retries: 12
+
+services:
+  mysql:
+    # 沿用原来的数据目录和同步刷盘，仅增大写入容量并合并并发提交。
+    command:
+      - --default-time-zone=+00:00
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --innodb-buffer-pool-size=512M
+      - --innodb-redo-log-capacity=512M
+      - --innodb-log-writer-threads=OFF
+      - --binlog-group-commit-sync-delay=2000
+      - --innodb-flush-log-at-trx-commit=1
+      - --sync-binlog=1
+  app:
+    ports: !reset []
+    healthcheck: *claim-health
+    environment:
+      <<: *claim-api
+      VOUCHERFLOW_RUNTIME_ROLE: store
+      VOUCHERFLOW_METRICS_ENABLED: "true"
+      VOUCHERFLOW_RECONCILIATION_WORKERENABLED: "true"
+      VOUCHERFLOW_FULFILLMENT_CONCURRENCY: "4"
+      VOUCHERFLOW_FULFILLMENT_RETRYCONCURRENCY: "2"
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      JAVA_TOOL_OPTIONS: "-XX:ActiveProcessorCount=4 -Dmq.consoleAppender.enabled=true -Drocketmq.log.level=warn"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "10"
+      VF_WRITE_ISOLATION_ENABLED: "true"
+      VF_REDEEM_CONNECTIONS: "2"
+      VF_DIRECT_WAIT_MS: "5"
+      VF_DIRECT_BURST_WAIT_MS: "${VF_DIRECT_BURST_WAIT_MS:-0}"
+  claim-hot-api:
+    extends:
+      file: deploy/compose.container.yaml
+      service: app
+    build: !reset null
+    ports: !override
+      - "127.0.0.1:${VF_HOT_API_PORT:-8082}:8080"
+    healthcheck: *claim-health
+    environment:
+      <<: *claim-api
+      VOUCHERFLOW_RUNTIME_ROLE: hot
+      VOUCHERFLOW_HOTCLAIMCONCURRENCY: "${VF_HOT_CLAIM_CONCURRENCY:-160}"
+      VOUCHERFLOW_METRICS_ENABLED: "false"
+      VOUCHERFLOW_RECONCILIATION_WORKERENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-XX:ActiveProcessorCount=6 -Xms768m -XX:CompileThresholdScaling=0.025 -Dmq.consoleAppender.enabled=true -Drocketmq.log.level=warn"
+      SPRING_THREADS_VIRTUAL_ENABLED: "true"
+      SERVER_TOMCAT_KEEPALIVETIMEOUT: 90s
+      SERVER_TOMCAT_MAXKEEPALIVEREQUESTS: "10000"
+      SERVER_TOMCAT_ACCEPTCOUNT: "1024"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "6"
+      VF_WRITE_ISOLATION_ENABLED: "false"
+      VOUCHERFLOW_FULFILLMENT_WORKERENABLED: "false"
+      VF_SUPPLIER_ENABLED: "false"
+      VF_CLAIM_CONSUMER_ENABLED: "false"
+      VF_CLAIM_PRODUCER_ENABLED: "false"
+  claim-inbox-worker:
+    extends:
+      file: deploy/compose.container.yaml
+      service: app
+    build: !reset null
+    ports: !reset []
+    scale: 3
+    healthcheck: *claim-health
+    environment:
+      <<: *claim-settings
+      VOUCHERFLOW_RUNTIME_ROLE: worker
+      VOUCHERFLOW_METRICS_ENABLED: "false"
+      VOUCHERFLOW_RECONCILIATION_WORKERENABLED: "false"
+      JAVA_TOOL_OPTIONS: "-XX:ActiveProcessorCount=4 -Xms384m -XX:CompileThresholdScaling=0.10 -Dmq.consoleAppender.enabled=true -Drocketmq.log.level=warn"
+      SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: "8"
+      VF_WRITE_ISOLATION_ENABLED: "false"
+      VOUCHERFLOW_FULFILLMENT_WORKERENABLED: "false"
+      VF_SUPPLIER_ENABLED: "false"
+      VF_CLAIM_CONSUMER_ENABLED: "false"
+      VF_CLAIM_PRODUCER_ENABLED: "false"
+      VF_CLAIM_RESULT_WAIT_SUBSCRIBE_ENABLED: "false"
+      VF_CLAIM_INBOX_WORKER_ENABLED: "true"
+      VF_CLAIM_INBOX_WORKER_PARALLELISM: "4"
+      VF_CLAIM_INBOX_WORKER_BATCH_SIZE: "32"
+      VF_CLAIM_WORKER_ENGINE: UNIT_POOL
+      VF_CLAIM_WORKER_RATE: "250"
+      VF_CLAIM_WORKER_RECEIVE_BATCH_SIZE: "24"
+      VF_CLAIM_WORKER_BATCH_SIZE: "32"
+      VF_CLAIM_WORKER_BUCKET_GROUPS: "true"
+  gateway:
+    profiles: [linux]
+    image: public.ecr.aws/docker/library/node:22.14.0-alpine
+    user: node
+    read_only: true
+    command: ["node", "/vf/server.mjs"]
+    restart: "on-failure:3"
+    volumes:
+      - ./deploy/gateway/server.mjs:/vf/server.mjs:ro
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      VF_GATEWAY_ROUTING: "${VF_GATEWAY_ROUTING:-true}"
+      VF_GATEWAY_WORKERS: "${VF_GATEWAY_WORKERS:-1}"
+      VF_GATEWAY_RECOVERY_RATE: "${VF_GATEWAY_RECOVERY_RATE:-12}"
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/actuator/health/readiness',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      start_period: 60s
+      retries: 6
+    stop_grace_period: 15s

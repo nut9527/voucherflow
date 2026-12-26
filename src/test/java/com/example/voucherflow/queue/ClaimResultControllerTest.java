@@ -54,7 +54,7 @@ class ClaimResultControllerTest {
     private final ClaimResultDetails details = new ClaimResultDetails(
             new ClaimStatusCache(mock(StringRedisTemplate.class), null, metrics, false, 1), vouchers, metrics, 1);
     private final ClaimResultWait wait = new ClaimResultWait(decisions, cache, waiters, details, metrics, 2, 8);
-    private final ClaimResultController controller = new ClaimResultController(user, tickets, wait, true);
+    private final ClaimResultController controller = new ClaimResultController(user, tickets, wait, true, false);
     private MockMvc mvc;
 
     @BeforeEach
@@ -77,6 +77,26 @@ class ClaimResultControllerTest {
                             ex -> assertThat(ex.code()).isEqualTo(ErrorCode.NOT_FOUND));
         }
         verifyNoInteractions(cache, decisions, vouchers);
+    }
+
+    @Test
+    void readyOwnerSkipsRedispatchButMissStillChecksAfterRegistration() throws Exception {
+        var inline = new ClaimResultController(user, tickets, wait, true, true);
+        assertThatThrownBy(() -> inline.waitForResult(ID, "invalid", true)).isInstanceOf(BusinessException.class);
+        verifyNoInteractions(cache, decisions, vouchers);
+        mvc = MockMvcBuilders.standaloneSetup(inline).build();
+        when(tickets.verifies(ID, OWNER, TICKET)).thenReturn(true);
+        when(cache.enabled()).thenReturn(true);
+        when(cache.cachedTerminal(ID, OWNER)).thenReturn(Optional.of(FULFILLED), Optional.empty(), Optional.of(FULFILLED));
+        mvc.perform(get(WAIT_PATH, ID).header("X-Claim-Ticket", TICKET))
+                .andExpect(request().asyncNotStarted()).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store, private"))
+                .andExpect(jsonPath("$.data.voucherId").value("91"));
+        var pending = mvc.perform(get(WAIT_PATH, ID).header("X-Claim-Ticket", TICKET))
+                .andExpect(request().asyncStarted()).andReturn();
+        mvc.perform(asyncDispatch(pending)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.voucherId").value("91"));
+        assertThat(metrics.get("vf.claim.result.wait.inline").counter().count()).isOne();
     }
 
     @Test
@@ -119,19 +139,28 @@ class ClaimResultControllerTest {
         verify(vouchers).ownedDetailForUser(91, OWNER);
     }
 
-    @Test
-    void verifiesFromTheOriginWhenTheCommitSignalIsLost() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void verifiesFromTheOriginWhenTheCommitSignalIsLost(boolean inline) throws Exception {
+        mvc = MockMvcBuilders.standaloneSetup(new ClaimResultController(user, tickets, wait, true, inline)).build();
         when(tickets.verifies(ID, OWNER, TICKET)).thenReturn(true);
         when(cache.enabled()).thenReturn(true);
         when(cache.loadForWait(eq(ID), eq(OWNER), any())).thenAnswer(invocation ->
                 invocation.<Supplier<Optional<Result>>>getArgument(2).get());
         when(decisions.find(ID, OWNER)).thenReturn(Optional.of(FULFILLED));
-        var initial = mvc.perform(get(WAIT_PATH, ID).header("X-Claim-Ticket", TICKET))
+        Instant issued = Instant.parse("2026-01-01T00:00:00Z");
+        when(vouchers.ownedDetailForUser(91, OWNER)).thenReturn(new VoucherDtos.Detail("91", "90", "12",
+                "campaign", "UNUSED", issued, issued.plusSeconds(120), null, "23", "shop", "item", "rules", "code"));
+        var initial = mvc.perform(get(WAIT_PATH, ID).param("includeVoucher", "true").header("X-Claim-Ticket", TICKET))
                 .andExpect(request().asyncStarted())
                 .andReturn();
 
         mvc.perform(asyncDispatch(initial)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.voucherId").value("91"));
+                .andExpect(jsonPath("$.data.voucherId").value("91"))
+                .andExpect(jsonPath("$.data.voucher.orderId").value("90"))
+                .andExpect(jsonPath("$.data.voucher.redemptionCode").value("code"));
+        verify(decisions).find(ID, OWNER);
+        assertThat(metrics.get("vf.claim.result.wait.recheck").counter().count()).isOne();
     }
 
     @Test

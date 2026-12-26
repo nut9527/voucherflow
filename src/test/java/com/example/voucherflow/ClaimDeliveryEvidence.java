@@ -32,19 +32,24 @@ final class ClaimDeliveryEvidence {
     record Cohort(int second, int durationSeconds, int planned, int sent, int accepted, int committed, int visible,
             int missingCommit, int missingVisible, int invalidTimeline, int issuedWithin3s,
             Latencies actualSendToCommit, Latencies planToCommit, Latencies actualSendToVisible,
-            int detailsVerified, int detailsMissing, int detailsMismatched, int eligibleWithinTwoSeconds,
+            int detailsVerified, int detailsMissing, int detailsMismatched, Integer eligibleWithinTwoSeconds,
             Latencies planToVisible, Latencies actualSendToDetail, Latencies planToDetail,
             Latencies actualSendToReceipt, Latencies planToReceipt, Map<String, Integer> failureCounts) {
         boolean withinTwoSeconds() {
             return planned > 0 && planned == sent && planned == accepted && planned == committed
                     && planned == visible && planned == detailsVerified && invalidTimeline == 0
-                    && eligibleWithinTwoSeconds * 100L >= planned * 95L
+                    && eligibleWithinTwoSeconds != null && eligibleWithinTwoSeconds * 100L >= planned * 95L
                     && actualSendToDetail.p95Ms <= 2_000 && planToDetail.p95Ms <= 2_000
                     && actualSendToCommit.p95Ms <= 2_000 && planToCommit.p95Ms <= 2_000;
         }
     }
 
     static Cohort summarize(List<Arrival> arrivals, long windowStartMs, int second, int durationSeconds) {
+        return summarize(arrivals, windowStartMs, second, durationSeconds, true);
+    }
+
+    static Cohort summarize(List<Arrival> arrivals, long windowStartMs, int second, int durationSeconds,
+            boolean calibrated) {
         long start = windowStartMs + second * 1000L;
         long end = start + durationSeconds * 1000L;
         int planned = 0, sent = 0, accepted = 0, committed = 0, visible = 0, invalid = 0, timely = 0;
@@ -90,6 +95,7 @@ final class ClaimDeliveryEvidence {
                 addLatency(actualToDetail, planToDetail, arrival.detailFromPlanNanos, arrival.dispatchDelayNanos);
             }
             if (!arrival.persistedVoucherMatches) failures.merge("NO_MATCHING_VOUCHER", 1, Integer::sum);
+            else if (!calibrated) failures.merge("CLOCK_UNAVAILABLE", 1, Integer::sum);
             else if (arrival.committedAtMs == null) failures.merge("MISSING_COMMIT_TIME", 1, Integer::sum);
             else if (arrival.visibleFromPlanNanos == null) failures.merge("FULFILLED_NOT_OBSERVED", 1, Integer::sum);
             else if (!"DETAIL_VERIFIED".equals(arrival.detailOutcome)) failures.merge(arrival.detailOutcome, 1, Integer::sum);
@@ -103,7 +109,7 @@ final class ClaimDeliveryEvidence {
         return new Cohort(second, durationSeconds, planned, sent, accepted, committed, visible, planned - committed,
                 planned - visible, invalid, timely, Latencies.of(actualToCommit), Latencies.of(planToCommit),
                 Latencies.of(actualToVisible), detailsVerified, planned - detailsVerified - detailsMismatched,
-                detailsMismatched, timelyDetails, Latencies.of(planToVisible), Latencies.of(actualToDetail),
+                detailsMismatched, calibrated ? timelyDetails : null, Latencies.of(planToVisible), Latencies.of(actualToDetail),
                 Latencies.of(planToDetail), Latencies.of(actualToReceipt), Latencies.of(planToReceipt), Map.copyOf(failures));
     }
 

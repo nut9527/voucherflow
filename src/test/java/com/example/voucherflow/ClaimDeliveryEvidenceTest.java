@@ -69,6 +69,18 @@ class ClaimDeliveryEvidenceTest {
     }
 
     @Test
+    void leavesEligibilityUnknownButKeepsClientMeasurementsWhenCalibrationFails() {
+        var rows = List.of(detail(1_900_000_000L, "DETAIL_VERIFIED"));
+        var cohort = ClaimDeliveryEvidence.summarize(rows, START, 0, 10, false);
+        assertThat(cohort.eligibleWithinTwoSeconds()).isNull();
+        assertThat(cohort.withinTwoSeconds()).isFalse();
+        assertThat(cohort.planToDetail().p95Ms()).isEqualTo(1900);
+        assertThat(cohort.failureCounts()).containsEntry("CLOCK_UNAVAILABLE", 1);
+        var opening = ClaimOpeningDiagnostics.summarize(rows, START, 10, java.util.Map.of(), false);
+        assertThat(opening).allMatch(s -> s.eligibleWithinTwoSeconds() == null);
+    }
+
+    @Test
     void usesMonotonicTwoSecondDeadlineAndEveryPlannedArrival() {
         var onTime = detail(2_000_000_000L, "DETAIL_VERIFIED");
         var after = detail(2_001_000_000L, "DETAIL_VERIFIED");

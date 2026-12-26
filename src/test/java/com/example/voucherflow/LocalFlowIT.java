@@ -543,9 +543,14 @@ class LocalFlowIT extends MySqlIntegrationTest {
                 var failure = new IllegalStateException("test write failure");
                 switch (step) {
                         case "order" -> doThrow(failure).when(orderMapper).insert(any(OrderRow.class));
-                        case "ledger" ->
-                                doThrow(failure).when(localIssueMapper).insertLedger(any(), any());
-                        case "voucher" -> doThrow(failure).when(localIssueMapper).insertSingleVoucher(any(), any(), any());
+                        case "ledger" -> {
+                                if (localIssueWriter.usesValues()) doThrow(failure).when(localIssueMapper).writeLedger(any(), any());
+                                else doThrow(failure).when(localIssueMapper).insertLedger(any(), any());
+                        }
+                        case "voucher" -> {
+                                if (localIssueWriter.usesValues()) doThrow(failure).when(localIssueMapper).writeSingleVoucher(any(), any(), any());
+                                else doThrow(failure).when(localIssueMapper).insertSingleVoucher(any(), any(), any());
+                        }
                         case "notification" -> {
                                 LocalIssueWriter target = AopTestUtils.getUltimateTargetObject(localIssueWriter);
                                 doAnswer(
@@ -559,7 +564,7 @@ class LocalFlowIT extends MySqlIntegrationTest {
                                                         throw failure;
                                                 })
                                                 .when(target)
-                                                .issue(any(), any());
+                                                .issueOrder(any(), any());
                         }
                         default -> throw new IllegalArgumentException(step);
                 }

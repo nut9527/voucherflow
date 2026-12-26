@@ -20,6 +20,8 @@ import java.util.stream.IntStream;
 
 /** 将等候中的本人券查询合成短批。收集期间不借用数据库连接或查询额度。 */
 final class ClaimVoucherBatchReader implements AutoCloseable {
+    private static final long READ_TIMEOUT_MILLIS = 500;
+
     private record Pending(VoucherOwnerKey owner, long queuedAt, CompletableFuture<VoucherDtos.Detail> result) {
         Pending(VoucherOwnerKey owner) {
             this(owner, System.nanoTime(), new CompletableFuture<>());
@@ -44,13 +46,28 @@ final class ClaimVoucherBatchReader implements AutoCloseable {
         loaders.forEach(Thread::start);
     }
 
-    VoucherDtos.Detail read(VoucherOwnerKey owner) {
+    private Pending submit(VoucherOwnerKey owner) {
         var pending = new Pending(owner);
         synchronized (this) {
             if (closed || !queue.offer(pending)) throw busy();
         }
+        return pending;
+    }
+
+    CompletableFuture<VoucherDtos.Detail> readAsync(VoucherOwnerKey owner) {
+        var pending = submit(owner);
+        var result = pending.result().orTimeout(READ_TIMEOUT_MILLIS, MILLISECONDS);
+        // 超时或断连只撤销这一位持券人的请求。已经取走的批次仍由读取线程完成。
+        result.whenComplete((detail, failure) -> {
+            if (result.isCancelled() || failure instanceof TimeoutException) queue.remove(pending);
+        });
+        return result;
+    }
+
+    VoucherDtos.Detail read(VoucherOwnerKey owner) {
+        var pending = submit(owner);
         try {
-            return pending.result().get(500, MILLISECONDS);
+            return pending.result().get(READ_TIMEOUT_MILLIS, MILLISECONDS);
         } catch (TimeoutException ex) {
             throw busy();
         } catch (InterruptedException ex) {
