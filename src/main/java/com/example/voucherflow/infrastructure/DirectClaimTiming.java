@@ -82,7 +82,7 @@ public final class DirectClaimTiming {
 
     void statement(String id, long nanos) {
         switch (id.substring(id.lastIndexOf('.', id.lastIndexOf('.') - 1) + 1)) {
-            case "CampaignMapper.shareById" -> campaign += nanos;
+            case "CampaignMapper.shareById", "CampaignMapper.shareForDirectClaim" -> campaign += nanos;
             case "OrderMapper.findByCampaignAndUser" -> lookup += nanos;
             case "InventoryMapper.issueLocal", "InventoryMapper.remainingBucket", "InventoryMapper.reserve" ->
                     stock += nanos;

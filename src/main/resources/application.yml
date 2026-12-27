@@ -88,6 +88,7 @@ voucherflow:
     inbox-capacity-per-campaign: ${VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN:512}
     inbox-admission-batch-size: ${VF_CLAIM_INBOX_ADMISSION_BATCH_SIZE:16}
     inbox-admission-batch-window-ms: ${VF_CLAIM_INBOX_ADMISSION_BATCH_WINDOW_MS:5}
+    inbox-wakeup-rows: ${VF_CLAIM_INBOX_WAKEUP_ROWS:0}
     inbox-batch-lookup: ${VF_CLAIM_INBOX_BATCH_LOOKUP:false}
     inbox-worker-enabled: ${VF_CLAIM_INBOX_WORKER_ENABLED:false}
     inbox-worker-parallelism: ${VF_CLAIM_INBOX_WORKER_PARALLELISM:2}

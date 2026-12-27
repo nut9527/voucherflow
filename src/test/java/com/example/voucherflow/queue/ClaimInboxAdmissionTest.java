@@ -3,6 +3,7 @@ package com.example.voucherflow.queue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -93,7 +94,7 @@ class ClaimInboxAdmissionTest {
     void neverReturnsAReceiptWhileTheTransactionIsStillCommitting() throws Exception {
         var wakeup = mock(InboxWakeup.class);
         admission.setWakeup(wakeup);
-        doThrow(new IllegalStateException("signal lost")).when(wakeup).committed(CAMPAIGN);
+        doThrow(new IllegalStateException("signal lost")).when(wakeup).committed(CAMPAIGN, 1);
         var commitStarted = new CountDownLatch(1);
         var canCommit = new CountDownLatch(1);
         when(tx.execute(any())).thenAnswer(call -> {
@@ -108,14 +109,14 @@ class ClaimInboxAdmissionTest {
             try {
                 assertThat(commitStarted.await(3, TimeUnit.SECONDS)).isTrue();
                 assertThat(receipt.isDone()).isFalse();
-                verify(wakeup, never()).committed(anyLong());
+                verify(wakeup, never()).committed(anyLong(), anyInt());
             } finally {
                 canCommit.countDown();
             }
             assertThat(receipt.get(3, TimeUnit.SECONDS)).isEqualTo(CLAIM);
         }
         admission.stop();
-        verify(wakeup).committed(CAMPAIGN);
+        verify(wakeup).committed(CAMPAIGN, 1);
     }
 
     @Test
@@ -164,7 +165,7 @@ class ClaimInboxAdmissionTest {
         assertThat(admission.submit(CAMPAIGN, USER)).isEqualTo(CLAIM);
         assertRejections(0, 0);
         admission.stop();
-        verify(wakeup, never()).committed(anyLong());
+        verify(wakeup, never()).committed(anyLong(), anyInt());
     }
 
     @Test
@@ -297,7 +298,7 @@ class ClaimInboxAdmissionTest {
             batched.stop();
         }
         // This fixture replays existing rows. There is no new work to advertise.
-        verify(wakeup, never()).committed(anyLong());
+        verify(wakeup, never()).committed(anyLong(), anyInt());
     }
 
     @Test

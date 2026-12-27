@@ -13,6 +13,7 @@ param(
     [switch]$StoreProbe,
     [switch]$MysqlLogSamples,
     [ValidateRange(0,100000)][int]$MysqlGroupNoDelayCount = 0,
+    [ValidateRange(0,512)][int]$InboxWakeupRows = 0,
     [switch]$BatchTrace,
     [switch]$StoreLockControl,
     [switch]$MavenOffline,
@@ -28,6 +29,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $unified = $Window -in 'Unified','UnifiedCompare'
+if ($InboxWakeupRows -and !$unified) { throw '-InboxWakeupRows 仅用于统一入口验收' }
 if ($MysqlLogSamples -and !$unified) { throw '-MysqlLogSamples 仅用于统一入口验收' }
 if ($MysqlGroupNoDelayCount -and $Window -ne 'Unified') { throw '组提交提前结束等待仅用于单一 Unified 候选' }
 if ($unified) {
@@ -264,6 +266,7 @@ try {
         $candidate.ApiTier1 = $ApiTier1.IsPresent
         $candidate.MysqlLogSamples = $MysqlLogSamples.IsPresent
         $candidate.MysqlGroupNoDelayCount = $MysqlGroupNoDelayCount
+        $candidate.InboxWakeupRows = $InboxWakeupRows
         . (Join-Path $PSScriptRoot 'unified-claim.ps1')
         Invoke-UnifiedClaimSeries -Common $candidate -Compare:($Window -eq 'UnifiedCompare') `
             -Engine $GatewayEngine -Split:$SeparateResultApi -Policy $SqlFeedbackPolicy -Fresh:($ConnectionPlan -eq 'fixed') `

@@ -2,7 +2,6 @@ package com.example.voucherflow;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -79,7 +78,8 @@ class SupplierAdmissionTest {
                 campaign.setProductCode("course");
                 campaign.setContractVersion("v1");
                 when(campaigns.lockById(1)).thenReturn(Optional.of(campaign));
-                when(campaigns.shareById(1)).thenReturn(Optional.of(campaign));
+                when(campaigns.shareForDirectClaim(1, 42))
+                                .thenReturn(Optional.of(new CampaignMapper.DirectClaimLookup(campaign, false)));
         }
 
         @Test
@@ -111,11 +111,13 @@ class SupplierAdmissionTest {
                                                 BusinessException.class,
                                                 error -> assertThat(error.code()).isEqualTo(ErrorCode.SYSTEM_BUSY));
                 verifyNoInteractions(inventory);
-                verify(orders, never()).insert(any());
+                verifyNoInteractions(orders);
         }
 
         @Test
         void disabledSupplierStillReplaysExistingOrder() {
+                when(campaigns.shareForDirectClaim(1, 42))
+                                .thenReturn(Optional.of(new CampaignMapper.DirectClaimLookup(campaign, true)));
                 when(orders.findByCampaignAndUser(1, 42))
                                 .thenReturn(
                                                 Optional.of(

@@ -165,6 +165,7 @@ docker compose @defaultStack logs -f --tail 100 app claim-hot-api claim-inbox-wo
 | `VF_WRITE_ISOLATION_ENABLED`、`VF_REDEEM_CONNECTIONS`、`VF_DIRECT_CONCURRENCY` | 主应用默认划出 2 条核销连接，直领配置上限为 8。开启写隔离、事务级许可且突发等待大于 0 时，实际直领上限取配置值和 `max(1, 通用池大小 − 1)` 的较小值，查看 `vf.claim.direct.limit`。例如总池 9 条、核销 2 条，直领最多 6 笔并行，给查券和后台履约留出余量。通用池只有 1 条时仍可直领。队列容量按配置上限计算。独立 Worker 使用自己的连接池 |
 | `VF_DIRECT_BURST_WAIT_MS=0` | 0 保留 Compose 原有的 5 ms 等待。启用写隔离后，1–200 ms 最多允许 `min(VF_DIRECT_CONCURRENCY, 6)` 人排队，201–500 ms 允许 `2 × min(VF_DIRECT_CONCURRENCY, 8)` 人。每次写事务开始前公平排队，队满或超时返回 429。重试另计，回查仍用原时限。观察 `vf.claim.direct.waiting` 和 `vf.claim.direct.wait.granted` |
 | `VF_CLAIM_STATUS_CACHE_ENABLED`、`VF_CLAIM_STATUS_DB_CONCURRENCY` | API 和 Worker 同时开启后，状态查询优先读本人领取结果缓存。临时状态有效 2 秒，终态 10 分钟。每台 API 默认允许 4 个并发回源，同一领取合并查询 |
+| `VF_CLAIM_INBOX_WAKEUP_ROWS=0` | 集成受理按活动合并提示，从首笔成功提交起计时 24 ms。0 仅定时触发，正数表示累计新增待办达到该值可提前提示，回放和回滚不计入。多活动各自计时。观察热门 API 的 `vf.claim.inbox.wakeup.rows`（生效值）、`vf.claim.inbox.wakeup.early`（提前发布尝试）及 `vf.claim.inbox.wakeup.errors`（发布异常）。消息丢失由 Worker 每 100 ms 扫描主库兜底。调整后重建受理 API。 |
 | `VF_CLAIM_RESULT_WAIT_ENABLED`、`VF_CLAIM_RESULT_WAIT_SUBSCRIBE_ENABLED` | 默认开启有界等待。两个 HTTP 入口订阅结果通知。SQL Worker 在提交后发出唤醒信号，自身关闭订阅 |
 | `VF_CLAIM_RESULT_VOUCHER_BATCH_SIZE` | `includeVoucher=true` 的本人券详情读取，两个入口每批最多 32 笔 |
 | `VF_LOCAL_SINGLE_LEDGER` | 默认开启，新建本地活动使用版本 2，每次发券在同一事务写入一条含实际桶号的 `LOCAL_ISSUE`。关闭后新活动使用版本 1。在途与历史数据按各自活动版本处理 |

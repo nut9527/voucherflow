@@ -117,6 +117,7 @@ class DirectClaimTimingTest {
             timing.pool(7, 0);
             timing.borrowed(5);
             timing.firstConnection(first);
+            timing.statement("a.b.CampaignMapper.shareForDirectClaim", 17);
             timing.statement("a.b.InventoryMapper.issueLocal", 11);
             timing.transaction(20);
             timing.pool(6, 2);
@@ -136,6 +137,6 @@ class DirectClaimTimingTest {
             return 1;
         });
         assertThat(records.list).hasSize(2);
-        assertThat(stages(0)).matches("7 2 0 0 24 [1-9][0-9]* 0 0 0 0 [1-9][0-9]* [0-9]+ 57");
+        assertThat(stages(0)).matches("7 2 17 0 24 [1-9][0-9]* 0 0 0 0 [1-9][0-9]* [0-9]+ 57");
     }
 }

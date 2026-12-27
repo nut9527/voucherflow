@@ -4,11 +4,11 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Set;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
+import java.util.Map;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -31,41 +31,66 @@ final class InboxWakeup implements MessageListener {
     private static final int MAX_PENDING = 256;
     // 从第一条成功提交计时，后续提示不重置截止时间。
     private final int coalesceMillis;
-    private final ScheduledExecutorService sender = Executors.newSingleThreadScheduledExecutor(
+    private final int wakeupRows;
+    private final ScheduledThreadPoolExecutor sender = new ScheduledThreadPoolExecutor(1,
             Thread.ofPlatform().daemon().name("claim-inbox-hints").factory());
-    private final Set<Long> pending = new LinkedHashSet<>();
+    private final Map<Long, Pending> pending = new HashMap<>();
     private final LinkedHashSet<Long> ready = new LinkedHashSet<>();
     private final StringRedisTemplate redis;
     private final Counter failures;
+    private final Counter early;
+
+    private static final class Pending {
+        long rows;
+        ScheduledFuture<?> timer;
+        boolean expedited;
+    }
 
     InboxWakeup(StringRedisTemplate redis, MeterRegistry metrics,
-            @Value("${voucherflow.messaging.inbox-wakeup-coalesce-ms:24}") int coalesceMillis) {
+            @Value("${voucherflow.messaging.inbox-wakeup-coalesce-ms:24}") int coalesceMillis,
+            @Value("${voucherflow.messaging.inbox-wakeup-rows:0}") int wakeupRows) {
         if (coalesceMillis < 0) throw new IllegalArgumentException("Inbox wakeup delay cannot be negative");
+        if (wakeupRows < 0) throw new IllegalArgumentException("Inbox wakeup rows cannot be negative");
         this.coalesceMillis = coalesceMillis;
+        this.wakeupRows = wakeupRows;
         this.redis = redis;
+        sender.setRemoveOnCancelPolicy(true);
         metrics.gauge("vf.claim.inbox.wakeup.coalesce.ms", this, w -> w.coalesceMillis);
+        metrics.gauge("vf.claim.inbox.wakeup.rows", this, w -> w.wakeupRows);
         failures = metrics.counter("vf.claim.inbox.wakeup.errors");
+        early = metrics.counter("vf.claim.inbox.wakeup.early");
     }
 
     // 仅从已成功退出受理事务的路径调用，不在写线程上等待 Redis。
-    synchronized void committed(long campaignId) {
-        if (sender.isShutdown() || pending.size() >= MAX_PENDING || !pending.add(campaignId)) return;
-        if (pending.size() == 1) sender.schedule(this::send, coalesceMillis, TimeUnit.MILLISECONDS);
+    synchronized void committed(long campaignId, int inserted) {
+        if (inserted <= 0 || sender.isShutdown()) return;
+        if (pending.size() >= MAX_PENDING && !pending.containsKey(campaignId)) return;
+        var batch = pending.computeIfAbsent(campaignId, ignored -> new Pending());
+        if (batch.expedited) return;
+        batch.rows += inserted;
+        if (wakeupRows > 0 && batch.rows >= wakeupRows && coalesceMillis > 0) {
+            if (batch.timer != null) {
+                // 已到期的任务可能正排队等 Redis，保留它的位置。
+                if (batch.timer.getDelay(TimeUnit.NANOSECONDS) <= 0) return;
+                batch.timer.cancel(false);
+            }
+            batch.expedited = true;
+            sender.execute(() -> send(campaignId, batch));
+        } else if (batch.timer == null) {
+            batch.timer = sender.schedule(() -> send(campaignId, batch), coalesceMillis, TimeUnit.MILLISECONDS);
+        }
     }
 
-    private void send() {
-        List<Long> ids;
+    private void send(long campaignId, Pending batch) {
         synchronized (this) {
-            ids = List.copyOf(pending);
-            pending.clear();
+            // 旧定时任务即使已经开始执行，也不能移除同一活动下一批的提示。
+            if (!pending.remove(campaignId, batch)) return;
         }
-        for (long id : ids) {
-            try {
-                redis.convertAndSend(CHANNEL, Long.toString(id));
-            } catch (RuntimeException unavailable) {
-                failures.increment();
-                return; // 剩余活动等下一次提示或定期扫描，不积压重试。
-            }
+        if (batch.expedited) early.increment();
+        try {
+            redis.convertAndSend(CHANNEL, Long.toString(campaignId));
+        } catch (RuntimeException unavailable) {
+            failures.increment(); // 等下一次提示或定期扫描，不积压重试。
         }
     }
 

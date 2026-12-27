@@ -28,6 +28,10 @@ public interface CampaignMapper extends BaseMapper<CampaignRow> {
 
         Optional<CampaignRow> shareById(long id);
 
+        record DirectClaimLookup(CampaignRow campaign, boolean orderExists) {}
+
+        Optional<DirectClaimLookup> shareForDirectClaim(@Param("id") long id, @Param("userId") long userId);
+
         Optional<Integer> localQueueBucketCount(long id);
 
         int initializeBuckets(long id);

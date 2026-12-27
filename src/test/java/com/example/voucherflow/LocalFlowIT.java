@@ -213,6 +213,21 @@ class LocalFlowIT extends MySqlIntegrationTest {
         }
 
         @Test
+        void directClaimOnlyLoadsAnOrderForTheSameCampaignAndUser() {
+                long first = campaign(2), second = campaign(1), owner = user(), other = user();
+                var original = as(owner, Role.USER, () -> claims.claim(first));
+                assertThat(as(other, Role.USER, () -> claims.claim(first)).replayed()).isFalse();
+                assertThat(as(owner, Role.USER, () -> claims.claim(second)).replayed()).isFalse();
+                verify(orderMapper, never()).findByCampaignAndUser(anyLong(), anyLong());
+
+                var replay = as(owner, Role.USER, () -> claims.claim(first));
+                verify(orderMapper).findByCampaignAndUser(first, owner);
+                assertThat(replay.replayed()).isTrue();
+                assertThat(replay.orderId()).isEqualTo(original.orderId());
+                assertThat(replay.voucherId()).isEqualTo(original.voucherId());
+        }
+
+        @Test
         void claimPersistsAllFactsAndReplaySurvivesSoldOutAndDisabled() {
                 long campaign = campaign(1), user = user();
                 var first = as(user, Role.USER, () -> claims.claim(campaign));

@@ -121,7 +121,11 @@ public class ClaimService {
         var timing = DirectClaimTiming.current();
         long start = timing == null ? 0 : System.nanoTime();
         try {
-            return tx.execute(status -> createForUserInCurrentTransaction(campaignId, userId));
+            return tx.execute(status -> {
+                var lookup = campaigns.shareForDirectClaim(campaignId, userId)
+                        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+                return issueOrReplay(lookup.campaign(), userId, lookup.orderExists());
+            });
         } finally {
             if (timing != null) timing.transaction(System.nanoTime() - start);
         }
@@ -133,12 +137,18 @@ public class ClaimService {
         var campaign = campaigns
                 .shareById(campaignId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        return issueOrReplay(campaign, userId, true);
+    }
+
+    private FulfillmentDtos.ClaimResult issueOrReplay(CampaignRow campaign, long userId, boolean checkOrder) {
+        long campaignId = campaign.getId();
         if (campaign.getClaimDispatch() == ClaimDispatch.SQL_INBOX) {
             throw new IllegalStateException("Campaign requires the SQL inbox claim worker");
         }
-        var existing = orders.findByCampaignAndUser(campaignId, userId);
-        if (existing.isPresent()) {
-            return replay(existing.get());
+        // 直领只在探测到旧单时加载完整回执。并发新单仍由唯一键和事务外回查兜底。
+        if (checkOrder) {
+            var existing = orders.findByCampaignAndUser(campaignId, userId);
+            if (existing.isPresent()) return replay(existing.get());
         }
         if (campaign.getClaimEngineVersion() == CampaignRow.UNIT_POOL_ENGINE) {
             throw new IllegalStateException("Unit pool campaign requires the unit pool claim worker");

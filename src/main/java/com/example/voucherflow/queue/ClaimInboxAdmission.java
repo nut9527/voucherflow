@@ -404,7 +404,7 @@ public final class ClaimInboxAdmission {
             var unaccepted = finishAccepted(entries, result.accepted, timing, !canRetry);
             if (result.inserted > 0 && wakeup != null) {
                 try {
-                    wakeup.committed(entries.getFirst().key.campaignId);
+                    wakeup.committed(entries.getFirst().key.campaignId, result.inserted);
                 } catch (RuntimeException unavailable) {
                     // Delivery is optional. The workers still scan durable inbox rows.
                     log.debug("Inbox wakeup unavailable", unavailable);

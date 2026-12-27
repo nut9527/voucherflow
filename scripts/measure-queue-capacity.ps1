@@ -84,6 +84,7 @@ param(
     [ValidatePattern('^\.local/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+$')]
     [string]$BuildDirectory,
     [ValidateSet(16,24)][int]$InboxWakeupMs = 24,
+    [ValidateRange(0,512)][int]$InboxWakeupRows = 0,
     [ValidateSet('java','node')][string]$GatewayClient = 'java',
     [ValidateSet(-1,0,30)][int]$NewClaimsPerSecond = -1,
     [ValidateSet(96,192)][int]$QuerySlots = 96,
@@ -306,6 +307,7 @@ foreach ($caseName in $Cases) {
         "-Dvoucherflow.messaging.inbox-admission-batch-size=$InboxAdmissionBatchSize",
         "-Dvoucherflow.messaging.inbox-admission-batch-window-ms=$InboxAdmissionBatchWindowMs",
         "-Dvoucherflow.messaging.inbox-wakeup-coalesce-ms=$InboxWakeupMs",
+        "-Dvoucherflow.messaging.inbox-wakeup-rows=$InboxWakeupRows",
         "-Dvf.load.hotApiPoolSize=$HotApiConnections",
         "-Dvf.load.resultApiConnections=$ResultApiConnections",
         "-Dvf.load.hotApiVirtualThreads=$($HotApiVirtualThreads.IsPresent.ToString().ToLowerInvariant())",
@@ -489,6 +491,7 @@ foreach ($caseName in $Cases) {
                             $row.environment.issueStages -ne $IssueStages.IsPresent -or
                             ($IntegratedClaimFlow -and ($row.inboxAdmissionBatchSize -ne $InboxAdmissionBatchSize -or
                                 $row.environment.inboxWakeupMs -ne $InboxWakeupMs -or
+                                $row.environment.inboxWakeupRows -ne $InboxWakeupRows -or
                                 $row.workerBatchSize -ne $WorkerBatchSize -or
                                 $row.environment.resultVoucherBatchSize -ne $ResultVoucherBatchSize -or
                                 $row.environment.directWaitMs -ne $DirectWaitMs -or

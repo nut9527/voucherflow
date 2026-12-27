@@ -69,6 +69,19 @@
     <select id="shareById" resultMap="campaign">
         SELECT * FROM campaigns WHERE id=#{id} FOR SHARE
     </select>
+    <resultMap id="directClaimLookup" type="com.example.voucherflow.campaign.mapper.CampaignMapper$DirectClaimLookup">
+        <constructor>
+            <arg javaType="com.example.voucherflow.campaign.model.CampaignRow" resultMap="campaign"/>
+            <arg column="order_exists" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+    <!-- 仅外层活动行加共享锁，子查询按活动和用户唯一键做普通读。 -->
+    <select id="shareForDirectClaim" resultMap="directClaimLookup">
+        SELECT c.*, EXISTS(
+            SELECT 1 FROM fulfillment_orders o WHERE o.campaign_id=c.id AND o.user_id=#{userId}
+        ) AS order_exists
+        FROM campaigns c WHERE c.id=#{id} FOR SHARE
+    </select>
     <select id="localQueueBucketCount" resultType="int">
         SELECT LEAST(stock_bucket_count,total_stock) FROM campaigns
         WHERE id=#{id} AND status!='DRAFT' AND fulfillment_mode='LOCAL' AND claim_mode='QUEUED'

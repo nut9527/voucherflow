@@ -138,6 +138,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         static final int INBOX_ADMISSION_BATCH_SIZE = Integer.getInteger("voucherflow.messaging.inbox-admission-batch-size", 16);
         static final int INBOX_ADMISSION_BATCH_WINDOW_MS = Integer.getInteger("voucherflow.messaging.inbox-admission-batch-window-ms", 5);
         static final int INBOX_WAKEUP_MS = Integer.getInteger("voucherflow.messaging.inbox-wakeup-coalesce-ms", 24);
+        static final int INBOX_WAKEUP_ROWS = Integer.getInteger("voucherflow.messaging.inbox-wakeup-rows", 0);
         static final boolean WAIT_FOR_RESULT = Boolean.getBoolean("vf.load.waitForResult");
         static final boolean INCLUDE_VOUCHER = Boolean.getBoolean("vf.load.includeVoucher");
         static final boolean WARMUP_RESULTS = Boolean.getBoolean("vf.load.warmupResults");
@@ -370,7 +371,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
 
         record InboxAdmissionMetrics(MeterTotal batchRows, MeterTotal queueTimeMs, MeterTotal commitTimeMs,
                         Map<String, Long> rejectedByReason, MeterTotal lookupRows, Long lookupOverloaded, Long lookupTimeouts,
-                        Long withdrawn, MeterTotal writerBorrowMs, MeterTotal writerBorrowFailedMs,
+                        Long withdrawn, Long earlyWakeups, MeterTotal writerBorrowMs, MeterTotal writerBorrowFailedMs,
                         MeterTotal lookupBorrowMs, MeterTotal lookupBorrowFailedMs) {
                 InboxAdmissionMetrics minus(InboxAdmissionMetrics before) {
                         var reasons = new TreeMap<>(rejectedByReason);
@@ -381,6 +382,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         delta(lookupRows, before.lookupRows),
                                         delta(lookupOverloaded, before.lookupOverloaded), delta(lookupTimeouts, before.lookupTimeouts),
                                         delta(withdrawn, before.withdrawn),
+                                        delta(earlyWakeups, before.earlyWakeups),
                                         delta(writerBorrowMs, before.writerBorrowMs), delta(writerBorrowFailedMs, before.writerBorrowFailedMs),
                                         delta(lookupBorrowMs, before.lookupBorrowMs), delta(lookupBorrowFailedMs, before.lookupBorrowFailedMs));
                 }
@@ -852,6 +854,11 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 assertThat(measuredPool).as("Hot POST API connection pool limit")
                                                 .isEqualTo(HOT_API_POOL_SIZE - RESULT_API_CONNECTIONS);
                                 environment.put("hotApiGeneralConnections", (int) measuredPool);
+                                if (INTEGRATED) {
+                                        var wakeup = hotApiMeter("vf.claim.inbox.wakeup.rows", null);
+                                        assertThat(wakeup.has("measurements")).as("Hot API inbox wakeup gauge").isTrue();
+                                        assertThat(meterStatistic(wakeup, "VALUE")).isEqualTo(INBOX_WAKEUP_ROWS);
+                                }
                         }
                         if (RESULT_API_CONNECTIONS > 0) {
                                 if (deployed != null) {
@@ -1064,6 +1071,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 env.put("VF_BENCH_LEGACY", Boolean.toString(LEGACY_CHECK));
                 env.put("VF_BENCH_ISSUE_STAGES", Boolean.toString(ISSUE_STAGES));
                 env.put("VF_BENCH_WAKEUP_MS", Integer.toString(INBOX_WAKEUP_MS));
+                env.put("VF_CLAIM_INBOX_WAKEUP_ROWS", Integer.toString(INBOX_WAKEUP_ROWS));
                 env.put("VF_BENCH_INGRESS_LEVEL", TRACE_INGRESS ? "DEBUG" : "INFO");
                 env.put("VF_BENCH_BATCH_LOGS", Boolean.toString(INGRESS_OUTPUT == IngressOutput.BATCH));
                 if (WORKER_CAPACITY)
@@ -1202,6 +1210,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 environment.put("issueValues", ISSUE_VALUES);
                 environment.put("issueStages", ISSUE_STAGES);
                 if (INTEGRATED) environment.put("inboxWakeupMs", INBOX_WAKEUP_MS);
+                if (INTEGRATED) environment.put("inboxWakeupRows", INBOX_WAKEUP_ROWS);
                 if (INTEGRATED) environment.put("maxParallelHotResultRequests", QUERY_SLOTS);
                 environment.put("directPermitScope", INTEGRATED ? "transaction" : "request");
                 environment.put("resultVoucherBatchSize", resultVoucherBatchSize);
@@ -1387,6 +1396,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 "--voucherflow.messaging.inbox-admission-batch-size=" + INBOX_ADMISSION_BATCH_SIZE,
                                 "--voucherflow.messaging.inbox-admission-batch-window-ms=" + INBOX_ADMISSION_BATCH_WINDOW_MS,
                                 "--voucherflow.messaging.inbox-wakeup-coalesce-ms=" + INBOX_WAKEUP_MS,
+                                "--voucherflow.messaging.inbox-wakeup-rows=" + INBOX_WAKEUP_ROWS,
                                 "--voucherflow.messaging.result-wait-enabled=" + WAIT_FOR_RESULT,
                                 "--voucherflow.messaging.result-wait-subscribe-enabled=" + (resultsOnly || RESULT_API_CONNECTIONS == 0),
                                 "--voucherflow.fulfillment.worker-enabled=false",
@@ -1678,6 +1688,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 summaryTotal(hotApiPort, prefix + "lookup.rows"),
                                 inboxCounter(prefix + "lookup.overloaded"), inboxCounter(prefix + "lookup.timeouts"),
                                 inboxCounter(prefix + "withdrawn"),
+                                INTEGRATED ? inboxCounter("vf.claim.inbox.wakeup.early") : null,
                                 probe ? timerTotal(hotApiPort, prefix + "borrow.writer.ok") : null,
                                 probe ? timerTotal(hotApiPort, prefix + "borrow.writer.error") : null,
                                 probe ? timerTotal(hotApiPort, prefix + "borrow.lookup.ok") : null,
