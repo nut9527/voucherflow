@@ -1,6 +1,6 @@
 # 以部署用 Dockerfile 构建两份临时镜像，复用混合压测的报告与验收逻辑。
 param(
-    [ValidateSet('Both','Burst','Sustained','Legacy','Worker','Wakeup','Routing','SqlCapacity')][string]$Window = 'Both',
+    [ValidateSet('Both','Burst','Sustained','Legacy','Worker','Wakeup','Routing','SqlCapacity','Unified','UnifiedCompare')][string]$Window = 'Both',
     [ValidateSet('all','multi','soldout')][string]$CapacityCase = 'all',
     [ValidateSet('off','observe','enforce')][string]$SqlAdmission,
     [ValidateSet('single','split','gateway')][string]$Entry,
@@ -8,7 +8,7 @@ param(
     [ValidateRange(0,4096)][int]$RoutingClaimConnections = 0,
     [ValidateSet('host','bridge','both','abba','native')][string]$GatewayPath,
     [ValidateSet('legacy','balanced','both')][string]$SqlFeedbackPolicy,
-    [ValidateRange(0,200)][int]$DirectBurstWaitMs = 0,
+    [ValidateRange(0,500)][int]$DirectBurstWaitMs = 0,
     [ValidateSet(512,4096)][int]$WorkerSlots = 4096,
     [switch]$StoreProbe,
     [switch]$BatchTrace,
@@ -25,6 +25,24 @@ param(
     [switch]$ApiTier1
 )
 $ErrorActionPreference = 'Stop'
+$unified = $Window -in 'Unified','UnifiedCompare'
+if ($unified) {
+    if (($Entry -and $Entry -ne 'gateway') -or ($GatewayPath -and $GatewayPath -ne 'bridge') -or
+            ($SqlAdmission -and $SqlAdmission -ne 'enforce') -or $SqlFeedbackPolicy -eq 'both' -or
+            $ConnectionPlan -eq 'both' -or $VerifyAcceptance -or $WorkerTier1 -or $ApiTier1 -or
+            $GatewayWorkers -ne 1 -or ($PSBoundParameters.ContainsKey('GatewayClient') -and $GatewayClient -ne 'node')) {
+        throw '统一验收需要单网关、bridge 路径、Node 客户端、SQL enforce 和唯一连接计划'
+    }
+    if ($Window -eq 'UnifiedCompare' -and ($SqlFeedbackPolicy -or $PSBoundParameters.ContainsKey('GatewayEngine') -or $SeparateResultApi)) {
+        throw 'UnifiedCompare 固定对照顺序。单一候选配置请使用 Unified'
+    }
+    $Entry = 'gateway'
+    $GatewayPath = 'bridge'
+    $GatewayClient = 'node'
+    if ($ConnectionPlan -eq 'auto') { $ConnectionPlan = 'reuse' }
+    if (!$SqlFeedbackPolicy) { $SqlFeedbackPolicy = 'balanced' }
+    $SqlAdmission = 'enforce'
+}
 $capacityGateway = $Window -eq 'SqlCapacity' -and $Entry -eq 'gateway'
 if ($ApiTier1 -and !$capacityGateway) { throw 'API 一级编译对照仅用于 P4 统一入口' }
 if ($capacityGateway -and (!$SeparateResultApi -or $ConnectionPlan -eq 'auto' -or
@@ -34,12 +52,12 @@ if ($capacityGateway -and (!$SeparateResultApi -or $ConnectionPlan -eq 'auto' -o
 if ($VerifyAcceptance -and !$SeparateResultApi) { throw '受理故障验证仅用于独立结果部署' }
 if ($WorkerTier1 -and !$SeparateResultApi) { throw 'Worker 一级编译对照仅用于独立结果部署' }
 if ($SeparateResultApi -and $GatewayEngine -ne 'nginx') { throw '独立结果服务对照需要 -GatewayEngine nginx' }
-if ($GatewayEngine -eq 'nginx' -and ($Window -notin 'Routing','SqlCapacity' -or $Entry -ne 'gateway' -or
+if ($GatewayEngine -eq 'nginx' -and ((!$unified -and $Window -notin 'Routing','SqlCapacity') -or $Entry -ne 'gateway' -or
         $GatewayWorkers -ne 1 -or $GatewayPath -notin 'host','bridge','both','abba')) {
     throw 'Nginx 对照仅支持单进程 Routing gateway 和显式 Docker 网络路径'
 }
-if ($Entry -and $Window -ne 'Routing' -and !$capacityGateway) { throw 'Entry 只用于 Routing 或 SqlCapacity 网关' }
-if ($GatewayPath -and ($Window -notin 'Routing','SqlCapacity' -or $Entry -ne 'gateway')) {
+if ($Entry -and $Window -ne 'Routing' -and !$capacityGateway -and !$unified) { throw 'Entry 只用于网关或入口对照' }
+if ($GatewayPath -and ((!$unified -and $Window -notin 'Routing','SqlCapacity') -or $Entry -ne 'gateway')) {
     throw 'GatewayPath 只用于 Routing 或 SqlCapacity 的 gateway 模式'
 }
 if ($GatewayClient -eq 'node' -and !$GatewayPath) {
@@ -235,6 +253,13 @@ try {
     }
     if ($SqlAdmission) { $candidate.SqlAdmission = $SqlAdmission }
     if ($SqlFeedbackPolicy) { $candidate.SqlFeedbackPolicy = $SqlFeedbackPolicy }
+    if ($unified) {
+        . (Join-Path $PSScriptRoot 'unified-claim.ps1')
+        Invoke-UnifiedClaimSeries -Common $candidate -Compare:($Window -eq 'UnifiedCompare') `
+            -Engine $GatewayEngine -Split:$SeparateResultApi -Policy $SqlFeedbackPolicy -Fresh:($ConnectionPlan -eq 'fixed') `
+            -Image $tag -ExpectedImages $images -JarHash $deploymentJarSha256 -Build $BuildDirectory -Offline:$MavenOffline
+        return
+    }
     if ($Window -eq 'Routing') {
         $entries = if ($Entry) { @($Entry) } else { @('single','split','gateway') }
         if ($GatewayPath) {

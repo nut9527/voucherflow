@@ -25,6 +25,8 @@ public final class InboxSession extends OncePerRequestFilter implements Ordered 
     boolean requestReuse;
     @Value("${voucherflow.sql-admission.feedback-policy:legacy}")
     String feedbackPolicy;
+    @Value("${voucherflow.runtime.role:store}")
+    String role;
     private Semaphore claims;
     private Counter saturated;
     private Counter earlyPressure;
@@ -46,23 +48,24 @@ public final class InboxSession extends OncePerRequestFilter implements Ordered 
     private static final class Request {
         final HttpServletResponse response;
         final boolean reuse;
-        final boolean resultWait;
+        final boolean claim;
         boolean saturated;
+        boolean initialReadRetry;
         int pressure;
         AccessTimeSessionRepository.Tracked session;
         AccessTimeSessionRepository.Tracked saved;
         AccessTimeSessionRepository<?> repository;
 
-        Request(HttpServletResponse response, boolean reuse, boolean resultWait) {
+        Request(HttpServletResponse response, boolean reuse, boolean claim) {
             this.response = response;
             this.reuse = reuse;
-            this.resultWait = resultWait;
+            this.claim = claim;
         }
 
         boolean savedReadOnly() {
             if (!reuse || saved == null || session == null || !response.isCommitted()) return false;
             int status = response.getStatus();
-            if (resultWait ? status != 200 : status != 202 && status != 409 && status != 429) return false;
+            if (claim ? status != 201 && status != 202 && status != 409 && status != 429 : status != 200) return false;
             return saved.readOnly() && session.readOnly() && saved.getId().equals(session.getId());
         }
     }
@@ -77,17 +80,25 @@ public final class InboxSession extends OncePerRequestFilter implements Ordered 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
-        if ("POST".equals(request.getMethod())) return isAsyncDispatch(request) || !path.endsWith("/claim");
-        return !requestReuse || !"GET".equals(request.getMethod())
-                || !path.startsWith(request.getContextPath() + "/api/me/claims/") || !path.endsWith("/wait");
+        if ("POST".equals(request.getMethod())) {
+            if (isAsyncDispatch(request)) return true;
+            return !path.endsWith("/claim")
+                    && !(requestReuse && path.equals(request.getContextPath() + "/api/clerk/redemptions"));
+        }
+        if (!requestReuse || !"GET".equals(request.getMethod())) return true;
+        String me = request.getContextPath() + "/api/me/";
+        return !path.startsWith(me + "vouchers/") && !(path.startsWith(me + "claims/") && path.endsWith("/wait"));
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
             throws IOException, ServletException {
-        var request = new Request(res, requestReuse, "GET".equals(req.getMethod()));
+        // A redemption can reuse its own completed save, but never queues behind hot claims.
+        boolean claim = "POST".equals(req.getMethod()) && req.getRequestURI().endsWith("/claim");
+        var request = new Request(res, requestReuse, claim);
+        request.initialReadRetry = requestReuse && "store".equals(role) && !isAsyncDispatch(req);
         // Park virtual threads before Redis session work. A late POST may still recover its receipt.
-        boolean limited = claims != null && !request.resultWait;
+        boolean limited = claims != null && request.claim;
         boolean acquired = false;
         if (limited) {
             var trace = HttpObservation.current();
@@ -137,6 +148,14 @@ public final class InboxSession extends OncePerRequestFilter implements Ordered 
         return request == null ? 0 : request.pressure;
     }
 
+    static boolean takeInitialReadRetry() {
+        var request = active.get();
+        if (request == null || !request.initialReadRetry || request.repository != null
+                || request.response.isCommitted()) return false;
+        request.initialReadRetry = false;
+        return true;
+    }
+
     static void bind(AccessTimeSessionRepository.Tracked session, AccessTimeSessionRepository<?> repository) {
         var request = active.get();
         if (request == null) return;
@@ -176,7 +195,7 @@ public final class InboxSession extends OncePerRequestFilter implements Ordered 
         var session = request.session;
         if (session == null || !id.equals(session.getId())) return null;
         int status = request.response.getStatus();
-        if (!request.resultWait && session.readOnlyAfterRenewal()
+        if (request.claim && session.readOnlyAfterRenewal()
                 && (status == 202 || request.reuse && (status == 409 || status == 429))) return session;
         return request.savedReadOnly() ? session : null;
     }

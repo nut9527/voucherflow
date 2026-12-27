@@ -2,9 +2,11 @@ package com.example.voucherflow.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -163,6 +165,112 @@ class AccessTimeSessionRepositoryIT {
                 assertThat(InboxSession.afterFlush(id)).isNull();
                 assertThat(repository.findById(id).<Long>getAttribute("owner")).isEqualTo(84L);
             }
+        }
+    }
+
+    @Test
+    void storeMayRereadOnceBeforeBusinessButNeverFallsBackToAnOldSession() throws Exception {
+        for (String role : List.of("hot", "store")) {
+            var filter = new InboxSession();
+            filter.role = role;
+            filter.requestReuse = true;
+            var delegate = spy((RedisSessionRepository) original);
+            var repository = AccessTimeSessionRepository.wrap(delegate);
+            var request = new MockHttpServletRequest("POST", "/api/campaigns/1/claim");
+            var id = create(original);
+            var timeout = new QueryTimeoutException("test initial read");
+            doThrow(timeout).doCallRealMethod().when(delegate).findById(id);
+            filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {
+                if ("hot".equals(role)) {
+                    assertThatThrownBy(() -> repository.findById(id)).isSameAs(timeout);
+                } else {
+                    assertThat(repository.findById(id).<Long>getAttribute("owner")).isEqualTo(42L);
+                }
+            });
+            verify(delegate, times("hot".equals(role) ? 1 : 2)).findById(id);
+            if ("store".equals(role)) {
+                original.deleteById(id);
+                doThrow(timeout).doCallRealMethod().when(delegate).findById(id);
+                filter.doFilter(request, new MockHttpServletResponse(), (req, res) ->
+                        assertThat(repository.findById(id)).isNull());
+                verify(delegate, times(4)).findById(id);
+                doThrow(timeout).when(delegate).findById(id);
+                assertThatThrownBy(() -> filter.doFilter(request, new MockHttpServletResponse(),
+                        (req, res) -> repository.findById(id))).isSameAs(timeout);
+                verify(delegate, times(6)).findById(id);
+            }
+        }
+    }
+
+    @Test
+    void slowRereadsLimitConcurrencyAndReleasePermitsAfterTimeout() throws Exception {
+        var filter = new InboxSession();
+        filter.requestReuse = true;
+        filter.role = "store";
+        var delegate = spy((RedisSessionRepository) original);
+        var repository = AccessTimeSessionRepository.wrap(delegate);
+        var ready = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        var timeout = new QueryTimeoutException("test read");
+        var ids = List.of(create(original), create(original), create(original));
+        for (String id : ids) {
+            doThrow(timeout).doAnswer(invocation -> {
+                ready.countDown();
+                assertThat(release.await(5, TimeUnit.SECONDS)).isTrue();
+                return invocation.callRealMethod();
+            }).when(delegate).findById(id);
+        }
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var reads = ids.subList(0, 2).stream().map(id -> pool.submit(() -> {
+                filter.doFilter(new MockHttpServletRequest("GET", "/api/me/vouchers/7"),
+                        new MockHttpServletResponse(), (req, res) -> assertThat(repository.findById(id)).isNotNull());
+                return true;
+            })).toList();
+            try {
+                assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> filter.doFilter(new MockHttpServletRequest("POST", "/api/clerk/redemptions"),
+                        new MockHttpServletResponse(), (req, res) -> repository.findById(ids.getLast()))).isSameAs(timeout);
+                verify(delegate).findById(ids.getLast());
+            } finally {
+                release.countDown();
+            }
+            for (var read : reads) assertThat(read.get(5, TimeUnit.SECONDS)).isTrue();
+        }
+        doThrow(timeout).doCallRealMethod().when(delegate).findById(ids.getLast());
+        filter.doFilter(new MockHttpServletRequest("POST", "/api/clerk/redemptions"),
+                new MockHttpServletResponse(), (req, res) -> assertThat(repository.findById(ids.getLast())).isNotNull());
+        verify(delegate, times(3)).findById(ids.getLast());
+    }
+
+    @Test
+    void storeResponsesReuseOnlyTheirOwnCompletedReadOnlySave() throws Exception {
+        for (String route : List.of("/api/campaigns/1/claim", "/api/me/vouchers/7", "/api/clerk/redemptions")) {
+            String id = create(original);
+            var operations = spy(redis);
+            var delegate = new RedisSessionRepository(operations);
+            delegate.setRedisKeyNamespace("vf:session");
+            var repository = AccessTimeSessionRepository.wrap(delegate);
+            var filter = new InboxSession();
+            filter.requestReuse = true;
+            var request = new MockHttpServletRequest(route.contains("/me/") ? "GET" : "POST", route);
+            var response = new MockHttpServletResponse();
+            filter.doFilter(request, response, (req, res) -> {
+                var current = read(repository, id, now);
+                current.save();
+                assertThat(InboxSession.afterFlush(id)).isNull();
+                response.setStatus(route.endsWith("/claim") ? 201 : 200);
+                response.flushBuffer();
+                assertThat(repository.findById(id)).isSameAs(current.session);
+                current.save();
+                verify(operations, never()).hasKey(key(id));
+                current.session.setAttribute("owner", 84L);
+                assertThat(InboxSession.afterFlush(id)).isNull();
+                current.save();
+            });
+            assertThat(original.findById(id).<Long>getAttribute("owner")).isEqualTo(84L);
+            original.deleteById(id);
+            filter.doFilter(request, new MockHttpServletResponse(), (req, res) ->
+                    assertThat(repository.findById(id)).isNull());
         }
     }
 

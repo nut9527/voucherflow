@@ -22,7 +22,10 @@ final class RedisServerDiagnostics implements AutoCloseable {
     private static final List<String> COUNTERS = List.of(
             "server_time_usec", "connected_clients", "blocked_clients", "maxclients",
             "total_connections_received", "rejected_connections", "total_commands_processed",
-            "total_error_replies", "evicted_keys", "expired_keys", "used_memory",
+            "total_error_replies", "evicted_keys", "expired_keys", "used_memory", "used_memory_rss",
+            "latest_fork_usec", "total_forks", "aof_rewrite_in_progress", "aof_rewrites",
+            "aof_delayed_fsync", "aof_pending_bio_fsync", "aof_current_size", "aof_base_size",
+            "rdb_bgsave_in_progress", "rdb_saves",
             "eventloop_cycles", "eventloop_duration_sum", "eventloop_duration_cmd_sum");
     private static final List<String> CPU_SECONDS = List.of(
             "used_cpu_user", "used_cpu_sys", "used_cpu_user_main_thread", "used_cpu_sys_main_thread");

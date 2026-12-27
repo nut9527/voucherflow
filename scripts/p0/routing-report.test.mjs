@@ -49,6 +49,20 @@ test('connection plans check identity, not just matching new connection totals',
     assert.equal(verify().unique, 5999);
 });
 
+test('sustained plan requires all 36000 identities and all 60 seconds of socket evidence', () => {
+    const plan = { warmSockets: 256, nodeVersion: '22.14.0', freshPerSecond: 0 };
+    const header = base + ',claimIndex,plannedNew,peerNew,peerSocketUs,peerConnectUs';
+    const lines = Array.from({ length: 36000 }, (_, i) =>
+        `queued,x,202,2,1100,1110,1080,1000,1120,1121,${i},0,0,20,`);
+    const check = () => timeline([header, ...lines].join('\n'), 62000, plan, 1000, 60).plan;
+    assert.deepEqual(check().freshBySecond, Array(60).fill(0));
+    assert.equal(check().verified, true);
+    lines[35999] = lines[35998];
+    assert.equal(check().verified, false);
+    lines.length = 6000;
+    assert.equal(check().verified, false);
+});
+
 test('Java history keeps missing epochs absent, negative skew visible and failures in scope', () => {
     const report = timeline([
         base,

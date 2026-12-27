@@ -35,6 +35,11 @@ class InboxSessionConcurrencyTest {
                             assertThat(InboxSession.saturated()).isFalse();
                             assertThat(active()).isOne();
                         });
+                filter.doFilter(new MockHttpServletRequest("POST", "/api/clerk/redemptions"),
+                        new MockHttpServletResponse(), (req, res) -> {
+                            assertThat(InboxSession.saturated()).isFalse();
+                            assertThat(active()).isOne();
+                        });
                 assertThat(saturatedCount()).isZero();
 
                 long start = System.nanoTime();

@@ -151,8 +151,91 @@ function Get-QueueMilestoneFailures {
     }
 }
 
+function Get-QueueGatewayFailures {
+    param($Result, [int]$BurstSeconds, [string]$GatewayEngine, [string]$GatewayPath,
+        [int]$NewClaimsPerSecond, [string]$SqlAdmission, [string]$SqlFeedbackPolicy)
+
+    # 独立核对实际路由、后端角色和客户端请求次数。不能仅凭 HTTP 成功或网关配置判定。
+    $hot = 600 * $BurstSeconds
+    $store = if ($BurstSeconds -eq 10) { 3720 } else { 6200 }
+    $route = $Result.routing
+    $e = $Result.environment
+    $separate = $e.resultApiLayout -eq 'separate-result-api'
+    $reads = $Result.livePolling.requests
+    if ($route.entry -ne 'gateway' -or $route.bypassed -ne 0 -or $route.missingGateway -ne 0) {
+        '存在绕过统一网关的请求或缺少网关证据'
+    }
+    foreach ($field in 'misrouted','roleMismatch','resultRoleMismatch','missingId','duplicateId','socketMismatch') {
+        if ($route.$field -ne 0) { "统一网关路由核对失败 $field=$($route.$field)" }
+    }
+    # 限流和未确认请求没有回执。路由按实际受理量核对，全量受理由业务判据单独检查。
+    if ($route.counts.'request.hot' -ne $hot -or $route.counts.'request.normal' -ne $store -or
+            $reads -lt $Result.accepted -or $route.counts.'result.hot' -ne $reads) {
+        '网关热门申请、门店请求或本人结果请求数量与客户端记录不符'
+    }
+    $expectedHot = if ($separate) { $hot } else { $hot + $reads }
+    if ($route.missingBackend -ne 0 -or $route.backend.hot -ne $expectedHot -or
+            $route.backend.store -ne $store -or ($separate -and $route.backend.result -ne $reads) -or
+            (!$separate -and $route.backend.result -notin @($null, 0))) {
+        '网关后端样本缺失或角色计数不符'
+    }
+    if ($Result.resultProtocol -ne 'wait-with-voucher' -or $route.receiptUrlsChecked -ne $Result.accepted -or
+            $route.receiptUrlMismatch -ne 0) { '受理回执取券地址或本人取券协议核对失败' }
+    if ($Result.hotDelivery.actualSendToReceipt.p95Ms -gt 200) { '按实际派发计的完整热门 202 P95 超过 200 毫秒' }
+    $probe = $Result.gatewayExercise
+    if ($probe.claim -ne 202 -or $probe.oldUrl -ne 200 -or $probe.oldTicketVerified -ne $true -or
+            $probe.recoveryReads -ne 2 -or $probe.blockedPost -ne 503 -or ($separate -and $probe.isolatedRead -ne 200) -or
+            $probe.redemptions -ne 50 -or $null -eq $probe.redeemP95Ms -or $probe.redeemP95Ms -lt 0 -or $probe.redeemP95Ms -gt 300) {
+        '旧票据、入口故障恢复或核销探针未通过'
+    }
+    $plan = $Result.connectionPlan
+    if ($e.gatewayEngine -notin 'node','nginx' -or ($GatewayEngine -and $e.gatewayEngine -ne $GatewayEngine) -or
+            $e.gatewayPath -notin 'host','bridge' -or ($GatewayPath -and $e.gatewayPath -ne $GatewayPath) -or
+            $e.gatewayWorkers -ne 1 -or $e.gatewayClient -ne 'node' -or $plan.nodeVersion -ne '22.14.0' -or $plan.warmSockets -ne 256 -or
+            $plan.freshPerSecond -notin 0,30 -or
+            ($PSBoundParameters.ContainsKey('NewClaimsPerSecond') -and $plan.freshPerSecond -ne $NewClaimsPerSecond)) {
+        '网关、客户端版本或固定连接计划缺失或与配置不一致'
+    }
+    if ($Result.claimDispatch -ne 'SQL_INBOX' -or $e.sqlAdmissionVerified -ne $true -or
+            $e.sqlAdmissionMode -ne 'enforce' -or ($SqlAdmission -and $e.sqlAdmissionMode -ne $SqlAdmission) -or
+            $e.sqlFeedbackPolicy -notin 'legacy','balanced' -or ($SqlFeedbackPolicy -and $e.sqlFeedbackPolicy -ne $SqlFeedbackPolicy)) {
+        '未验证 SQL 准入与反馈策略，或实际模式与配置不一致'
+    }
+    if ($Result.warmup.rate -ne 600 -or $Result.warmup.resultsEnabled -ne $true -or
+            $e.integratedClaimFlow -ne $true -or $e.flowPeersVerified -ne $true -or $e.issueValues -ne $true) {
+        '统一入口预热或联合配置未通过'
+    }
+    $audit = $Result.applicationAudit
+    if ($Result.localIssueAudit.complete -ne $true -or $audit.integrityAlerts -ne 0 -or
+            $audit.planned -ne $hot -or $audit.distinctUsers -ne $hot -or $audit.orphanUsers -ne 0 -or
+            $audit.counts.ISSUED -ne $hot -or $audit.statusCounts.'202' -ne $hot -or
+            $Result.distinctAccepted -ne $hot -or $Result.committedVoucherSamples -ne $hot -or
+            $Result.decidedWithoutReceipt -ne 0 -or $Result.missingAccepted -ne 0) {
+        '热门用户、受理、订单与券未逐笔闭环'
+    }
+    if ($e.redisAof -ne $true) { '缺少 Redis AOF 已启用的运行时证据' }
+    $d = $e.deployment
+    if ($e.driverFixtureConnections -ne 1 -or $e.apiGeneralConnections -ne 7 -or $e.apiRedemptionConnections -ne 2 -or
+            $e.hotApiConnections -ne 6 -or $e.resultApiLayout -notin 'separate-result-api','shared-with-hot-api' -or
+            ($separate -and ($e.hotApiGeneralConnections -ne 4 -or $e.resultApiGeneralConnections -ne 2)) -or
+            (!$separate -and ($e.hotApiGeneralConnections -ne 6 -or $e.resultApiGeneralConnections -notin @($null, 0))) -or
+            $e.workerTotalConnections -ne 24 -or $d.replicas -ne $Result.workers -or
+            ($Result.workers * $Result.workerPoolSizePerJvm) -ne 24) {
+        '40 条主库连接的驱动、门店、热门、结果与 Worker 分配不符'
+    }
+    foreach ($field in 'imageId','supplierImageId','supplierDbImageId','gatewayImageId') {
+        if ($d.$field -notmatch '^sha256:[a-f0-9]{64}$') { "缺少部署镜像编号 $field" }
+    }
+    if ($Result.workerJarSha256 -notmatch '^[a-f0-9]{64}$' -or
+            $d.gatewayScriptSha256 -notmatch '^[a-f0-9]{64}$' -or $d.gatewayClientScriptSha256 -notmatch '^[a-f0-9]{64}$' -or
+            ($e.gatewayEngine -eq 'nginx' -and $d.lookupSha256 -notmatch '^[a-f0-9]{64}$') -or
+            ($separate -and ($d.resultImageId -ne $d.imageId -or $d.resultOverlaySha256 -notmatch '^[a-f0-9]{64}$'))) {
+        '缺少统一入口制品摘要，或结果服务与应用镜像不符'
+    }
+}
+
 function Get-Queue600ProfileFailures {
-    param($Result, [int]$BurstSeconds, [switch]$WarmupResults)
+    param($Result, [int]$BurstSeconds, [switch]$WarmupResults, [switch]$Gateway)
 
     $expectedMixedSeconds = switch ($BurstSeconds) {
         10 { 60 }
@@ -162,7 +245,8 @@ function Get-Queue600ProfileFailures {
             $Result.mixedSeconds -ne $expectedMixedSeconds -or $Result.hotWindowOffsetSeconds -ne 20) {
         '600/s 验收须使用第 20 秒开始抢券的混合场景，门店/热门窗口为 60/10 或 100/60 秒'
     }
-    if ($Result.feedbackMode -ne 'enforce') { '600/s 验收须启用反馈准入' }
+    if ($Gateway) { Get-QueueGatewayFailures -Result $Result -BurstSeconds $BurstSeconds }
+    elseif ($Result.feedbackMode -ne 'enforce') { '600/s 验收须启用反馈准入' }
     $warmup = $Result.warmup
     if ($warmup.count -ne 200 -or $warmup.overlap -eq $true -or $null -eq $warmup.rate -or $warmup.rate -le 0) {
         '每次独立启动须在另一个活动常规预热 200 笔，并记录预热速率'
@@ -201,7 +285,27 @@ function Get-Queue600ProfileFailures {
 }
 
 function Get-Queue600SeriesFailures {
-    param([object[]]$Rows, [int]$Rounds, [int[]]$Durations)
+    param([object[]]$Rows, [int]$Rounds, [int[]]$Durations, [switch]$Gateway)
+
+    if ($Gateway) {
+        # 支持从保存的报告独立复算，不能因调用方漏做单轮检查而把失败轮算成通过。
+        $starts = @($Rows | ForEach-Object { $_.startEpochMs } | Where-Object { $_ -gt 0 } | Select-Object -Unique)
+        if (($Durations | Sort-Object) -join ',' -ne '10,60' -or $starts.Count -ne $Rows.Count) {
+            '统一入口必须同时核实 10 和 60 秒窗口，各轮独立启动'
+        }
+        $plans = @($Rows | ForEach-Object { $_.connectionPlan.freshPerSecond } | Select-Object -Unique)
+        if ($plans.Count -ne 1) { '统一入口各轮固定连接计划不一致' }
+        foreach ($row in $Rows) {
+            $seconds = $row.hotWindowDurationSeconds
+            if ($seconds -notin 10,60) { '统一入口窗口时长不符'; continue }
+            $issues = @(
+                Get-QueueMilestoneFailures -Result $row -BurstRate 600 -BurstSeconds $seconds `
+                    -MixedSeconds $row.mixedSeconds -UnitPool -ResultProtocol 'wait-with-voucher'
+                Get-Queue600ProfileFailures -Result $row -BurstSeconds $seconds -WarmupResults -Gateway
+            )
+            foreach ($issue in $issues) { "$seconds 秒窗口启动时间 $($row.startEpochMs) $issue" }
+        }
+    }
 
     foreach ($duration in $Durations) {
         $window = @($Rows | Where-Object { $_.hotWindowDurationSeconds -eq $duration -and $_.round -eq 1 })

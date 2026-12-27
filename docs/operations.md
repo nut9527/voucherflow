@@ -162,7 +162,7 @@ docker compose @defaultStack logs -f --tail 100 app claim-hot-api claim-inbox-wo
 | `VF_CLAIM_WORKER_BATCH_SIZE` | Broker 计数桶每个事务最多处理的笔数，范围 1–4，默认 1。只合并同次拉取中相邻的首次投递，按消息数取得速率额度，库存不足或领取重复时回到逐笔处理 |
 | `VF_CLAIM_WORKER_BUCKET_GROUPS` | 开启后按活动和首选库存桶分组，每批最多 2 笔，每实例并行事务数受消费线程数和连接池共同约束。关闭后使用原批大小 |
 | `VF_WRITE_ISOLATION_ENABLED`、`VF_REDEEM_CONNECTIONS`、`VF_DIRECT_CONCURRENCY` | 主应用从连接池划出 2 个供核销使用。直领事务默认最多 8 个在途。独立 Worker 使用自己的连接池 |
-| `VF_DIRECT_BURST_WAIT_MS=0` | 默认保留 Compose 原有的 5 ms 等待。设为 1–200 ms 后，直领事务前按先到先得排队，最多 `min(VF_DIRECT_CONCURRENCY, 6)` 人等候，队满或超时返回 429。回查仍用原时限。启用时需同时开启写隔离。观察 `vf.claim.direct.waiting` |
+| `VF_DIRECT_BURST_WAIT_MS=0` | 0 保留 Compose 原有的 5 ms 等待。启用写隔离后，1–200 ms 最多允许 `min(VF_DIRECT_CONCURRENCY, 6)` 人排队，201–500 ms 允许 `2 × min(VF_DIRECT_CONCURRENCY, 8)` 人。每次写事务开始前公平排队，队满或超时返回 429。重试另计，回查仍用原时限。观察 `vf.claim.direct.waiting` 和 `vf.claim.direct.wait.granted` |
 | `VF_CLAIM_STATUS_CACHE_ENABLED`、`VF_CLAIM_STATUS_DB_CONCURRENCY` | API 和 Worker 同时开启后，状态查询优先读本人领取结果缓存。临时状态有效 2 秒，终态 10 分钟。每台 API 默认允许 4 个并发回源，同一领取合并查询 |
 | `VF_CLAIM_RESULT_WAIT_ENABLED`、`VF_CLAIM_RESULT_WAIT_SUBSCRIBE_ENABLED` | 默认开启有界等待。两个 HTTP 入口订阅结果通知。SQL Worker 在提交后发出唤醒信号，自身关闭订阅 |
 | `VF_CLAIM_RESULT_VOUCHER_BATCH_SIZE` | `includeVoucher=true` 的本人券详情读取，两个入口每批最多 32 笔 |

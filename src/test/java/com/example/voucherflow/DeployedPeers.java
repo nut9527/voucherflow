@@ -35,6 +35,10 @@ final class DeployedPeers implements AutoCloseable {
     private final Set<String> ids = new HashSet<>();
     private final List<Log> logs = new ArrayList<>();
     private Map<String, Object> evidence;
+    private boolean sqlAdmissionVerified;
+
+    boolean sqlAdmissionVerified() { return sqlAdmissionVerified; }
+
     private int hotPort, storePort, supplierDbPort, gatewayPort, resultPort;
     private Process hostGateway;
     private boolean closed;
@@ -124,6 +128,7 @@ final class DeployedPeers implements AutoCloseable {
         var workers = service(all, WORKER, workerLogs.size());
         var app = service(all, "app", 1).getFirst();
         var hot = service(all, "claim-hot-api", 1).getFirst();
+        sqlAdmissionVerified = matchesSqlAdmission(hot) && matchesSqlAdmission(app);
         var supplier = service(all, "supplier", 1).getFirst();
         var db = service(all, "supplier-db", 1).getFirst();
         boolean routing = env.containsKey("VF_BENCH_ROUTING") && !nativeGateway();
@@ -181,6 +186,25 @@ final class DeployedPeers implements AutoCloseable {
             }
         }
         return result;
+    }
+
+    // Docker Desktop 的盘符会导致 docker-java 反序列化挂载失败。只让 CLI 返回这两项配置。
+    private boolean matchesSqlAdmission(Container container) throws IOException, InterruptedException {
+        String format = "{{range .Config.Env}}{{$key := index (split . `=`) 0}}"
+                + "{{if or (eq $key `VOUCHERFLOW_SQLADMISSION_MODE`) (eq $key `VOUCHERFLOW_SQLADMISSION_FEEDBACKPOLICY`)}}"
+                + "{{println .}}{{end}}{{end}}";
+        var process = new ProcessBuilder("docker", "inspect", "--format", format, container.getId())
+                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        try (var input = process.inputReader(StandardCharsets.UTF_8)) {
+            if (!process.waitFor(10, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                throw new IOException("Could not verify SQL admission settings");
+            }
+            var values = input.lines().filter(line -> !line.isBlank()).toList();
+            return values.size() == 2 && values.contains("VOUCHERFLOW_SQLADMISSION_MODE=" + env.get("VF_SQL_ADMISSION_MODE"))
+                    && values.contains("VOUCHERFLOW_SQLADMISSION_FEEDBACKPOLICY=" + env.get("VF_SQL_FEEDBACK_POLICY"));
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
     }
 
     private int localPort(Container container, int port) throws IOException {

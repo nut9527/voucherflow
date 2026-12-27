@@ -313,4 +313,171 @@ Assert-Series $series
 foreach ($row in $series) { $row.Remove('inboxAdmissionBatchWindowMs') }
 Assert-Series $series 'SQL 受理批量和收集窗口'
 
-Write-Output '两秒本人见券验收断言通过'
+function New-GatewayResult {
+    param([int]$Duration, [int]$Start, [switch]$Separate)
+    $r = New-Result $Duration
+    $r.startEpochMs = $Start
+    $r.claimDispatch = 'SQL_INBOX'
+    $r.inboxAdmissionBatchSize = 32
+    $r.inboxAdmissionBatchWindowMs = 5
+    $r.workerBatchSize = 32
+    $r.workers = 3
+    $r.workerPoolSizePerJvm = 8
+    $r.resultProtocol = 'wait-with-voucher'
+    $r.warmup = @{
+        count = 200; rate = 600; overlap = $false; resultsEnabled = $true
+        resultCount = 200; resultsVerified = 200; resultRequests = 200
+        resultProtocol = 'wait-with-voucher'; resultOutcomes = @{ FULFILLED = 200 }
+    }
+    $hot = 600 * $Duration
+    $store = 62 * $r.mixedSeconds
+    $reads = $hot + 2
+    $r.livePolling.requests = $reads
+    $r.inboxAudit = @{ rows = $hot; pending = 0; occupied = 0; missingDecision = 0 }
+    $r.localIssueAudit = @{ complete = $true }
+    $r.applicationAudit = @{
+        planned = $hot; distinctUsers = $hot; orphanUsers = 0; integrityAlerts = 0
+        counts = @{ ISSUED = $hot }; statusCounts = @{ '202' = $hot }
+    }
+    $r.distinctAccepted = $hot
+    $r.committedVoucherSamples = $hot
+    $r.decidedWithoutReceipt = 0
+    $r.missingAccepted = 0
+    $r.routing = @{
+        entry = 'gateway'; bypassed = 0; missingGateway = 0; missingBackend = 0; misrouted = 0
+        roleMismatch = 0; resultRoleMismatch = 0; missingId = 0; duplicateId = 0; socketMismatch = 0
+        receiptUrlsChecked = $hot; receiptUrlMismatch = 0
+        counts = @{ 'request.hot' = $hot; 'request.normal' = $store; 'result.hot' = $reads }
+        backend = @{ store = $store; hot = $hot + $reads }
+    }
+    $r.gatewayExercise = @{
+        claim = 202; oldUrl = 200; oldTicketVerified = $true; recoveryReads = 2; blockedPost = 503
+        redemptions = 50; redeemP95Ms = 300
+    }
+    $r.connectionPlan = @{ nodeVersion = '22.14.0'; warmSockets = 256; freshPerSecond = 0 }
+    $r.environment += @{
+        gatewayEngine = 'node'; gatewayWorkers = 1; gatewayClient = 'node'; gatewayPath = 'bridge'
+        sqlAdmissionVerified = $true; sqlAdmissionMode = 'enforce'; sqlFeedbackPolicy = 'legacy'
+        integratedClaimFlow = $true; issueValues = $true; flowPeersVerified = $true
+        resultVoucherBatchSize = 32; directPermitScope = 'transaction'; redisAof = $true
+        resultApiLayout = 'shared-with-hot-api'; hotApiGeneralConnections = 6; hotApiConnections = 6
+        driverFixtureConnections = 1; apiGeneralConnections = 7; apiRedemptionConnections = 2
+        workerTotalConnections = 24
+        deployment = @{
+            imageId = 'sha256:' + ('a' * 64); supplierImageId = 'sha256:' + ('b' * 64)
+            supplierDbImageId = 'sha256:' + ('c' * 64); gatewayImageId = 'sha256:' + ('d' * 64)
+            gatewayScriptSha256 = 'e' * 64; gatewayClientScriptSha256 = 'f' * 64; replicas = 3
+        }
+    }
+    if ($Separate) {
+        $r.environment.gatewayEngine = 'nginx'
+        $r.environment.resultApiLayout = 'separate-result-api'
+        $r.environment.hotApiGeneralConnections = 4
+        $r.environment.resultApiGeneralConnections = 2
+        $r.environment.deployment.lookupSha256 = 'a' * 64
+        $r.environment.deployment.resultOverlaySha256 = 'b' * 64
+        $r.environment.deployment.resultImageId = $r.environment.deployment.imageId
+        $r.routing.backend.hot = $hot
+        $r.routing.backend.result = $reads
+        $r.gatewayExercise.isolatedRead = 200
+    }
+    return $r
+}
+
+function Assert-GatewaySeries {
+    param($Rows, [string]$Failure)
+    $issues = @(Get-Queue600SeriesFailures -Rows $Rows -Rounds 3 -Durations 10,60 -Gateway)
+    if ($Failure) {
+        if (!($issues -like "*$Failure*")) { throw "统一入口应报告 $Failure，实际为 $issues" }
+    } elseif ($issues.Count) { throw "统一入口六轮应通过，实际为 $issues" }
+}
+
+$gatewayRows = @(foreach ($duration in 10,60) {
+    foreach ($start in 1..3) { New-GatewayResult $duration ($duration * 1000 + $start) }
+})
+Assert-GatewaySeries ($gatewayRows | ConvertTo-Json -Depth 12 | ConvertFrom-Json)
+Assert-GatewaySeries $gatewayRows[0..2] '60 秒窗口'
+$gatewayRows[4].connectionPlan.freshPerSecond = 30
+Assert-GatewaySeries $gatewayRows '连接计划不一致'
+$gatewayRows[4].connectionPlan.freshPerSecond = 0
+$gatewayRows[4].environment.sqlFeedbackPolicy = 'balanced'
+Assert-GatewaySeries $gatewayRows '同一构建和资源配置'
+$gatewayRows[4].environment.sqlFeedbackPolicy = 'legacy'
+$gatewayRows[1].environment.deployment.gatewayScriptSha256 = 'b' * 64
+Assert-GatewaySeries $gatewayRows '同一构建和资源配置'
+$gatewayRows[1].environment.deployment.gatewayScriptSha256 = 'e' * 64
+$gatewayRows[3].commitClock.valid = $false
+Assert-GatewaySeries $gatewayRows '有效误差区间'
+$gatewayRows[3].commitClock.valid = $true
+$gatewayRows[3].startEpochMs = $gatewayRows[0].startEpochMs
+Assert-GatewaySeries $gatewayRows '各轮独立启动'
+
+$gatewayCases = @(
+    { param($r) $r.routing.entry = 'split'; '绕过统一网关' }
+    { param($r) $r.routing.bypassed = 1; '绕过统一网关' }
+    { param($r) $r.routing.missingGateway = 1; '缺少网关证据' }
+    { param($r) $r.routing.misrouted = 1; 'misrouted' }
+    { param($r) $r.routing.roleMismatch = 1; 'roleMismatch' }
+    { param($r) $r.routing.missingBackend = 1; '后端样本缺失' }
+    { param($r) $r.routing.backend.result--; '后端样本缺失' }
+    { param($r) $r.routing.backend.store--; '后端样本缺失' }
+    { param($r) $r.routing.counts.'result.hot'--; '与客户端记录不符' }
+    { param($r) $r.routing.receiptUrlsChecked--; '回执取券地址' }
+    { param($r) $r.routing.receiptUrlMismatch = 1; '回执取券地址' }
+    { param($r) $r.hotDelivery.actualSendToReceipt.p95Ms = 201; '按实际派发计' }
+    { param($r) $r.environment.gatewayWorkers = 2; '固定连接计划' }
+    { param($r) $r.gatewayExercise.oldTicketVerified = $false; '旧票据' }
+    { param($r) $r.gatewayExercise.isolatedRead = 404; '入口故障恢复' }
+    { param($r) $r.environment.sqlAdmissionMode = 'observe'; 'SQL 准入' }
+    { param($r) $r.environment.sqlAdmissionVerified = $false; 'SQL 准入' }
+    { param($r) $r.environment.sqlFeedbackPolicy = 'balanced'; '反馈策略' }
+    { param($r) $r.environment.deployment.resultImageId = 'sha256:' + ('e' * 64); '结果服务与应用镜像不符' }
+    { param($r) $r.environment.deployment.gatewayImageId = ''; '缺少部署镜像编号' }
+    { param($r) $r.environment.redisAof = $false; 'Redis AOF' }
+    { param($r) $r.environment.hotApiGeneralConnections = 6; '40 条主库连接' }
+    { param($r) $r.applicationAudit.distinctUsers--; '逐笔闭环' }
+    { param($r) $r.committedVoucherSamples--; '逐笔闭环' }
+    { param($r) $r.warmup.rate = 200; '统一入口预热' }
+    { param($r) $r.connectionPlan.freshPerSecond = 30; '固定连接计划' }
+)
+$expectedGateway = @{ GatewayEngine = 'nginx'; GatewayPath = 'bridge'; NewClaimsPerSecond = 0
+    SqlAdmission = 'enforce'; SqlFeedbackPolicy = 'legacy' }
+if (@(Get-QueueGatewayFailures -Result (New-GatewayResult 10 1 -Separate) -BurstSeconds 10 @expectedGateway).Count) {
+    throw '独立结果服务正例应通过'
+}
+foreach ($case in $gatewayCases) {
+    $r = New-GatewayResult 10 1 -Separate
+    $wanted = & $case $r
+    $issues = @(Get-QueueGatewayFailures -Result $r -BurstSeconds 10 @expectedGateway)
+    if (!($issues -like "*$wanted*")) { throw "独立结果服务应报告 $wanted，实际为 $issues" }
+}
+
+. (Join-Path $PSScriptRoot 'unified-claim.ps1')
+$limited = New-GatewayResult 10 1
+$limited.accepted--
+$limited.routing.receiptUrlsChecked--
+$limited.livePolling.requests = 5999
+$limited.routing.counts.'result.hot' = 5999
+$limited.routing.backend.hot = 11999
+$limited.rateLimitedHot++
+$routeIssues = @(Get-QueueGatewayFailures -Result $limited -BurstSeconds 10)
+$businessIssues = @(Get-QueueMilestoneFailures -Result $limited -BurstRate 600 -BurstSeconds 10 -MixedSeconds 60 -UnitPool)
+if ($routeIssues.Count -or !($businessIssues -like '*accepted=5999*')) {
+    throw '须区分限流导致的未受理与取券地址错误'
+}
+$compare = @(Get-UnifiedClaimPlan -Compare)
+$controls = @($compare | Where-Object { $_.Group -ne 'candidate' })
+$measured = @($compare | Where-Object { $_.Group -eq 'candidate' })
+$single = @(Get-UnifiedClaimPlan -Engine nginx -Split -Policy balanced)
+if ($compare.Count -ne 10 -or ($controls.Group -join ',') -ne 'node,nginx,reads,node' -or
+        ($controls.Hot -join ',') -ne '10,10,10,60' -or ($controls.Engine -join ',') -ne 'node,nginx,nginx,node' -or
+        ($controls.Separate -join ',') -ne 'False,False,True,False' -or ($controls.Policy -ne 'legacy')) {
+    throw '统一入口基线及单变量对照计划不符'
+}
+foreach ($plan in @($measured, $single)) {
+    if (($plan.Hot -join ',') -ne '10,60,60,10,10,60' -or ($plan.Group -ne 'candidate') -or
+            ($plan.Engine -ne 'nginx') -or ($plan.Separate -ne $true) -or ($plan.Policy -ne 'balanced')) {
+        throw '统一入口六轮候选配置不一致或混入对照组'
+    }
+}
+Write-Output "两秒本人见券及统一入口六轮验收断言通过，额外覆盖 $($gatewayCases.Count) 个网关单轮反例"

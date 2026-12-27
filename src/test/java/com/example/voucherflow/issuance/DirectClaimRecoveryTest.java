@@ -21,6 +21,7 @@ import com.example.voucherflow.inventory.StockUnitPool;
 import com.example.voucherflow.issuance.mapper.OrderMapper;
 import com.example.voucherflow.issuance.model.FulfillmentStatus;
 import com.example.voucherflow.issuance.model.OrderView;
+import com.example.voucherflow.protection.AdmissionException;
 import com.example.voucherflow.protection.DirectClaimConcurrency;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
@@ -36,9 +37,35 @@ class DirectClaimRecoveryTest {
     private final DirectClaimConcurrency permits = spy(
             new DirectClaimConcurrency(true, 1, 0, new SimpleMeterRegistry(), true));
     private final CurrentUser user = mock(CurrentUser.class);
-    private final ClaimService service = new ClaimService(user, mock(CampaignMapper.class), orders,
-            mock(InventoryService.class), mock(LocalIssueWriter.class), tx, new FulfillmentProperties(),
-            mock(SupplierStore.class), permits, mock(StockUnitPool.class));
+    private final ClaimService service = claimService(permits);
+
+    private ClaimService claimService(DirectClaimConcurrency gate) {
+        return new ClaimService(user, mock(CampaignMapper.class), orders,
+                mock(InventoryService.class), mock(LocalIssueWriter.class), tx, new FulfillmentProperties(),
+                mock(SupplierStore.class), gate, mock(StockUnitPool.class));
+    }
+
+    @Test
+    void burstWaitTimeoutRejectsBeforeStartingATransactionOrReadingAnOrder() {
+        var metrics = new SimpleMeterRegistry();
+        var gate = new DirectClaimConcurrency(true, 1, 5, metrics, true, 150);
+        var claims = claimService(gate);
+        when(user.requireUserId()).thenReturn(42L);
+
+        gate.execute(() -> {
+            assertThatThrownBy(() -> claims.claim(1)).isInstanceOfSatisfying(AdmissionException.class, denied -> {
+                assertThat(denied.status()).isEqualTo(429);
+                assertThat(denied.scope()).isEqualTo("concurrency");
+            });
+            verifyNoInteractions(tx, orders);
+            return null;
+        });
+
+        assertThat(metrics.get("vf.claim.direct.waiting").gauge().value()).isZero();
+        assertThat(metrics.get("vf.claim.direct.contended").counter().count()).isOne();
+        assertThat(metrics.get("vf.claim.direct.wait.granted").counter().count()).isZero();
+        assertThat(gate.execute(() -> 42)).isEqualTo(42);
+    }
 
     @Test
     void retryAcquiresAnotherPermitAndAmbiguousCommitReadsOutsideTheWritePermit() {

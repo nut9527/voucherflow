@@ -146,8 +146,9 @@ class ClaimReceiptRecoveryIT extends MySqlIntegrationTest {
         try {
             var first = self.exchange("POST", claim, null, Map.of("X-VF-Load-Sequence", "901"), BodyHandlers.ofString());
             assertThat(armed.get()).isFalse();
-            assertThat(first.statusCode()).isEqualTo(403);
-            assertThat(json.readTree(first.body()).path("code").asString()).isEqualTo("FORBIDDEN");
+            assertThat(first.statusCode()).isEqualTo(503);
+            assertThat(first.headers().firstValue("Retry-After")).contains("1");
+            assertThat(json.readTree(first.body()).path("code").asString()).isEqualTo("SYSTEM_BUSY");
         } finally {
             proxy.removeAdvice(timeout);
         }
@@ -207,9 +208,9 @@ class ClaimReceiptRecoveryIT extends MySqlIntegrationTest {
             try (var body = first.body()) {
                 if (failure == Failure.SAVE_THEN_READ) {
                     assertThat(failedRead.get()).isTrue();
-                    assertThat(first.statusCode()).isEqualTo(403);
+                    assertThat(first.statusCode()).isEqualTo(503);
                     var error = json.readTree(body);
-                    assertThat(error.path("code").asString()).isEqualTo("FORBIDDEN");
+                    assertThat(error.path("code").asString()).isEqualTo("SYSTEM_BUSY");
                     assertThat(error.path("data").has("ticket")).isFalse();
                 } else if (failure != Failure.SESSION_BEFORE_FLUSH) {
                     assertThat(first.statusCode()).isEqualTo(202);
@@ -221,7 +222,7 @@ class ClaimReceiptRecoveryIT extends MySqlIntegrationTest {
                 }
             }
             var stage = failure == Failure.SAVE_THEN_READ ? Failure.SESSION_BEFORE_FLUSH : failure;
-            int routeStatus = failure == Failure.SAVE_THEN_READ ? 500 : first.statusCode();
+            int routeStatus = first.statusCode();
             String prefix = "VF_RECEIPT_FAILURE " + stage + " VF_CLAIM_ROUTE " + campaign + " " + owner + " ";
             await().atMost(Duration.ofSeconds(3)).until(() -> output.getAll().contains(prefix + routeStatus + " "));
         } finally {

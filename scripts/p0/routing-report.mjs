@@ -30,14 +30,15 @@ function connections(rows) {
     };
 }
 
-function checkPlan(claims, plan) {
+function checkPlan(claims, plan, seconds) {
     if (!plan) return null;
+    if (![10, 60].includes(seconds)) throw Error('Unsupported claim window');
     const seen = new Set();
-    const freshBySecond = Array(10).fill(0);
+    const freshBySecond = Array(seconds).fill(0);
     let mismatches = 0;
     for (const row of claims) {
         const i = row.claimIndex;
-        if (!Number.isInteger(i) || i < 0 || i >= 6000 || seen.has(i)) { mismatches++; continue; }
+        if (!Number.isInteger(i) || i < 0 || i >= seconds * 600 || seen.has(i)) { mismatches++; continue; }
         seen.add(i);
         const expected = Number(plan.freshPerSecond === 30 && i % 20 === 9);
         if (row.socketRequest === 1) freshBySecond[Math.floor(i / 600)]++;
@@ -46,7 +47,7 @@ function checkPlan(claims, plan) {
                 !finite(row.peerSentMs) || !finite(row.peerSocketUs) || !finite(row.gatewayMs) ||
                 finite(row.peerConnectUs) !== Boolean(expected)) mismatches++;
     }
-    const verified = seen.size === 6000 && mismatches === 0 && plan.nodeVersion === '22.14.0' &&
+    const verified = seen.size === seconds * 600 && mismatches === 0 && plan.nodeVersion === '22.14.0' &&
         plan.warmSockets === 256 && [0, 30].includes(plan.freshPerSecond) &&
         freshBySecond.every(count => count === plan.freshPerSecond);
     return { ...plan, verified, freshBySecond, mismatches, unique: seen.size };
@@ -70,7 +71,7 @@ function querySeconds(claims, startMs) {
     }]));
 }
 
-export function timeline(csv, endMs, plan, startMs) {
+export function timeline(csv, endMs, plan, startMs, seconds = 10) {
     const [header, ...lines] = csv.trim().split(/\r?\n/);
     const fields = header.split(',');
     for (const field of ['flow', 'gatewayMs', 'appMs', 'peerSentMs', 'peerReceivedMs', 'socketRequest', 'status']) {
@@ -96,7 +97,7 @@ export function timeline(csv, endMs, plan, startMs) {
     const slow = claims.filter(r => r.gatewayMs - r.peerSentMs > 500);
     const elapsed = (a, b) => stats(claims.map(r => r[b] - r[a]));
     return {
-        plan: checkPlan(claims, plan),
+        plan: checkPlan(claims, plan, seconds),
         status202: claims.filter(r => r.status === 202).length,
         status503: claims.filter(r => r.status === 503).length,
         missingHttp: claims.filter(r => !(r.status > 0)).length,
@@ -124,9 +125,9 @@ export function timeline(csv, endMs, plan, startMs) {
 }
 
 // Use two actual samples bracketing the burst, without counting warm-up or post-run probes.
-export function resultTraffic(samples) {
+export function resultTraffic(samples, seconds = 10) {
     const before = samples?.filter(x => x.relativeMs < 0).at(-1);
-    const after = samples?.find(x => x.relativeMs >= 12000);
+    const after = samples?.find(x => x.relativeMs >= (seconds + 2) * 1000);
     if (!before || !after) return null;
     const a = before.metrics, b = after.metrics;
     const sum = (point, name) => point.redisCommands.byType[name]?.started ?? 0;
@@ -160,7 +161,7 @@ async function readRun(input) {
     if (r.routing?.entry !== 'gateway' || r.routing.timeline !== 'routing-timeline.csv')
         throw Error('Expected a gateway routing run');
     const e = r.environment, d = e.deployment, hot = r.hotDelivery;
-    const claim = timeline(csv.toString(), r.hotWindowEndMs, r.connectionPlan, r.hotWindowStartMs);
+    const claim = timeline(csv.toString(), r.hotWindowEndMs, r.connectionPlan, r.hotWindowStartMs, r.hotWindowDurationSeconds);
     const store = Object.fromEntries(['direct', 'read', 'redeem', 'supplier'].map(k =>
         [k, pick(r.flows[k], 'planned sent valid successfulP95Ms')]));
     for (const key of ['direct', 'supplier']) {
@@ -197,7 +198,7 @@ async function readRun(input) {
             waitMetrics: r.waitMetrics,
             voucherMetrics: r.resultVoucherMetrics,
             publication: r.commitToPublicationMs,
-            resultTraffic: resultTraffic(r.resourceWindow?.samples?.['queued-result-api.log'])
+            resultTraffic: resultTraffic(r.resourceWindow?.samples?.['queued-result-api.log'], r.hotWindowDurationSeconds)
         } : {}),
         claim
     };

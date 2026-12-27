@@ -104,7 +104,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
 
         @Container
         static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379)
-                        .withCommand("redis-server", "--appendonly", DEPLOYED ? "yes" : "no");
+                        .withCommand("redis-server", "--appendonly", DEPLOYED ? "yes" : "no",
+                                        "--latency-monitor-threshold", DEPLOYED ? "25" : "0");
 
         static final IsolatedRocketMq MQ = new IsolatedRocketMq(DOCKER_PEERS);
         static final String WORKER_JAR = System.getProperty("vf.load.workerJar");
@@ -824,6 +825,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         gatewayPort = deployed.gatewayPort();
                                         gatewayClient = client;
                                         environment.put("deployment", deployed.evidence());
+                                        environment.put("sqlAdmissionVerified", deployed.sqlAdmissionVerified());
                                 } else if (WORKER_JAR != null) {
                                 for (Path log : workerLogs)
                                         peers.add(startWorker(log, WORKER_DIAGNOSTICS ? probe : null));
@@ -1143,6 +1145,9 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 if (DEPLOYED) {
                         environment.put("sqlAdmissionMode", SQL_ADMISSION);
                         environment.put("sqlFeedbackPolicy", SQL_POLICY);
+                        var aof = REDIS.execInContainer("redis-cli", "--raw", "CONFIG", "GET", "appendonly");
+                        environment.put("redisAof", aof.getExitCode() == 0
+                                        && aof.getStdout().lines().toList().equals(List.of("appendonly", "yes")));
                         if (!GATEWAY_PATH.isEmpty()) {
                                 environment.put("gatewayPath", GATEWAY_PATH);
                                 environment.put("gatewayClient", GATEWAY_CLIENT);
@@ -2000,7 +2005,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         try (transport; polls; var pool = Executors.newVirtualThreadPerTaskExecutor()) {
                                 activeTransport = transport;
                                 if (!ENTRY.isEmpty()) routing = new RoutingEvidence(ENTRY, hotApiPort, storeApiPort,
-                                                DEPLOYED && RESULT_API_CONNECTIONS > 0);
+                                                DEPLOYED && RESULT_API_CONNECTIONS > 0, gatewayPort);
                                 var futures = new ArrayList<Future<Sample>>();
                                 for (Event e : plan) {
                                         long due = startNs + e.offset;
@@ -2265,6 +2270,12 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         if (INGRESS_DIAGNOSTICS) {
                                 if (transport != null) report.put("clientTransport", transport.report(commitClock));
                                 report.put("redisServerDiagnostics", redisStats);
+                                if (DEPLOYED) {
+                                        // 只读隔离 Redis 的事件类型和时间，避免采集含业务参数的 SLOWLOG。
+                                        var latency = REDIS.execInContainer("redis-cli", "--json", "LATENCY", "LATEST");
+                                        if (latency.getExitCode() == 0)
+                                                report.put("redisLatencyLatest", json.readTree(latency.getStdout()));
+                                }
                                 Path log = reportPath.resolveSibling(hotApiPort == 0 ? "queued-api-ingress.log" : "queued-hot-api.log");
                                 if (TRACE_INGRESS && sessionReads != null) report.put("sessionReads", sessionReads.report(log));
                                 if (transport != null && DOCKER_PEERS)
@@ -3227,6 +3238,10 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                                         && !data.path("replayed").asBoolean(true);
                                                 default -> false;
                                         };
+                        var routeEvidence = routing;
+                        if (routeEvidence != null && valid && e.type.equals("queued"))
+                                routeEvidence.receipt(data.path("claimId").asString(null),
+                                                data.path("statusUrl").asString(null), data.path("resultWaitUrl").asString(null));
                         return new Sample(
                                         e,
                                         account.id,
@@ -3514,7 +3529,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         var evidence = routing;
                         if (evidence != null) evidence.record(event, request, result.headers(), result.sent(), result.received());
                         if (result.status() == 0) throw new java.io.IOException("Gateway client request failed");
-                        var data = result.body().length == 0 ? json.createObjectNode() : json.readTree(result.body());
+                        var data = event != null && !event.type.equals("queued") ? result.storeBody(json)
+                                        : result.body().length == 0 ? json.createObjectNode() : json.readTree(result.body());
                         return new Response(result.status(), data, result.headers()
                                         .firstValueAsLong("Retry-After").orElse(1), received);
                 }

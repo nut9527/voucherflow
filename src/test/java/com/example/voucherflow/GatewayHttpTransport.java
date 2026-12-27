@@ -19,10 +19,24 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Flow;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 /** Identical HTTP/1.1 client on either side of Docker's port mapping. Only ephemeral test data crosses stdio. */
 final class GatewayHttpTransport implements AutoCloseable {
-    record Reply(long sent, long received, int status, HttpHeaders headers, byte[] body) {}
+    record Reply(long sent, long received, int status, HttpHeaders headers, byte[] body) {
+        // 网关错误页仍有 HTTP 状态，不能混入完全没有响应的网络故障。
+        JsonNode storeBody(ObjectMapper json) {
+            try {
+                var parsed = json.readTree(body);
+                if (parsed != null && parsed.isObject()) return parsed;
+            } catch (JacksonException ignored) {
+                // 不记录正文，避免把券码或错误页带入报告。
+            }
+            return json.createObjectNode().put("code", "INVALID_BODY");
+        }
+    }
     private record Call(int id, int pool, HttpRequest request, byte[] body) {}
 
     private final Process process;

@@ -48,7 +48,7 @@ param(
     [switch]$BucketGroups,
     [switch]$WriteIsolation,
     [ValidateRange(0,10)][int]$DirectWaitMs = 0,
-    [ValidateRange(0,200)][int]$DirectBurstWaitMs = 0,
+    [ValidateRange(0,500)][int]$DirectBurstWaitMs = 0,
     [switch]$StatusCache,
     [switch]$WaitForResult,
     [switch]$IncludeVoucher,
@@ -88,7 +88,8 @@ param(
     [ValidateSet('node','nginx')][string]$GatewayEngine = 'node',
     [switch]$VerifyAcceptance,
     [switch]$WorkerTier1,
-    [switch]$ApiTier1
+    [switch]$ApiTier1,
+    [ref]$RunDirectory
 )
 $ErrorActionPreference = 'Stop'
 if ($VerifyAcceptance -and (!$DeploymentImage -or !$ResultApiConnections -or $GatewayEngine -ne 'nginx')) {
@@ -230,6 +231,7 @@ if (($Scenarios -contains 'mixed' -or $Scenarios -contains 'overload') -and $Mix
 . (Join-Path $PSScriptRoot 'project-runtime.ps1')
 . (Join-Path $PSScriptRoot 'queue-capacity-milestone.ps1')
 $run = '.local/perf/queued-capacity-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ')
+if ($PSBoundParameters.ContainsKey('RunDirectory')) { $RunDirectory.Value = $run }
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $failed = @()
 $formal600 = $RequireMilestone -and $BurstRate -eq 600

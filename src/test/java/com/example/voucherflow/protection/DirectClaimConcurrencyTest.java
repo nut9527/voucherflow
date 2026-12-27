@@ -38,7 +38,7 @@ class DirectClaimConcurrencyTest {
             assertThatThrownBy(() -> new DirectClaimConcurrency(true, 1, wait, metrics))
                     .isInstanceOf(IllegalArgumentException.class);
         }
-        for (int burst : new int[] {-1, 201}) {
+        for (int burst : new int[] {-1, 501}) {
             assertThatThrownBy(() -> new DirectClaimConcurrency(true, 1, 5, metrics, true, burst))
                     .isInstanceOf(IllegalArgumentException.class);
         }
@@ -53,10 +53,10 @@ class DirectClaimConcurrencyTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"1,1", "8,6"})
-    void burstWaitBoundsTheQueueAndRejectsOverflowBeforeAnyWaiterTimesOut(int slots, int limit)
+    @CsvSource({"1,1,200", "8,6,200", "1,2,500", "8,16,500"})
+    void burstWaitBoundsTheQueueAndRejectsOverflowBeforeAnyWaiterTimesOut(int slots, int limit, int waitMs)
             throws Exception {
-        var capacity = new DirectClaimConcurrency(true, slots, 0, metrics, true, 200);
+        var capacity = new DirectClaimConcurrency(true, slots, 0, metrics, true, waitMs);
         var waiting = metrics.get("vf.claim.direct.waiting").gauge();
         var queued = new ArrayList<Future<Integer>>();
         try (var executor = Executors.newFixedThreadPool(limit)) {
@@ -73,7 +73,7 @@ class DirectClaimConcurrencyTest {
             });
             assertThat(rejected.status()).isEqualTo(429);
             assertThat(rejected.scope()).isEqualTo("concurrency");
-            // If overflow also waited the full 200 ms, the original waiters could not all succeed.
+            // If overflow also waited until the deadline, the original waiters could not all succeed.
             for (var claim : queued) assertThat(claim.get(2, TimeUnit.SECONDS)).isEqualTo(42);
         }
         assertThat(waiting.value()).isZero();

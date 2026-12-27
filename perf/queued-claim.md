@@ -6,7 +6,76 @@
 | --- | --- |
 | 过载时能接住多少新申请，是否影响门店 | [两档多活动命令](#p4-多活动入口分段)，从峰段内收齐的 `202` 计算速率，另核对按计划发出的请求、已受理回查和门店结果 |
 | 售罄、重复申请和进程故障会不会多发或丢失 | [十万人售罄](#p4-统一入口验证)与[受理故障演练](#p3-受理一致性与故障恢复)，逐笔核对唯一领取、决定、库存与券 |
-| 单活动能否承接每秒 600 人 | [双窗口六轮](#默认部署的双窗口验收与回退检查)，同时检查全量受理、中段持续吞吐、本人取券与门店门槛 |
+| 单活动能否承接每秒 600 人 | [统一网关六轮](#统一网关六轮)检查全量受理、中段持续吞吐、本人取券与门店门槛。[双入口直连](#默认部署的双窗口验收与回退检查)单列 |
+
+### 统一网关六轮
+
+[Redis 与门店复测](#redis-与门店复测) · [首轮实测与判定](results/unified-claims-20261227.json) · [运行编排](../scripts/unified-claim.ps1) · [验收门槛](../scripts/queue-capacity-milestone.ps1)
+
+#### Redis 与门店复测
+
+2026-12-27，本机 Docker。[复测逐轮数据](results/redis-store-20261227.json)的 `final` 和首轮报告的六轮 `candidate` 使用相同入口、连接预算和计划负载。改动前额外诊断轮 `before`、150 ms 中间版 `trial` 单列。两组六轮都通过 0/6，暂不调整默认部署。
+
+| 指标 | 首轮候选 | 会话优化并开启 500 ms 排队 |
+| --- | ---: | ---: |
+| 60 秒三轮门店失败 / 18,600 | 306 | 17 |
+| 10 秒三轮门店失败 / 11,160 | 17 | 38 |
+| 门店失败合计 / 29,760 | 323 | 55 |
+| 热门最终见券 / 126,000 | 103,313 | 119,161 |
+| 热门未确认 | 107 | 0 |
+
+复测查券 9,600 笔、核销 4,800 笔全部成功。直领 50 笔、供应商首领 5 笔仍被并发保护拒绝，均为 429。持续第 2 轮（总第 3 轮）一笔直领持有许可 1,039 ms，其中提交 1,011 ms。短窗第 3 轮（总第 5 轮）热门时段核销 P95 达 1,653 ms。总第 2 轮虽有 36,000 人两秒内见券，仍未证明中段积压不增长。第六轮建库中断后沿用原镜像补跑，校时无效，Docker 报告内存相差 8 KiB，严格跨轮环境检查失败。六轮各自也均未达标。
+
+默认 Compose 通过 `VF_SESSION_REQUEST_REUSE` 打开派发内会话复用。门店首次会话读超时最多重查一次，不重放写入。隔离 Redis 暂停 420 ms 时，三组各 12 人的会话读取均从 0/12 恢复到 12/12。最终六轮未记录会话重查或 Redis 命令超时，最后一轮缺少可对齐的客户端命令计数。复测中仍有 AOF 写延迟，单次采样无超时不能证明后续不会再发生。
+
+```powershell
+# 使用本节下方的镜像和离线依赖，故障注入仅操作测试新建的 Redis
+. .\scripts\project-runtime.ps1
+Invoke-ProjectMaven -MavenArguments @('-o','test','-Dtest=InboxSessionConcurrencyTest,RedisSessionFailureFilterTest,DirectClaimRecoveryTest,DirectClaimConcurrencyTest,RedisServerDiagnosticsTest,GatewayHttpTransportTest')
+Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dit.test=AccessTimeSessionRepositoryIT,ClaimReceiptRecoveryIT,IsolatedSessionReceiptRecoveryIT,StoreSessionStallCheck','failsafe:integration-test','failsafe:verify')
+
+# 仅本次开启事务前有界排队。设为 0 可对照默认等待，仍包含新版会话逻辑
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Unified -GatewayEngine nginx -SeparateResultApi -SqlFeedbackPolicy balanced -DirectBurstWaitMs 500
+```
+
+#### 首轮网关对照
+
+**2026-12-27 本机 Docker 验收，候选通过 0/6 轮。** 六轮共派发 126,000 次，103,313 人见券，22,580 人明确被限流，107 笔未确认且事后无受理记录。门店成功 29,437/29,760。保留现有默认部署，不据此承诺稳定每秒 600 人。
+
+| 窗口 | 配置 | 最终见券 | 完整 202 P95 | 见券 P95 | 门店成功 | 核销 P95 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10 秒 | Node 基线 | 1,967/6,000 | 2,853 ms | 3,935 ms | 3,698/3,720 | 458 ms |
+| 10 秒 | 候选中位数 | 5,092/6,000 | 426 ms | 1,167 ms | 3,712/3,720 | 187 ms |
+| 60 秒 | Node 基线 | 30,855/36,000 | 1,010 ms | 4,325 ms | 6,194/6,200 | 279 ms |
+| 60 秒 | 候选中位数 | 28,656/36,000 | 244 ms | 624 ms | 6,113/6,200 | 157 ms |
+
+每种时长各取一轮 Node 基线，候选每列取三轮指标的中位数。热门时延从计划发起计，只包含对应阶段的有效样本。持续轮成功用户的等待时间缩短，最终见券人数却减少了 2,199 人。第 1、4、5、7 轮校时失败，报告保留空值和客户端单调时钟复算，不用复算人数代替正式成绩。第 4、7 轮各有一次启动期 Redis 初始化超时，脚本只在未生成报告且日志确认该启动错误时重试一次。已发压的失败轮保留。
+
+```powershell
+# 先测门槛反例与逐请求连接计划
+.\scripts\test-queue-capacity-milestone.ps1
+node --test scripts/p0/routing-report.test.mjs
+
+# 网关使用本地镜像，缺少相应标签时先拉取
+docker pull public.ecr.aws/docker/library/node:22.14.0-alpine
+docker pull public.ecr.aws/docker/library/nginx:1.28.0-alpine
+
+# Docker 已启动，本机已缓存 Maven 依赖及其余压测镜像
+. .\scripts\project-runtime.ps1
+Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dit.test=SqlAdmissionIT,SqlGlobalBurstIT','failsafe:integration-test','failsafe:verify')
+.\scripts\measure-deployment.ps1 -MavenOffline -Window UnifiedCompare
+
+# 仅复跑候选六轮时改用以下命令
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Unified -GatewayEngine nginx -SeparateResultApi -SqlFeedbackPolicy balanced
+```
+
+`UnifiedCompare` 共十次独立部署。前三轮热门窗口均为 10 秒，依次使用 Node 共享结果、Nginx 共享结果、Nginx 独立结果，SQL 反馈均为 `legacy`。候选用 Nginx 独立结果和 `balanced`，按 10、60、60、10、10、60 秒交错，首次持续轮后插入 Node 共享结果的 60 秒基线。四个诊断轮均不计入候选成绩。单项变化只有一次短窗对照，不能据此推断独立收益。
+
+所有组固定 SQL 准入 `enforce`、40 条主库连接和同一批应用镜像。使用预置会话、Docker bridge 和 Node 22.14.0 客户端，预热 256 个连接，默认复用。可单列 `-ConnectionPlan fixed` 每秒新建 30 条连接。每轮先在另一个活动预热 200 人并核对本人券，再开始门店业务。第 20 秒起叠加每秒 600 位不同用户的申请，门店总时长分别为 60 和 100 秒。申请、本人取券及门店流量均通过网关，逐笔核实入口、后端和取券地址。
+
+在 `.local/perf/unified-*/rounds.json` 查看每轮目录、摘要、连接校验和失败项，在 `verdict.json` 查看六轮结论。任何候选轮未达标都会在汇总后返回非零状态。保留原始报告与时间线供本地复查，公开结果仅摘录统计值。完整 202、提交和本人详情分别检查，按时人数要求从计划发起和实际派发两个起点均在两秒内见券，每段都须达到 5,700/6,000。持续轮还须在 [10, 50) 秒确认至少 24,000 张不同券且积压不增长。逐秒实发取驱动派发时刻，跨主机分段仅用于定位。
+
+`SqlGlobalBurstIT` 在两个控制器实例间共用真实 Redis 和 MySQL，固定脚本逻辑时钟并延长测试键有效期，按 720/s、突发 144 验证全局耗尽、跨入口幂等和小活动补额。报告位于 `target/sql-global-burst/result.json`，该专项不计入吞吐量。
 
 ### 早期 Broker 压测配置
 

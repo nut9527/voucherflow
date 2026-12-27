@@ -20,6 +20,18 @@ import org.junit.jupiter.api.io.TempDir;
 
 class GatewayHttpTransportTest {
     @Test
+    void storeFailuresKeepHttpStatusWithoutRecordingResponseBodies() {
+        var json = new tools.jackson.databind.ObjectMapper();
+        for (String body : java.util.List.of("", "<html>error</html>", "{", "null")) {
+            var reply = new GatewayHttpTransport.Reply(1, 2, 504, null, body.getBytes(UTF_8));
+            assertThat(reply.status()).isEqualTo(504);
+            assertThat(reply.storeBody(json).toString()).isEqualTo("{\"code\":\"INVALID_BODY\"}");
+        }
+        var reply = new GatewayHttpTransport.Reply(1, 2, 503, null, "{\"code\":\"SYSTEM_BUSY\"}".getBytes(UTF_8));
+        assertThat(reply.storeBody(json).path("code").asString()).isEqualTo("SYSTEM_BUSY");
+    }
+
+    @Test
     void hostPeerCorrelatesConcurrentRequestsAndExitsOnEof(@TempDir Path directory) throws Exception {
         // Exercise ProcessBuilder arguments with a classpath containing spaces, including on Windows.
         var probeDirectory = Files.createDirectory(directory.resolve("gateway peer"));

@@ -8,7 +8,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.core.RedisOperations;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.data.redis.serializer.RedisSerializer;
@@ -19,6 +24,7 @@ import org.springframework.session.data.redis.RedisSessionRepository;
 /** 仅用于 Spring Session 的 ON_SAVE / ON_SET_ATTRIBUTE 配置和 Redis 7 以上。 */
 final class AccessTimeSessionRepository<S extends Session>
         implements SessionRepository<AccessTimeSessionRepository.Tracked> {
+    private static final Logger log = LoggerFactory.getLogger(AccessTimeSessionRepository.class);
     // 只续期仍然存在且超时策略未变的会话。并发请求乱序结束时，保留更晚的访问时间。
     private static final RedisScript<String> TOUCH = RedisScript.of("""
             local key = KEYS[1]
@@ -33,6 +39,9 @@ final class AccessTimeSessionRepository<S extends Session>
     private final RedisOperations<String, Object> redis;
     private final RedisSerializer<Object> values;
     private final boolean atomicTouch;
+    // 一次短暂停顿可同时卡住多笔读取。限制排队总数和实际重查并发，避免恢复时集中重放。
+    private final Semaphore pendingRetries = new Semaphore(16);
+    private final Semaphore readRetries = new Semaphore(2, true);
 
     static SessionRepository<Tracked> wrap(RedisSessionRepository repository) {
         return wrap(repository, true);
@@ -66,12 +75,32 @@ final class AccessTimeSessionRepository<S extends Session>
         S existing;
         try {
             existing = delegate.findById(id);
+        } catch (QueryTimeoutException timeout) {
+            existing = rereadStoreSession(id, timeout);
         } finally {
             if (trace != null) trace.session(System.nanoTime() - start);
         }
         var session = existing == null ? null : new Tracked(existing, delegate, false);
         InboxSession.bind(session, this);
         return session;
+    }
+
+    private S rereadStoreSession(String id, QueryTimeoutException timeout) {
+        if (!InboxSession.takeInitialReadRetry() || !pendingRetries.tryAcquire()) throw timeout;
+        try {
+            if (!readRetries.tryAcquire(200, TimeUnit.MILLISECONDS)) throw timeout;
+            try {
+                log.warn("VF_SESSION_READ_RETRY");
+                return delegate.findById(id);
+            } finally {
+                readRetries.release();
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw timeout;
+        } finally {
+            pendingRetries.release();
+        }
     }
 
     // 已登录的只读请求在入队前完成续期。失败也在这里结束，过滤器退出时不再补写。

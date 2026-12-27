@@ -56,9 +56,11 @@ final class GatewayExercise implements AutoCloseable {
             assertThat(view.path("status").asString()).isEqualTo("FULFILLED");
             String code = view.path("voucher").path("redemptionCode").asString();
             assertThat(code).isNotBlank();
-            user.call(old, null, ticket, legacyRoute, 200);
+            var legacy = user.call(old + "?includeVoucher=true", null, ticket, legacyRoute, 200);
+            assertThat(code.equals(legacy.path("voucher").path("redemptionCode").asString())).isTrue();
             peers.stopHotForRecoveryCheck();
             var evidence = new java.util.LinkedHashMap<String, Object>();
+            evidence.put("oldTicketVerified", true);
             if (peers.separateResults()) {
                 var isolated = user.call(status + "?includeVoucher=true", null, ticket, "hot", 200);
                 assertThat(code.equals(isolated.path("voucher").path("redemptionCode").asString())).isTrue();
