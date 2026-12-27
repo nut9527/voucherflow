@@ -12,14 +12,27 @@
         AND NOT EXISTS (SELECT 1 FROM claim_inbox_pauses
                         WHERE campaign_id=#{campaignId} AND retry_at&gt;UTC_TIMESTAMP(3))
     </sql>
-    <!-- 过期或错误提示在一次查询内结束。待办预检不加锁，后续仍以 lockDue 取到的行办理。 -->
-    <select id="shareDueCampaign" resultMap="com.example.voucherflow.campaign.mapper.CampaignMapper.campaign">
-        SELECT c.* FROM campaigns c
+    <resultMap id="lockedBatch" type="com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper$LockedBatch"
+               extends="com.example.voucherflow.campaign.mapper.CampaignMapper.campaign">
+        <collection property="pending" ofType="com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper$Pending">
+            <constructor>
+                <idArg column="claim_id" javaType="string"/>
+                <arg column="user_id" javaType="_long"/>
+                <arg column="slot_id" javaType="_int"/>
+                <arg column="accepted_at" javaType="java.time.Instant"/>
+            </constructor>
+        </collection>
+    </resultMap>
+    <!-- 固定先读活动再按索引取待办。共享锁保护活动状态，只有待办行使用跳锁。 -->
+    <select id="lockDueBatch" resultMap="lockedBatch">
+        SELECT c.*, i.claim_id, i.user_id, i.slot_id, i.accepted_at
+        FROM campaigns c STRAIGHT_JOIN claim_inbox i FORCE INDEX (ix_claim_inbox_campaign_due)
+            ON i.campaign_id=c.id
         WHERE c.id=#{campaignId} AND c.claim_dispatch='SQL_INBOX'
-        AND EXISTS (
-            SELECT 1 FROM claim_inbox FORCE INDEX (ix_claim_inbox_campaign_due)
-            WHERE campaign_id=#{campaignId} AND status='PENDING' AND available_at&lt;=UTC_TIMESTAMP(3)
-        ) FOR SHARE OF c
+          AND i.status='PENDING' AND i.available_at&lt;=UTC_TIMESTAMP(3)
+        <include refid="notPaused"/>
+        ORDER BY i.available_at,i.claim_id LIMIT #{limit}
+        FOR SHARE OF c FOR UPDATE OF i SKIP LOCKED
     </select>
     <select id="lockDue" resultType="com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper$Pending">
         SELECT claim_id,user_id,slot_id,accepted_at

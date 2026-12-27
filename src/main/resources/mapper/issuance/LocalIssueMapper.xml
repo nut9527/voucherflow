@@ -40,6 +40,14 @@
         SELECT id,order_id,user_id FROM user_vouchers FORCE INDEX (uk_voucher_order)
         WHERE order_id IN <foreach collection="orders" item="o" open="(" separator="," close=")">#{o.id}</foreach>
     </select>
+    <!-- 只取本事务刚写入、属于本活动本批订单的券。按订单唯一键关联，无需推算批量自增值。 -->
+    <insert id="writeInboxNotifications">
+        INSERT INTO notifications(user_id,order_id,voucher_id,channel,content)
+        SELECT v.user_id,v.order_id,v.id,'IN_APP',#{content}
+        FROM user_vouchers v FORCE INDEX (uk_voucher_order)
+        WHERE v.campaign_id=#{campaign.id}
+        AND v.order_id IN <foreach collection="orders" item="o" open="(" separator="," close=")">#{o.id}</foreach>
+    </insert>
     <insert id="writeNotifications">
         INSERT INTO notifications(user_id,order_id,voucher_id,channel,content) VALUES
         <foreach collection="vouchers" item="v" separator=",">

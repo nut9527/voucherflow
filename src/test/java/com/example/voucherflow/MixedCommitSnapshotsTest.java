@@ -30,6 +30,51 @@ class MixedCommitSnapshotsTest {
     }
 
     @Test
+    void measuresTheGapAndFullSpanWithoutTreatingCrossingReadsAsEvidence() {
+        long edgeNs = 100_000;
+        var clock = new ClientClock(0, 0);
+        var reads = List.of(
+                new Read(10_000, 12_000, 1, 0L, null),
+                new Read(20_000, 31_000, 2, null, Set.of()),
+                new Read(70_000, 80_999, 3, null, Set.of()),
+                new Read(81_000, 100_000, 4, null, Set.of()),
+                new Read(100_000, 112_001, 5, null, Set.of()),
+                new Read(113_000, 114_000, 6, null, Set.of()),
+                new Read(120_000, 121_000, 7, 0L, null));
+        var edge = MixedCommitSnapshots.edge(10, edgeNs, clock, List.of(), reads);
+        assertThat(edge.gapUs()).isEqualTo(20);
+        assertThat(edge.spanUs()).isEqualTo(43);
+        var oneSide = MixedCommitSnapshots.edge(10, edgeNs, clock, List.of(), reads.subList(0, 4));
+        assertThat(oneSide.gapUs()).isNull();
+        assertThat(oneSide.spanUs()).isNull();
+        assertThat(oneSide.bounded()).isFalse();
+    }
+
+    @Test
+    void retainsWideEvidenceWithoutInferringAnythingFromUnscannedUsers() {
+        var sent = List.of(receipt(1, 20), receipt(2, 105), receipt(3, 60), receipt(4, 110));
+        var wide = new Range(1, 4);
+        var narrow = new Range(3, 4);
+        var reads = List.of(
+                new Read(30, 32, 1, 1L, null),
+                new Read(35, 40, 2, null, Set.of(2L), wide, Set.of(1L)),
+                new Read(90, 92, 3, null, Set.of(2L), narrow, Set.of(3L)),
+                new Read(93, 101, 4, null, Set.of(), narrow, Set.of(3L, 4L)),
+                new Read(102, 105, 5, null, Set.of(), narrow, Set.of(3L)),
+                new Read(107, 109, 6, null, Set.of(), wide, Set.of(1L, 2L, 3L)),
+                new Read(115, 120, 7, 4L, null));
+        var edge = MixedCommitSnapshots.edge(10, 100, new ClientClock(0, 0), sent, reads, true);
+        assertThat(edge.orderEvidence().consistent()).isTrue();
+        assertThat(edge.reads().get(1).orderRangeWidth()).isEqualTo(4);
+        assertThat(edge.reads().get(2).orderRangeWidth()).isEqualTo(2);
+        // 第 2 人仅在较晚的宽读里出现订单，不能提前归入边界任一侧；第 4 人由窄读排除。
+        assertThat(edge.doneMin()).isEqualTo(2);
+        assertThat(edge.doneMax()).isEqualTo(3);
+        assertThat(edge.gapUs()).isEqualTo(1);
+        assertThat(edge.spanUs()).isEqualTo(1);
+    }
+
+    @Test
     void requiresEvidenceOnBothSidesAndAnIndependentAudit() {
         var first = new Edge(10, 0, 60, 53L, 56L, 4L, 7L, List.of());
         var last = new Edge(50, 0, 300, 296L, 298L, 2L, 4L, List.of());

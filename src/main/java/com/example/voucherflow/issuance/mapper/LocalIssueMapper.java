@@ -17,6 +17,8 @@ public interface LocalIssueMapper {
     int writeSingleVoucher(@Param("campaign") CampaignRow campaign, @Param("orders") List<IssuedOrder> orders,
             @Param("voucher") VoucherRow voucher);
     List<IssuedVoucher> issuedVouchers(@Param("orders") List<IssuedOrder> orders);
+    int writeInboxNotifications(@Param("campaign") CampaignRow campaign, @Param("orders") List<IssuedOrder> orders,
+            @Param("content") String content);
     int writeNotifications(@Param("campaign") CampaignRow campaign, @Param("vouchers") List<IssuedVoucher> vouchers,
             @Param("content") String content);
 

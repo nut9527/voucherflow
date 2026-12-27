@@ -73,7 +73,8 @@ final class IssueStageProbe implements Interceptor, TransactionExecutionListener
             case "LocalIssueMapper.insertSingleVoucher", "LocalIssueMapper.insertVouchers",
                     "LocalIssueMapper.writeVouchers", "LocalIssueMapper.writeSingleVoucher",
                     "LocalIssueMapper.issuedVouchers" -> s.vouchers += nanos;
-            case "LocalIssueMapper.insertNotifications", "LocalIssueMapper.writeNotifications" -> {
+            case "LocalIssueMapper.insertNotifications", "LocalIssueMapper.writeNotifications",
+                    "LocalIssueMapper.writeInboxNotifications" -> {
                 s.notifications += nanos;
                 s.campaign = ((CampaignRow) ((Map<?, ?>) call.getArgs()[1]).get("campaign")).getId();
                 s.issued = (int) result;

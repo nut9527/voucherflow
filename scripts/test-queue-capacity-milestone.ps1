@@ -233,6 +233,14 @@ $conflict.mixedCommitSnapshots = @{verdict='CONFLICT'}
 Assert-Milestone $conflict '主库快照与提交证据冲突'
 $conflict.mixedCommitSnapshots.verdict = 'SHORTFALL'
 Assert-Milestone $conflict '主库快照与提交证据冲突'
+$conflict.mixedCommitSnapshots.verdict = 'INCONCLUSIVE'
+$conflict.jointCommitEvidence = @{verdict='CONFLICT'}
+Assert-Milestone $conflict '主库快照与提交证据冲突'
+$conflict.jointCommitEvidence.verdict = 'SHORTFALL'
+Assert-Milestone $conflict '主库快照与提交证据冲突'
+$conflict.jointCommitEvidence.verdict = 'CONFIRMED'
+$conflict.sustainedInterval.committed = 23999
+Assert-Milestone $conflict '中段实际提交吞吐不足'
 
 $sustained = New-Result 60
 $sustained.hotArrivalCohorts[0].eligibleWithinTwoSeconds = 5699

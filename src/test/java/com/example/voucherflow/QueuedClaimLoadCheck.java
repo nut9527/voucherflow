@@ -2732,8 +2732,14 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 long expectedCommitted = (long) interval.durationSeconds * burstRate;
                                 sustainedThroughputMet = allPlannedIssued && interval.meetsThroughput(expectedCommitted);
                                 report.put("sustainedInterval", interval);
-                                if (snapshots != null) report.put("mixedCommitSnapshots",
-                                                snapshots.report(sentHot, hotCompleted && issued == hotCount, expectedCommitted));
+                                if (snapshots != null) {
+                                        boolean audited = hotCompleted && issued == hotCount;
+                                        var observed = snapshots.report(sentHot, audited, expectedCommitted);
+                                        report.put("mixedCommitSnapshots", observed);
+                                        report.put("jointCommitEvidence", JointCommitEvidence.report(observed, audited,
+                                                        burstStartMs, expectedCommitted, sentHot, byUser, committed, windows,
+                                                        DOCKER_PEERS ? redisReadings : hostReadings, redisReadings));
+                                }
                                 if (snapshots != null && ISSUE_STAGES && UNIT_POOL)
                                         report.put("boundaryStockSources", MixedCommitSnapshots.stockSources(
                                                         jdbc, hot, arrivals, burstStartMs + 10_000, burstEndMs - 10_000));

@@ -129,8 +129,9 @@ function Get-QueueMilestoneFailures {
 
     if ($BurstSeconds -ge 60) {
         $middle = $Result.sustainedInterval
-        if ($Result.mixedCommitSnapshots.verdict -eq 'CONFLICT' -or
-                ($Result.sustainedThroughputMet -and $Result.mixedCommitSnapshots.verdict -eq 'SHORTFALL')) {
+        # 独立证据只能揭示矛盾，不得把未达到原保守门槛的轮次改判为通过。
+        $observations = @($Result.mixedCommitSnapshots.verdict, $Result.jointCommitEvidence.verdict)
+        if ('CONFLICT' -in $observations -or ($Result.sustainedThroughputMet -and 'SHORTFALL' -in $observations)) {
             '持续窗口主库快照与提交证据冲突'
         }
         $duration = $BurstSeconds - 20

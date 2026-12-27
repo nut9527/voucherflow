@@ -18,11 +18,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class LocalIssueWriter {
     private final LocalIssueMapper mapper;
     private final boolean values;
+    private final boolean integrated;
 
     public LocalIssueWriter(LocalIssueMapper mapper,
-            @Value("${voucherflow.messaging.issue-values:false}") boolean values) {
+            @Value("${voucherflow.messaging.issue-values:false}") boolean values,
+            @Value("${voucherflow.messaging.integrated-claim-flow:false}") boolean integrated) {
         this.mapper = mapper;
         this.values = values;
+        this.integrated = integrated;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -71,6 +74,11 @@ public class LocalIssueWriter {
             vouchers = List.of(new IssuedVoucher(voucher.getId(), order.id(), order.userId()));
         } else {
             checkRows(mapper.writeVouchers(campaign, orders), size);
+            if (integrated) {
+                // 多单只需通知关联真实券号，领取决定仍由 issueInbox 返回的订单生成。
+                checkRows(mapper.writeInboxNotifications(campaign, orders, NotificationService.ISSUED_CONTENT), size);
+                return null;
+            }
             vouchers = mapper.issuedVouchers(orders);
             checkRows(vouchers.size(), size);
         }

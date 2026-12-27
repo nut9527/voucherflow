@@ -15,7 +15,16 @@ public interface ClaimInboxWorkerMapper {
 
     List<Long> dueCampaigns(@Param("limit") int limit);
 
-    Optional<CampaignRow> shareDueCampaign(@Param("campaignId") long campaignId);
+    /** 一次锁定读只返回一个活动，集合顺序与待办索引一致。 */
+    final class LockedBatch extends CampaignRow {
+        private final List<Pending> pending = new java.util.ArrayList<>();
+
+        public List<Pending> getPending() {
+            return pending;
+        }
+    }
+
+    Optional<LockedBatch> lockDueBatch(@Param("campaignId") long campaignId, @Param("limit") int limit);
 
     List<Pending> lockDue(@Param("campaignId") long campaignId, @Param("limit") int limit);
 

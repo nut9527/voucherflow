@@ -13,6 +13,7 @@ import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 
@@ -28,7 +29,7 @@ final class MixedCommitSnapshots {
     private static final String WITH_ORDERS = PENDING + " UNION ALL SELECT " + UTC_US + ", user_id, 1 "
             + "FROM fulfillment_orders FORCE INDEX (uk_order_campaign_user) "
             + "WHERE campaign_id=? AND user_id BETWEEN ? AND ?";
-    private final List<ScheduledFuture<Read>> jobs = new ArrayList<>();
+    private final List<ScheduledFuture<Read>> startJobs = new ArrayList<>(), endJobs = new ArrayList<>();
     private final long start, end;
     private final ClientClock clock;
 
@@ -42,11 +43,21 @@ final class MixedCommitSnapshots {
             this(before, after, dbUs, done, pending, null, Set.of());
         }
     }
-    record Reading(long fromUs, long toUs, long dbUs, Long done, Integer pending, Integer orders) {}
+    record Reading(long fromUs, long toUs, long dbUs, Long done, Integer pending, Integer orders, Long orderRangeWidth) {
+        Reading(long fromUs, long toUs, long dbUs, Long done, Integer pending, Integer orders) {
+            this(fromUs, toUs, dbUs, done, pending, orders, null);
+        }
+    }
     record OrderEvidence(long knownDone, long knownNotDone, long originalDoneMin, long originalDoneMax,
             long originalOutstandingMin, long originalOutstandingMax, boolean consistent) {}
     record Edge(long second, long clientEpochUs, long received, Long doneMin, Long doneMax, Long outstandingMin, Long outstandingMax,
-            List<Reading> reads, OrderEvidence orderEvidence) {
+            List<Reading> reads, OrderEvidence orderEvidence, Long gapUs, Long spanUs) {
+        Edge(long second, long clientEpochUs, long received, Long doneMin, Long doneMax, Long outstandingMin,
+                Long outstandingMax, List<Reading> reads, OrderEvidence orderEvidence) {
+            this(second, clientEpochUs, received, doneMin, doneMax, outstandingMin, outstandingMax, reads,
+                    orderEvidence, null, null);
+        }
+
         Edge(long second, long clientEpochUs, long received, Long doneMin, Long doneMax, Long outstandingMin,
                 Long outstandingMax, List<Reading> reads) {
             this(second, clientEpochUs, received, doneMin, doneMax, outstandingMin, outstandingMax, reads, null);
@@ -102,20 +113,35 @@ final class MixedCommitSnapshots {
             long hotStart, int seconds, ClientClock clock, List<Account> users, int rate) {
         var probe = new MixedCommitSnapshots(hotStart, seconds, clock);
         for (long edge : new long[] {probe.start, probe.end}) {
-            // 计划只用于选取最多 300 个邻近用户。判断是否已派发使用实际 sentNanos。
+            var jobs = edge == probe.start ? probe.startJobs : probe.endJobs;
+            // 计划只用于选取范围。是否已派发仍用实际 sentNanos 判断。
             int to = (edge == probe.start ? 10 : seconds - 10) * rate;
-            int from = to - Math.min(300, (rate + 1) / 2);
-            Range range = to > from && to <= users.size()
-                    ? new Range(users.get(from).id(), users.get(to - 1).id()) : null;
-            // 先走覆盖索引统计 DONE。边界附近仅查少量待办，避免反复扫描全部已完成行。
-            for (int ms : new int[] {-120, -45, -22, -10, -5, -2, 0, 3, 8, 32}) {
-                boolean count = ms == -120 || ms == -45 || ms == 3 || ms == 32;
+            int width = Math.min(300, (rate + 1) / 2);
+            Range wide = range(users, to, width);
+            Range narrow = range(users, to, Math.min(120, width));
+            var covered = new AtomicBoolean();
+            // 提前排入同一单线程采样器，定时器晚唤醒时已到期的轻读可连续执行。
+            // 每次只做一条普通读，不自旋、不占用连接等待；完整后读出现即跳过剩余轻读。
+            for (int ms : new int[] {-120, -55, -32, -18, -17, -16, -15, -14, -13, -12, -11, -10,
+                    -9, -8, -7, -6, -5, -4, -3, -2, -1, 0, 6, 12, 32}) {
+                boolean count = ms == -120 || ms == -55 || ms == 12 || ms == 32;
+                boolean near = ms >= -18 && ms <= 0;
+                Range range = count ? null : near ? narrow : wide;
                 long delay = edge + TimeUnit.MILLISECONDS.toNanos(ms) - System.nanoTime();
-                probe.jobs.add(monitor.schedule(() -> read(jdbc, campaign, count, count ? null : range),
-                        delay, TimeUnit.NANOSECONDS));
+                jobs.add(monitor.schedule(() -> {
+                    if (near && covered.get()) return null;
+                    Read sample = read(jdbc, campaign, count, range);
+                    if (!count && sample.before >= edge) covered.set(true);
+                    return sample;
+                }, delay, TimeUnit.NANOSECONDS));
             }
         }
         return probe;
+    }
+
+    private static Range range(List<Account> users, int to, int width) {
+        return width > 0 && to >= width && to <= users.size()
+                ? new Range(users.get(to - width).id(), users.get(to - 1).id()) : null;
     }
 
     private static Read read(JdbcTemplate jdbc, long campaign, boolean count, Range range) {
@@ -138,12 +164,19 @@ final class MixedCommitSnapshots {
     }
 
     Report report(List<Sample> sent, boolean audited, long target) throws Exception {
-        var reads = new ArrayList<Read>();
-        for (var job : jobs) reads.add(job.get());
-        var first = edge(10, start, clock, sent, reads.subList(0, reads.size() / 2), audited);
+        var first = edge(10, start, clock, sent, completed(startJobs), audited);
         var last = edge(10 + TimeUnit.NANOSECONDS.toSeconds(end - start), end, clock, sent,
-                reads.subList(reads.size() / 2, reads.size()), audited);
+                completed(endJobs), audited);
         return compare(first, last, audited, target);
+    }
+
+    private static List<Read> completed(List<ScheduledFuture<Read>> jobs) throws Exception {
+        var reads = new ArrayList<Read>();
+        for (var job : jobs) {
+            var read = job.get();
+            if (read != null) reads.add(read);
+        }
+        return reads;
     }
 
     static Report compare(Edge first, Edge last, boolean audited, long target) {
@@ -168,12 +201,15 @@ final class MixedCommitSnapshots {
         var received = sent.stream().filter(s -> s.valid() && s.receivedNanos() < at).toList();
         var observed = new ArrayList<Reading>();
         Long floor = null, ceiling = null, low = null, high = null;
+        Read prior = null, next = null;
         for (var r : reads) {
             observed.add(new Reading(Math.floorDiv(r.before - at, 1000), Math.ceilDiv(r.after - at, 1000),
-                    r.dbUs, r.done, r.pending == null ? null : r.pending.size(), r.range == null ? null : r.orders.size()));
+                    r.dbUs, r.done, r.pending == null ? null : r.pending.size(), r.range == null ? null : r.orders.size(),
+                    r.range == null ? null : r.range.last - r.range.first + 1));
             if (r.after < at) {
                 if (r.done != null) floor = r.done;
                 else {
+                    prior = r;
                     // 早于读开始就已收到回执且不在待办集中，必然已完成。其余均计入积压上界。
                     long visible = received.stream().filter(s -> s.receivedNanos() < r.before
                             && !r.pending.contains(s.user())).count();
@@ -184,11 +220,16 @@ final class MixedCommitSnapshots {
                 if (r.done != null) {
                     if (ceiling == null) ceiling = r.done;
                 } else if (low == null) {
+                    next = r;
                     low = received.stream().filter(s -> r.pending.contains(s.user())).count();
                 }
             }
         }
-        var original = new Edge(second, clock.epochNanos(at) / 1000, received.size(), floor, ceiling, low, high, observed);
+        // 仅量测完整落在边界两侧的相邻待办读。gap 是两次读之间的空档，span 另包含两次往返。
+        Long gap = prior == null || next == null ? null : Math.ceilDiv(next.before - prior.after, 1000);
+        Long span = prior == null || next == null ? null : Math.ceilDiv(next.after - prior.before, 1000);
+        var original = new Edge(second, clock.epochNanos(at) / 1000, received.size(), floor, ceiling, low, high,
+                observed, null, gap, span);
         if (!audited || !original.bounded() || reads.stream().noneMatch(r -> r.range != null)) return original;
         return tighten(original, at, sent, reads);
     }
@@ -258,6 +299,6 @@ final class MixedCommitSnapshots {
                 original.outstandingMin, original.outstandingMax, consistent);
         return new Edge(original.second, original.clientEpochUs, original.received,
                 consistent ? beforeDone : null, consistent ? atMostDone : null,
-                consistent ? low : null, consistent ? high : null, original.reads, evidence);
+                consistent ? low : null, consistent ? high : null, original.reads, evidence, original.gapUs, original.spanUs);
     }
 }

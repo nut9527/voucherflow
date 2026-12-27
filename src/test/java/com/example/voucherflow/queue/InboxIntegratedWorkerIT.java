@@ -3,6 +3,13 @@ package com.example.voucherflow.queue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import com.example.voucherflow.campaign.CampaignDtos.DraftRequest;
 import com.example.voucherflow.campaign.CampaignService;
@@ -12,6 +19,7 @@ import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.identity.LoginPrincipal;
 import com.example.voucherflow.identity.model.Role;
 import com.example.voucherflow.inventory.StockUnitPool;
+import com.example.voucherflow.issuance.mapper.LocalIssueMapper;
 import com.example.voucherflow.notification.NotificationService;
 import com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper;
 import com.example.voucherflow.support.MySqlIntegrationTest;
@@ -35,6 +43,9 @@ import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.containers.GenericContainer;
 
 @Import(InboxIntegratedWorkerIT.Fixture.class)
@@ -68,11 +79,45 @@ class InboxIntegratedWorkerIT extends MySqlIntegrationTest {
     @Autowired ClaimInboxAdmission admission;
     @Autowired ClaimInboxProcessor processor;
     @Autowired ClaimInboxWorkerMapper inbox;
+    @Autowired TransactionTemplate transactions;
+    @MockitoSpyBean LocalIssueMapper localIssues;
     @Autowired StockUnitPool stock;
     @Autowired ClaimStatusCache cache;
     @Autowired ClaimDecisions decisions;
     @Autowired InboxWakeup wakeup;
     @Autowired @Qualifier("inboxSubscription") RedisMessageListenerContainer subscription;
+
+    @Test
+    void workersShareTheCampaignButSkipLockedPendingRows() {
+        worker.stop();
+        long campaign = publish();
+        for (int i = 0; i < 4; i++) admission.submit(campaign, user());
+        var ordered = jdbc.queryForList("""
+                SELECT user_id FROM claim_inbox WHERE campaign_id=? ORDER BY available_at,claim_id
+                """, Long.class, campaign);
+        var tx = new TransactionTemplate(transactions.getTransactionManager());
+        tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        tx.executeWithoutResult(outer -> {
+            var first = inbox.lockDueBatch(campaign, 2).orElseThrow();
+            assertThat(first.getId()).isEqualTo(campaign);
+            assertThat(first.getPending()).extracting(ClaimInboxWorkerMapper.Pending::userId)
+                    .containsExactlyElementsOf(ordered.subList(0, 2));
+            tx.executeWithoutResult(inner -> {
+                var second = inbox.lockDueBatch(campaign, 32).orElseThrow();
+                assertThat(second.getPending()).extracting(ClaimInboxWorkerMapper.Pending::userId)
+                        .containsExactlyElementsOf(ordered.subList(2, 4));
+            });
+            assertThatThrownBy(() -> tx.execute(inner -> jdbc.queryForObject(
+                    "SELECT id FROM campaigns WHERE id=? FOR UPDATE NOWAIT", Long.class, campaign)))
+                    .isInstanceOf(DataAccessException.class).hasStackTraceContaining("NOWAIT");
+        });
+        inbox.pauseCampaign(campaign);
+        assertThat(processor.process(campaign, 32)).isZero();
+        jdbc.update("UPDATE claim_inbox_pauses SET retry_at=UTC_TIMESTAMP(3) WHERE campaign_id=?", campaign);
+        assertThat(processor.process(campaign, 32)).isEqualTo(4);
+        assertThat(issuedOwners(campaign)).containsExactlyInAnyOrderElementsOf(ordered);
+    }
 
     @Test
     void fullBatchThenLostHintsStockRefillAndLastUnitSettleExactlyOnce() throws Exception {
@@ -168,13 +213,37 @@ class InboxIntegratedWorkerIT extends MySqlIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM notifications WHERE user_id IN (?,?,?)",
                 Integer.class, first, middle, last)).isZero();
 
+        clearInvocations(localIssues);
         assertThat(processor.process(campaign, 1)).isOne();
         assertThat(issuedOwners(campaign)).hasSize(1);
         assertThat(processor.process(campaign, 32)).isEqualTo(2);
         assertThat(processor.process(campaign, 32)).isZero();
+        verify(localIssues).writeNotifications(any(), anyList(), eq(NotificationService.ISSUED_CONTENT));
+        verify(localIssues).writeInboxNotifications(any(), anyList(), eq(NotificationService.ISSUED_CONTENT));
+        verify(localIssues, never()).issuedVouchers(anyList());
         assertThat(issuedOwners(campaign)).containsExactlyInAnyOrder(first, middle, last);
         assertThat(count("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=1", campaign))
                 .isZero();
+    }
+
+    @Test
+    void incompleteNotificationCountAbortsAllIssuesBeforeSlotRelease() {
+        worker.stop();
+        long campaign = publish();
+        admission.submit(campaign, user());
+        admission.submit(campaign, user());
+        doReturn(1).when(localIssues).writeInboxNotifications(any(), anyList(), any());
+        assertThatThrownBy(() -> processor.process(campaign, 32))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Expected 2 local issue rows, got 1");
+        verify(localIssues, never()).issuedVouchers(anyList());
+        assertThat(count("SELECT COUNT(*) FROM claim_inbox WHERE campaign_id=? AND status='PENDING'", campaign))
+                .isEqualTo(2);
+        assertThat(count("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=1", campaign))
+                .isEqualTo(2);
+        for (String table : List.of("claim_results", "fulfillment_orders", "stock_ledger", "user_vouchers")) {
+            assertThat(count("SELECT COUNT(*) FROM " + table + " WHERE campaign_id=?", campaign)).as(table).isZero();
+        }
     }
 
     private List<Long> issuedOwners(long campaign) {

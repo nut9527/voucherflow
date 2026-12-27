@@ -170,9 +170,13 @@ final class ClaimInboxProcessor {
     }
 
     private Outcome issue(long campaignId, int limit) {
-        var row = publisher == null ? campaigns.shareById(campaignId) : inbox.shareDueCampaign(campaignId);
-        if (publisher != null && row.isEmpty()) return IDLE;
-        var campaign = requireInboxRoute(row.orElseThrow());
+        if (publisher != null) {
+            var locked = inbox.lockDueBatch(campaignId, limit);
+            if (locked.isEmpty()) return IDLE;
+            var batch = locked.get();
+            return issueLocked(requireInboxRoute(batch), batch.getPending());
+        }
+        var campaign = requireInboxRoute(campaigns.shareById(campaignId).orElseThrow());
         var batch = inbox.lockDue(campaignId, limit);
         if (batch.isEmpty()) return IDLE;
         return issueLocked(campaign, batch);
