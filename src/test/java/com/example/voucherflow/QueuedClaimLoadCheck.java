@@ -3563,10 +3563,11 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                                                         "bench-" + k));
                                                 } else {
                                                         var path = exchange.getRequestURI().getPath();
-                                                        result = remote.get(path.substring(path.lastIndexOf('/') + 1));
+                                                        var requestNo = path.substring(path.lastIndexOf('/') + 1);
+                                                        result = remote.get(requestNo);
                                                         if (result == null)
                                                                 result = new SupplierProtocol.Result(
-                                                                                null, null, null, "NOT_FOUND", null,
+                                                                                requestNo, null, null, "NOT_FOUND", null,
                                                                                 null);
                                                 }
                                                 byte[] data = json.writeValueAsBytes(result);

@@ -1,0 +1,393 @@
+{
+  "project": "VoucherFlow",
+  "measured": "2026-12-27",
+  "scope": "Correct detection and safe resolution of supplier settlement discrepancies. Local Docker experiment, not an estimate of production error frequency or scan throughput.",
+  "source": {
+    "baseCommit": "bf457d3",
+    "note": "Baseline from the uncommitted worktree before supplier changes, including pending Broker duplicate-request coalescing. Before ran the original scanner and HTTP client using only a copy of the comparison test. After ran the new statement and repair flow. Data below omit identities and voucher references.",
+    "files": [
+      {
+        "afterSha256": "2537CD54A90C3714EC3A3C53061C45DB2A323D674EDABCABF862FF4F051D4CB0",
+        "path": "src/main/java/com/example/voucherflow/fulfillment/supplier/HttpSupplierClient.java",
+        "beforeSha256": "059B3A328E1F5661B74399868769659685BF5154E96B6F6554255AEF2702A632"
+      },
+      {
+        "afterSha256": "2B84DA0E9CF748806B0B6220765362239CE37D52DD3CFC1E644ED07B48D1A5D2",
+        "path": "src/main/java/com/example/voucherflow/reconciliation/ReconciliationProperties.java",
+        "beforeSha256": "997E4EF51B3C72988AAF77E7B2DAC5C864311DD6A115AA8B7C0BDD4CD708C40C"
+      },
+      {
+        "afterSha256": "3AB1D3C160D0EC5F27F6D58C9FB6D2BDD5B5F19B29C8E578DBF303F288C637D7",
+        "path": "src/main/java/com/example/voucherflow/reconciliation/ReconciliationStore.java",
+        "beforeSha256": "166FCCDF978754C8CFAE1247040D7DB3F8BC640B1474EF2C96E68EA8AF4E826F"
+      },
+      {
+        "afterSha256": "842697F56C72BC424E2F89C053C82610390BF862FEC79D1EA63D26C579A0A7AC",
+        "path": "src/main/java/com/example/voucherflow/reconciliation/RepairService.java",
+        "beforeSha256": "FD2D1E5874F39B71C9D508B366BB9E30CE8690CC8DD68AC147ED0054C32673CD"
+      },
+      {
+        "afterSha256": "FA65468EAEB02E38AFFD1E7D04CDB27C196AE3A9F8D2615A2C61A64EB9BABAAA",
+        "path": "src/test/java/com/example/voucherflow/MigrationIT.java",
+        "beforeSha256": "429474BA846EA6AE402861AB96B1E26F0E52C77A83C804E3FEC016A7607DBCD5"
+      },
+      {
+        "afterSha256": "04CA28C5E4C6E82AA9646AC08231C56E8FF661AA65CEEC3CB6E727EC682C5DDE",
+        "path": "src/test/java/com/example/voucherflow/QueuedClaimLoadCheck.java",
+        "beforeSha256": "F23DEA34089F8CD31462CA859CA52AC287C05117FD5A7007968CD96436ED8359"
+      },
+      {
+        "afterSha256": "5D389BC4D2A88644B4A99C939FE4A4301CDA88E88504C6EE2D76C78A13EBE2B4",
+        "path": "src/test/java/com/example/voucherflow/SupplierHttpClientTest.java",
+        "beforeSha256": "DF2C3AAF75949FC5EDC37B5A9E2CD690E36A5FC0B7C7BA94FBAFED1A45B7CCAB"
+      },
+      {
+        "afterSha256": "A72C120F9A6B642C7AFEB99EFC792D602A70BBD908F8065A12D8903510189481",
+        "path": "src/test/java/com/example/voucherflow/fulfillment/supplier/HttpSupplierClientLifecycleTest.java",
+        "beforeSha256": "BD464B809A8FE2A95CABA0B9E57F07A260D37FFBFB6AB6D8FA2AFDB54D96B510"
+      },
+      {
+        "afterSha256": "6295042BBFF6463DDBF8A7966062179D86BBE19AB69D80707AA14A7DE2EF505B",
+        "path": "src/test/java/com/example/voucherflow/queue/StoredDataUpgradeCheck.java",
+        "beforeSha256": "A9B02FF4026BB4052549ABF970AA5A28F44BE57EAFC84FB123B6CD9C1B410AB2"
+      },
+      {
+        "afterSha256": "50FD45D86FEE161764CA90ADB1F654F1F9E62AA48C2937C3F6C19E88C4226770",
+        "path": "supplier-simulator/src/main/java/com/example/vfsupplier/Protocol.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "CC9F1393B54BE99CAE46300B0DB63020257CEDEDC5AAFEE23D6F9C3B1F007118",
+        "path": "supplier-simulator/src/main/java/com/example/vfsupplier/SupplierController.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "7A17CE35C9406E82BE98D79C4DC29DD6A53C98F4D4E1634F96DF77CDFEFF2464",
+        "path": "supplier-simulator/src/main/java/com/example/vfsupplier/SupplierDtos.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "98ADA9DCE02A5036DB35D2292AF5A935F0B3AD98F1977427C3AD41C1EAD93D9D",
+        "path": "supplier-simulator/src/test/java/com/example/vfsupplier/SupplierContractIT.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "24D9000C62531935AB55399A5A7E4B5CEAA32108D631C2614A236AA9DD855888",
+        "path": "src/main/java/com/example/voucherflow/fulfillment/supplier/SupplierStatementPage.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "6A2BB7755D55B278190B38DA6DA86895718AE5CDCC1CEEDC9A5B762389524480",
+        "path": "src/main/java/com/example/voucherflow/reconciliation/SupplierStatementController.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "5B6430EC35A925CA3EC6542F5DA5650C4249EB78F250D668B2A44993A8500DF4",
+        "path": "src/main/java/com/example/voucherflow/reconciliation/SupplierStatementService.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "678486984836932F9B130612020495B50E0685C62D8D85BDA161DD00A32ACC02",
+        "path": "src/main/java/com/example/voucherflow/reconciliation/SupplierStatementStore.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "E34259E3A4E988C75518973C8154DEE4B170208C7949B64F1A7B737B50CC8888",
+        "path": "src/main/resources/db/migration/V23__supplier_statements.sql",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "DA0918518BDCABBAE4780F72796C39A9BA4CAD0C6A1C8224B05B8E41536FF380",
+        "path": "src/test/java/com/example/voucherflow/fulfillment/supplier/SupplierStatementPageTest.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "35A12F6474DCE1417CC957EEB1C67616917EF0DF56FB98B2AC26FC07F347B5B8",
+        "path": "src/test/java/com/example/voucherflow/reconciliation/SupplierStatementCheck.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "1C9208A2BE3F2A312720BB5B29BCCF1B7677F8B532E23B2592A06AC563F2FF6C",
+        "path": "src/test/java/com/example/voucherflow/reconciliation/SupplierStatementRestartCheck.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "43FD891B7480238576C68A66C54EE73E6A7B0228D448822FC9F2DF7B7C180FE2",
+        "path": "src/test/java/com/example/voucherflow/reconciliation/SupplierStatementSafetyIT.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "31BA581600F0662BC6C876A72A65E79361C882E34A27D0F40307B02768E6BAE6",
+        "path": "supplier-simulator/src/main/java/com/example/vfsupplier/SupplierStatementService.java",
+        "beforeSha256": null
+      },
+      {
+        "afterSha256": "1F456FF58FD58D98CF3D76C65D53D84458118FFEE080E6352DECDA1B9F41EEE1",
+        "path": "supplier-simulator/src/main/resources/db/migration/V2__supplier_statements.sql",
+        "beforeSha256": null
+      }
+    ]
+  },
+  "runtime": {
+    "java": "21.0.12",
+    "mysql": "8.4",
+    "separateSupplierAndPlatformRestart": "MySQL 8.4.8 containers with separate supplier process, actual HTTP and two successive Spring application contexts",
+    "schema": {
+      "platform": [
+        22,
+        23
+      ],
+      "simulator": [
+        1,
+        2
+      ]
+    }
+  },
+  "method": {
+    "fixture": "SupplierStatementCheck writes labels.json before scanning. Same 16-case design on each run with independent UUIDs. Real MySQL, platform services, callbacks and an HTTP fixture controlling remote evidence. 14 local orders, 14 distinct supplier requests and 16 statement lines. Each abnormal class contains two requests. Four controls have consistent issued or rejected states.",
+    "baseline": "ReconciliationWorker.process does a one-way scan from the campaign. AWAITING_CONFIRMATION counts as a warning, not an exact LOCAL_ONLY result. REMOTE_SUCCESS_LOCAL_OPEN counts as LATE_SUCCESS. TERMINAL_CONFLICT for a different voucher is a misclassification.",
+    "after": "Admin statement import with three rows per page. The second page fails once, then a new session reuses the same batch. Grace set to zero for comparison. Separate tests exercise the grace period. One alert per request counted after replay.",
+    "wrongNumber": "One QUERY for A receives NOT_FOUND for B. Stop before any next action. ISSUE means a resubmission was scheduled, not executed.",
+    "metrics": "anyAlerts counts affected requests with an alert. exactLabels counts affected requests with the correct class, normalized as above. normalFalsePositives counts alerts on the four healthy controls. A class false positive can also be a different anomaly given the wrong label."
+  },
+  "before": {
+    "baseline": true,
+    "localOrders": 14,
+    "statementRows": 16,
+    "remoteRequests": 14,
+    "lookupsDuringScan": 14,
+    "byLabel": {
+      "LOCAL_ONLY": {
+        "samples": 2,
+        "exact": 0,
+        "observations": [
+          "AWAITING_CONFIRMATION",
+          "AWAITING_CONFIRMATION"
+        ]
+      },
+      "REMOTE_ONLY": {
+        "samples": 2,
+        "exact": 0,
+        "observations": [
+          "NONE",
+          "NONE"
+        ]
+      },
+      "DUPLICATE": {
+        "samples": 2,
+        "exact": 0,
+        "observations": [
+          "NONE",
+          "NONE"
+        ]
+      },
+      "TERMINAL_CONFLICT": {
+        "samples": 2,
+        "exact": 2,
+        "observations": [
+          "TERMINAL_CONFLICT",
+          "TERMINAL_CONFLICT"
+        ]
+      },
+      "VOUCHER_MISMATCH": {
+        "samples": 2,
+        "exact": 0,
+        "observations": [
+          "TERMINAL_CONFLICT",
+          "TERMINAL_CONFLICT"
+        ]
+      },
+      "LATE_SUCCESS": {
+        "samples": 2,
+        "exact": 2,
+        "observations": [
+          "REMOTE_SUCCESS_LOCAL_OPEN",
+          "REMOTE_SUCCESS_LOCAL_OPEN"
+        ]
+      },
+      "NORMAL": {
+        "samples": 4,
+        "exact": 0,
+        "observations": [
+          "NONE",
+          "NONE",
+          "NONE",
+          "NONE"
+        ]
+      }
+    },
+    "anomalies": 12,
+    "anyAlerts": 8,
+    "exactLabels": 4,
+    "missedAlerts": 4,
+    "normalFalsePositives": 0,
+    "newVouchers": 0,
+    "newReleases": 0,
+    "reservedAfterScan": 4,
+    "repairCommands": 0,
+    "wrongNotFound": {
+      "nextAction": "ISSUE",
+      "status": "UNKNOWN",
+      "outcome": "NOT_FOUND",
+      "recorded": 1,
+      "released": 0
+    },
+    "issueCalls": 0
+  },
+  "after": {
+    "baseline": false,
+    "localOrders": 14,
+    "statementRows": 16,
+    "remoteRequests": 14,
+    "resumedAfterLine": 3,
+    "importedPages": 6,
+    "changedFindingsAfterReplay": 0,
+    "lookupsDuringScan": 12,
+    "byLabel": {
+      "LOCAL_ONLY": {
+        "samples": 2,
+        "exact": 2,
+        "observations": [
+          "LOCAL_ONLY",
+          "LOCAL_ONLY"
+        ]
+      },
+      "REMOTE_ONLY": {
+        "samples": 2,
+        "exact": 2,
+        "observations": [
+          "REMOTE_ONLY",
+          "REMOTE_ONLY"
+        ]
+      },
+      "DUPLICATE": {
+        "samples": 2,
+        "exact": 2,
+        "observations": [
+          "DUPLICATE",
+          "DUPLICATE"
+        ]
+      },
+      "TERMINAL_CONFLICT": {
+        "samples": 2,
+        "exact": 2,
+        "observations": [
+          "TERMINAL_CONFLICT",
+          "TERMINAL_CONFLICT"
+        ]
+      },
+      "VOUCHER_MISMATCH": {
+        "samples": 2,
+        "exact": 2,
+        "observations": [
+          "VOUCHER_MISMATCH",
+          "VOUCHER_MISMATCH"
+        ]
+      },
+      "LATE_SUCCESS": {
+        "samples": 2,
+        "exact": 2,
+        "observations": [
+          "LATE_SUCCESS",
+          "LATE_SUCCESS"
+        ]
+      },
+      "NORMAL": {
+        "samples": 4,
+        "exact": 0,
+        "observations": [
+          "NONE",
+          "NONE",
+          "NONE",
+          "NONE"
+        ]
+      }
+    },
+    "anomalies": 12,
+    "anyAlerts": 12,
+    "exactLabels": 12,
+    "missedAlerts": 0,
+    "normalFalsePositives": 0,
+    "newVouchers": 0,
+    "newReleases": 0,
+    "reservedAfterScan": 4,
+    "repairCommands": 0,
+    "wrongNotFound": {
+      "nextAction": "QUERY",
+      "status": "UNKNOWN",
+      "outcome": "TECHNICAL_FAILURE",
+      "recorded": 0,
+      "released": 0
+    },
+    "issueCalls": 0
+  },
+  "restart": {
+    "remoteRows": 2,
+    "resumeAfterLine": 1,
+    "concurrentAdvances": 2,
+    "remoteOnly": 2,
+    "repairable": 0,
+    "platformVouchers": 0
+  },
+  "safety": [
+    "Invalid checksum blocks publishing. Non-admin access fails.",
+    "A signed success callback applied during lookup suppresses a stale discrepancy.",
+    "A pending success callback blocks the release preview and execution.",
+    "An unrelated NOT_FOUND is isolated for manual review.",
+    "ACCEPTED becoming SUCCEEDED during grace is identified without authorizing repair.",
+    "Repeated repair command returns the same receipt with one voucher and one confirmation.",
+    "Changed voucher after preview blocks the command and preserves the reservation."
+  ],
+  "upgrade": "StoredDataUpgradeCheck verified migration from V17 through V23, the V17 pre-write restore drill and recovery of stored claims.",
+  "quality": {
+    "platformSpotlessFilesRequiringChanges": {
+      "before": 264,
+      "after": 264
+    },
+    "simulatorSpotlessFilesRequiringChanges": 0,
+    "fullVerify": false
+  },
+  "tests": {
+    "cases": 114,
+    "byClass": {
+      "ProtocolTest": 2,
+      "SupplierContractIT": 7,
+      "HttpSupplierClientLifecycleTest": 3,
+      "SupplierStatementPageTest": 3,
+      "ReconciliationRulesTest": 7,
+      "ReconciliationWorkerTest": 4,
+      "SupplierAdmissionTest": 3,
+      "SupplierAvailabilityTest": 3,
+      "SupplierCallbackControllerTest": 3,
+      "SupplierHttpClientTest": 4,
+      "SupplierProtocolTest": 3,
+      "ReconciliationBatchReadIT": 4,
+      "ReconciliationContentionIT": 2,
+      "SupplierCapacityIT": 5,
+      "SupplierWorkflowIT": 32,
+      "MigrationIT": 7,
+      "MigrationUpgradeIT": 1,
+      "SupplierStatementSafetyIT": 7,
+      "SupplierStatementCheck": 1,
+      "SupplierStatementRestartCheck": 1,
+      "ReconciliationIT": 10,
+      "StoredDataUpgradeCheck": 1,
+      "SupplierBacklogCheck": 1
+    },
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "backlog": {
+    "DIRECT": {
+      "confirmed": 22,
+      "released": 2,
+      "freshIssued": 20
+    },
+    "QUEUED": {
+      "confirmed": 22,
+      "released": 2,
+      "freshIssued": 20
+    }
+  }
+}

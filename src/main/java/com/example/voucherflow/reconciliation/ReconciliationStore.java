@@ -4,6 +4,7 @@ import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.fulfillment.FulfillmentFinalizer.SupplierTerminal;
 import com.example.voucherflow.fulfillment.FulfillmentProperties;
+import com.example.voucherflow.fulfillment.ReceiptEvidence;
 import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 import com.example.voucherflow.reconciliation.DifferenceClassifier.Observation;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.DiffDetail;
@@ -462,6 +463,24 @@ public class ReconciliationStore {
                 r.getString("evidence"),
                 instant(r, "created_at"),
                 instant(r, "resolved_at"));
+    }
+
+    // 账单差异仅接受与冻结证据一致的最新查单。版本、终态或券变更后须重新对账。
+    boolean matchesStatement(DiffDetail diff, long revision, ReceiptEvidence fresh) {
+        var evidence = json.readTree(diff.evidence());
+        if (!evidence.has("batchId")) return true;
+        boolean matches = fresh != null && revision == diff.observedRevision()
+                && Long.valueOf(diff.supplierVersion()).equals(fresh.resultVersion())
+                && fresh.status().equals(evidence.path("supplierStatus").asString())
+                && (fresh.voucherRef() == null || SupplierProtocol.fingerprint(fresh.voucherRef())
+                        .equals(evidence.path("voucherFingerprint").asString()));
+        if (!matches) return false;
+        // 回调可能已经存证但尚未应用。执行时订单行已加锁，外键约束会阻止新回执越过该锁。
+        return !jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM supplier_receipts WHERE order_id=?
+                    AND (apply_state='CONFLICT' OR (apply_state IN ('PENDING','HELD_FOR_COMMAND') AND status IN ('SUCCEEDED','REJECTED')
+                        AND (status<>? OR result_version<>? OR NOT (BINARY voucher_ref <=> BINARY ?)))))
+                """, Boolean.class, Long.parseLong(diff.orderId()), fresh.status(), fresh.resultVersion(), fresh.voucherRef());
     }
 
     public Optional<Command> command(String id) {

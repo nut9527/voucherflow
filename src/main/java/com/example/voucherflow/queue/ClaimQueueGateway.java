@@ -3,11 +3,18 @@ package com.example.voucherflow.queue;
 import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
@@ -44,8 +51,28 @@ public class ClaimQueueGateway {
     private final Timer brokerAckTime;
     private final Timer confirmTime;
     private final Counter accepted;
-    private record Attempt(UUID token, long until) {}
+
+    private static final class Attempt {
+        final ClaimCommand owner;
+        final long until;
+        final Semaphore followers;
+        final CompletableFuture<Submission> confirmed = new CompletableFuture<>();
+
+        Attempt(ClaimCommand owner, long until, int limit) {
+            this.owner = owner;
+            this.until = until;
+            this.followers = new Semaphore(limit);
+        }
+    }
+
     private final ConcurrentHashMap<UUID, Attempt> sending = new ConcurrentHashMap<>();
+    private final int waitMillis;
+    private final int perClaim;
+    private final int total;
+    private final Semaphore waitSlots;
+    private final Counter shared;
+    private final Counter timedOut;
+    private final Counter limited;
 
     public ClaimQueueGateway(
             ObjectProvider<RocketMqRuntime> broker,
@@ -55,7 +82,30 @@ public class ClaimQueueGateway {
             ClaimPollDelay pollDelay,
             Clock clock,
             MeterRegistry metrics,
-            @Value("${voucherflow.messaging.result-wait-enabled:false}") boolean resultWaitEnabled) {
+            boolean resultWaitEnabled) {
+        this(broker, admissions, budget, tickets, pollDelay, clock, metrics, resultWaitEnabled, 200, 16, 64);
+    }
+
+    @Autowired
+    public ClaimQueueGateway(
+            ObjectProvider<RocketMqRuntime> broker,
+            BrokerClaimAdmissions admissions,
+            ClaimQueueBudget budget,
+            ClaimTickets tickets,
+            ClaimPollDelay pollDelay,
+            Clock clock,
+            MeterRegistry metrics,
+            @Value("${voucherflow.messaging.result-wait-enabled:false}") boolean resultWaitEnabled,
+            @Value("${voucherflow.messaging.broker-share-wait-ms:200}") int waitMillis,
+            @Value("${voucherflow.messaging.broker-share-per-claim:16}") int perClaim,
+            @Value("${voucherflow.messaging.broker-share-total:64}") int total) {
+        if (waitMillis < 0 || waitMillis > 1000 || perClaim < 1 || perClaim > 64 || total < 1 || total > 1024) {
+            throw new IllegalArgumentException("Broker sharing requires 0..1000 ms, 1..64 per claim and 1..1024 total");
+        }
+        this.waitMillis = waitMillis;
+        this.perClaim = perClaim;
+        this.total = total;
+        this.waitSlots = new Semaphore(total);
         this.broker = broker;
         this.admissions = admissions;
         this.budget = budget;
@@ -67,6 +117,11 @@ public class ClaimQueueGateway {
         brokerAckTime = metrics.timer("vf.claim.queue.broker.ack.time");
         confirmTime = metrics.timer("vf.claim.queue.confirm.time");
         accepted = metrics.counter("vf.claim.queue.accepted");
+        shared = metrics.counter("vf.claim.queue.share.success");
+        timedOut = metrics.counter("vf.claim.queue.share.timeout");
+        limited = metrics.counter("vf.claim.queue.share.limited");
+        metrics.gauge("vf.claim.queue.share.waiters", this, ClaimQueueGateway::activeWaiters);
+        metrics.gauge("vf.claim.queue.share.inflight", this, ClaimQueueGateway::inFlight);
     }
 
     public Submission submit(long campaignId, long userId, int engineVersion) {
@@ -83,6 +138,74 @@ public class ClaimQueueGateway {
             return previous(campaignId, userId).orElseThrow(() -> new BusinessException(ErrorCode.SYSTEM_BUSY));
         }
         UUID id = command.claimId();
+        // 只有本轮发起者操作 Redis 预约和主库清单。不同进程仍由清单租约仲裁。
+        long now = clock.millis();
+        var active = sending.get(id);
+        if (active != null && active.until > now) return awaitReceipt(active, command);
+        var mine = new Attempt(command, now + admissions.leaseMillis(), perClaim);
+        var current = sending.compute(id, (key, old) -> old == null || old.until <= now ? mine : old);
+        if (current != mine) return awaitReceipt(current, command);
+        try {
+            var submission = submitOnce(sender, command, id);
+            mine.confirmed.complete(submission);
+            return submission;
+        } catch (RuntimeException | Error failure) {
+            mine.confirmed.completeExceptionally(failure);
+            throw failure;
+        } finally {
+            // 旧发送的迟到结果不能移除或唤醒接管者的等待队列。
+            sending.remove(id, mine);
+        }
+    }
+
+    private Submission awaitReceipt(Attempt current, ClaimCommand command) {
+        var owner = current.owner;
+        if (owner.campaignId() != command.campaignId() || owner.userId() != command.userId()
+                || !owner.engineVersion().equals(command.engineVersion())) {
+            throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
+        }
+        long remaining = Math.min(waitMillis, current.until - clock.millis());
+        if (remaining <= 0 || !current.followers.tryAcquire()) {
+            limited.increment();
+            throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
+        }
+        try {
+            if (!waitSlots.tryAcquire()) {
+                limited.increment();
+                throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
+            }
+            try {
+                // 只限制当前调用的等待时间，不能取消其他调用共享的结果或原发送。
+                var result = current.confirmed.get(remaining, TimeUnit.MILLISECONDS);
+                shared.increment();
+                return result;
+            } catch (TimeoutException timeout) {
+                timedOut.increment();
+                throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
+            } catch (ExecutionException | CancellationException failed) {
+                throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
+            } finally {
+                waitSlots.release();
+            }
+        } finally {
+            current.followers.release();
+        }
+    }
+
+    int activeWaiters() {
+        return total - waitSlots.availablePermits();
+    }
+
+    int inFlight() {
+        return sending.size();
+    }
+
+    private Submission submitOnce(RocketMqRuntime sender, ClaimCommand command, UUID id) {
+        long campaignId = command.campaignId();
+        long userId = command.userId();
         ClaimIngressTiming.mark(ClaimIngressTiming.Stage.RESERVE_START);
         Optional<String> reservation;
         try {
@@ -98,7 +221,7 @@ public class ClaimQueueGateway {
         if (reservation.isPresent()) {
             boolean trace = ingressLog.isDebugEnabled();
             long reservedAt = trace ? clock.millis() : 0;
-            var action = dispatch(sender, command);
+            var action = sendOnce(sender, command, id, UUID.randomUUID());
             long confirmedAt = trace ? clock.millis() : 0;
             try {
                 if (action == BrokerClaimAdmissions.Action.DECIDED) {
@@ -118,20 +241,6 @@ public class ClaimQueueGateway {
             }
         }
         return receipt(id, userId, retryAfter);
-    }
-
-    private BrokerClaimAdmissions.Action dispatch(RocketMqRuntime sender, ClaimCommand command) {
-        UUID id = command.claimId();
-        // 只合并本进程正在发送的同号请求。跨实例、进程重启和之前的确认仍由主库裁决。
-        long now = clock.millis();
-        var attempt = new Attempt(UUID.randomUUID(), now + admissions.leaseMillis());
-        if (sending.compute(id, (key, current) -> current == null || current.until() <= now ? attempt : current)
-                != attempt) throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
-        try {
-            return sendOnce(sender, command, id, attempt.token());
-        } finally {
-            sending.remove(id, attempt);
-        }
     }
 
     private BrokerClaimAdmissions.Action sendOnce(RocketMqRuntime sender, ClaimCommand command, UUID id, UUID token) {

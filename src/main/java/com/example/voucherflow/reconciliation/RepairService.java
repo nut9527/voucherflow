@@ -66,7 +66,9 @@ public class RepairService {
             boolean consistent = local.inspect(before.campaignId()).consistent();
             after = store.order(before.id());
             var result = classifier.classify(before, remote, after, consistent);
-            if (result != null) allowed = result.operations();
+            if (result != null && store.matchesStatement(diff, after.revision(), evidence)) {
+                allowed = result.operations();
+            }
         }
         if (diff.state().equals("RESOLVED") || diff.state().equals("REVIEW_ONLY"))
             allowed = List.of();
@@ -119,7 +121,8 @@ public class RepairService {
                         if (existing.isPresent()) return existing.get();
                         if (order.revision() != request.expectedRevision())
                             throw new BusinessException(ErrorCode.REVISION_CONFLICT);
-                        if (locked.state().equals("REVIEW_ONLY")
+                        if (!store.matchesStatement(locked, order.revision(), fresh)
+                                || locked.state().equals("REVIEW_ONLY")
                                 || locked.state().equals("RESOLVED"))
                             throw new BusinessException(ErrorCode.REPAIR_NOT_ALLOWED);
                         // 命令、业务变更和回执共用事务，重复请求可返回首次执行结果。

@@ -38,6 +38,38 @@
 
 请求指纹依次编码 `productCode` 和 `subjectRef`：每项先写四字节大端 UTF-8 字节长度，再写 UTF-8 内容，最终取 SHA-256 小写十六进制。`课程` 和 `user:1` 的指纹为 `c67cfc039fefc1f573be4f0f875a2da522bbfd0c2f6f66f133c3d5112076b62f`。
 
+所有结果必须带回本次原请求号。`NOT_FOUND` 允许商品和主体为空，返回非空值时必须匹配。缺号、错号或业务字段不符按技术失败处理，保留预留并继续查单。
+
+## 双向对账单
+
+平台使用 V23，模拟器使用 V2。启动时配置当前供应商和合同，开启供应商接入。平台按已保存的供应商和合同匹配原请求号，不跨合同对账。模拟器实例代表单个供应商及合同。两端各自以请求或订单创建时间划定 UTC 账期 `[fromMs, untilMs)`，最长 31 天，结束时间不得晚于当前时间。
+
+### 供应商导出
+
+`GET /supplier/statements/{batchId}?fromMs=...&untilMs=...&afterLine=0&limit=100` 沿用业务接口 Bearer 认证。批次号是 UUID。首次读取按原请求号排序，一次性冻结请求与凭证。后续按行号升序取快照，不受后续状态推进影响。同一批次更改账期返回 409。
+
+返回 `batchId`、`fromMs`、`untilMs`、`totalRows`、`checksum`、`rows`。每行含从 1 开始的连续 `lineNo` 和前述结果字段，状态为 `ACCEPTED`、`SUCCEEDED` 或 `REJECTED`。同一个请求号可对应多行。下一页的 `afterLine` 等于最后已提交的行号，`limit` 取 1–100。平台核对页标识、总数、行序、字段和整批摘要。
+
+`fingerprint` 对每个字段依次写入 4 字节大端有符号长度和 UTF-8 内容。空值长度为 -1，空串为 0，整数按十进制字符串编码。计算 SHA-256 并输出小写十六进制。首值为 `fingerprint(batchId, fromMs, untilMs)`，逐行更新为 `fingerprint(上次摘要, lineNo, requestNo, productCode, subjectRef, status, resultVersion, voucherRef)`。空账单使用首值。摘要用于完整性核对，接口仍需鉴权。
+
+### 平台操作
+
+以下路径以 `/api/admin/reconciliation/statements` 为前缀，需要管理员会话，写请求沿用 CSRF 校验。
+
+| 操作 | 行为 |
+| --- | --- |
+| `POST` 根路径 | JSON 提交 `batchId`、`fromMs`、`untilMs`。固化本地订单、版本和凭证。原参数重试返回原批次，修改账期或合同返回 409 |
+| `GET /{batchId}` | 查看状态、本地笔数、远端行数、已提交行号、摘要、最早复查时间、已核对数和差异数 |
+| `POST /{batchId}/advance` | 无请求体。每次推进一个导入页或一批比对。重复调用到 `COMPLETED`，调用方无需保存游标 |
+| `GET /{batchId}/diffs?afterId=0&size=20` | 按差异 ID 分页。返回原请求号、分类、冻结行号与份数等证据，以及可选的 `repairDiffId` |
+
+- `IMPORTING` 按页提交原始明细、匹配集合、摘要和进度。供应商页面不可用或页格式不合法时返回 503，重试同批次。跨页元数据漂移或最终摘要不符时进入 `INVALID`，不派发差异。核实来源后改用新批次。
+- `WAITING` 等到 `checkAfter` 再推进。默认宽限期 300,000 ms，配置项 `voucherflow.reconciliation.statement-grace-ms` 支持 0–86,400,000。默认页长 100，`voucherflow.reconciliation.statement-page-size` 支持 1–100。
+- `CHECKING` 按两侧原号的并集检查。疑点和未决结果每次最多额外查 3 单，查单后再读取本地当前值。已追平的跨期订单和已生效回调不派发差异。单笔无法查证记为 `UNVERIFIED` 并转人工。导入和查单均不直接发券、释放预留或触发重发。
+- `COMPLETED` 重放不重采样。需查看之后的变动时，创建新批次。相同批次、相同原号只产生一条差异，重复明细仍按原行号留存。
+
+仅当本地订单仍未决且版本未变、账单终态与补查一致时，才提供 `repairDiffId`。用它访问现有[修复预览和幂等命令](operations.md#对账与修复)。执行时再次核对版本、终态、凭证及待应用的冲突证据。缺本地订单、重复行、凭证或终态冲突一律人工复核。原始记录含领取主体与券凭证，保留在受限数据库中，接口提供凭证摘要。
+
 ## 回调
 
 平台接收 `POST /api/supplier/callbacks`，body 为结果字段加 `eventId`。供应商在发放事务内持久化回调任务。重投保留 eventId、版本和 body，只更新签名时间戳。

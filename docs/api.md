@@ -246,8 +246,14 @@ X-Claim-Ticket: <ticket>
 | POST | `/admin/reconciliation/runs` | 请求 `{ "campaignId": 1 }`，202 返回持久任务 |
 | GET | `/admin/reconciliation/runs/{id}` | 扫描状态、截止范围、游标及已扫描数量 |
 | GET | `/admin/reconciliation/runs/{id}/diffs` | 通用分页查询差异及脱敏证据 |
+| POST | `/admin/reconciliation/statements` | 提交 UUID `batchId`、UTC 毫秒 `fromMs` 和 `untilMs`，200 返回冻结的本地批次 |
+| POST | `/admin/reconciliation/statements/{batchId}/advance` | 无请求体，按服务端游标推进一页导入或核对 |
+| GET | `/admin/reconciliation/statements/{batchId}` | 查询状态、校验值、进度和宽限期截止时间 |
+| GET | `/admin/reconciliation/statements/{batchId}/diffs` | 按 `afterId` 与 `size` 分页，只有 `repairDiffId` 可以作为下方修复接口的 ID |
 | GET | `/admin/reconciliation/diffs/{id}/repair-preview` | 重新取证后的订单版本、远端结果及允许操作 |
 | POST | `/admin/reconciliation/diffs/{id}/repair` | 提交修复命令，200 返回固定回执 |
+
+按账期执行的 [供应商双向对账](supplier-contract.md#双向对账单) 使用 `statements` 路径，需由调用方按状态继续推进。以下扫描范围和队列规则适用于按活动创建的 `runs`。
 
 创建扫描时短暂锁定活动，等待该活动已经受理的领取事务提交，并冻结当时最大的订单 ID 为 `upperOrderId`。任务只分页观察该范围内的订单；随后创建的订单属于下一次扫描。`cutoffAt` 记录观察开始时刻，扫描过程持续保存进度，不构成跨数据库或跨供应商的统一快照。升级时已有扫描的上界由该活动现存订单回填，恢复后按此固定范围继续。
 

@@ -66,7 +66,7 @@ class StoredDataUpgradeCheck {
             String pending = unresolvedSupplier(sql);
             verifyStored(sql, pending, oldSql);
             byte[] snapshot = snapshot(db);
-            for (int version = 18; version <= 22; version++) {
+            for (int version = 18; version <= 23; version++) {
                 migrate(sql, version);
                 verifyStored(sql, pending, oldSql);
                 assertThat(count(sql, "SELECT COUNT(*) FROM claim_inbox_sellouts")).isZero();
@@ -82,7 +82,7 @@ class StoredDataUpgradeCheck {
                     WHERE table_schema=DATABASE() AND table_name='claim_inbox_sellouts'
                     """)).isZero();
             restored.stop();
-            evidence.put("versions", List.of(17, 18, 19, 20, 21, 22));
+            evidence.put("versions", List.of(17, 18, 19, 20, 21, 22, 23));
             evidence.put("restoredBeforeWrites", Map.of("version", 17, "pendingInbox", 1,
                     "unboundVouchers", 1, "unresolvedSupplier", 1, "brokerConsumerStarted", false));
 
@@ -280,7 +280,7 @@ class StoredDataUpgradeCheck {
     }
 
     private void checkBooks(JdbcTemplate sql, SessionApi admin, long created, long brokerCampaign) throws Exception {
-        assertVersion(sql, 22);
+        assertVersion(sql, 23);
         for (long id : List.of(1L, 2L, 3L, 4L, created, brokerCampaign)) {
             var report = admin.call("GET", "/api/admin/campaigns/" + id + "/stats/diagnostics", null, 200);
             assertThat(report.path("consistent").asBoolean()).as("campaign %s", id).isTrue();
@@ -300,7 +300,7 @@ class StoredDataUpgradeCheck {
         assertThat(count(sql, "SELECT COUNT(*) FROM user_vouchers")).isEqualTo(6);
         assertThat(count(sql, "SELECT COUNT(*) FROM redemption_records")).isOne();
         evidence.put("books", Map.of("consistentCampaigns", 6, "decisions", 6, "orders", 7, "vouchers", 6,
-                "occupiedSlots", 0, "redemptions", 1, "version", 22,
+                "occupiedSlots", 0, "redemptions", 1, "version", 23,
                 "legacyBrokerConfirmationsInvented", 0, "newBrokerConfirmations", 1));
     }
 

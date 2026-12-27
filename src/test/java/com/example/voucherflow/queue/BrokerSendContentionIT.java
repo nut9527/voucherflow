@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -119,6 +120,46 @@ class BrokerSendContentionIT extends MySqlIntegrationTest {
     }
 
     @Test
+    @Timeout(35)
+    void twoGatewaysStillArbitrateThroughThePrimaryJournal() throws Exception {
+        long campaign = 804012, owner = 1001;
+        var id = ClaimCommand.idFor(campaign, owner);
+        var sending = new CountDownLatch(1);
+        var ack = new CountDownLatch(1);
+        when(producer.ready()).thenReturn(true);
+        when(reservations.reserveForSubmit(campaign, id)).thenReturn(Optional.of("reserved"));
+        when(ticketService.sign(id, owner)).thenReturn("test-only");
+        doAnswer(call -> {
+            sending.countDown();
+            assertThat(ack.await(15, SECONDS)).isTrue();
+            return null;
+        }).when(producer).send(any(ClaimCommand.class));
+        var beans = new StaticListableBeanFactory();
+        beans.addBean("sender", producer);
+        var metrics = new SimpleMeterRegistry();
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var other = new ClaimQueueGateway(beans.getBeanProvider(RocketMqRuntime.class),
+                    new BrokerClaimAdmissions(jdbc, config, metrics), reservations, ticketService,
+                    mock(ClaimPollDelay.class), Clock.systemUTC(), metrics, false);
+            var first = executor.submit(() -> springGateway.submit(campaign, owner, ClaimCommand.COUNTER));
+            try {
+                assertThat(sending.await(10, SECONDS)).isTrue();
+                assertThatThrownBy(() -> other.submit(campaign, owner, ClaimCommand.COUNTER))
+                        .isInstanceOfSatisfying(BusinessException.class,
+                                ex -> assertThat(ex.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+                assertThat(other.inFlight()).isZero();
+            } finally {
+                ack.countDown();
+            }
+            var receipt = first.get(10, SECONDS).receipt();
+            assertThat(other.submit(campaign, owner, ClaimCommand.COUNTER).receipt()).isEqualTo(receipt);
+            verify(producer).send(any(ClaimCommand.class));
+        } finally {
+            metrics.close();
+        }
+    }
+
+    @Test
     void rejectsCallerTransactionBeforeReservationOrIntent(@Autowired TransactionTemplate transactions) {
         long campaign = 804009, owner = 999;
         var id = ClaimCommand.idFor(campaign, owner);
@@ -190,7 +231,17 @@ class BrokerSendContentionIT extends MySqlIntegrationTest {
     @Test
     @Timeout(40)
     void duplicateRequestsWhileSendingDoNotRepeatJournalWork() throws Exception {
-        long campaign = 804005, owner = 997;
+        measureContention(false);
+    }
+
+    @Test
+    @Timeout(40)
+    void fastDurableConfirmationServesAllWaitingRequests() throws Exception {
+        measureContention(true);
+    }
+
+    private void measureContention(boolean fast) throws Exception {
+        long campaign = fast ? 804011 : 804005, owner = 997;
         var id = ClaimCommand.idFor(campaign, owner);
         int duplicates = 16;
         var borrows = new AtomicInteger();
@@ -239,18 +290,21 @@ class BrokerSendContentionIT extends MySqlIntegrationTest {
         var tickets = mock(ClaimTickets.class);
         when(tickets.sign(id, owner)).thenReturn("test-only");
         var requests = new ArrayList<Future<String>>();
-        var started = new CountDownLatch(duplicates);
+        var ready = new CountDownLatch(duplicates);
+        var go = new CountDownLatch(1);
         var finished = new CountDownLatch(duplicates);
         int unknown = 0;
+        int peak = 0;
+        var gateway = new ClaimQueueGateway(beans.getBeanProvider(RocketMqRuntime.class), admissions, budget,
+                tickets, mock(ClaimPollDelay.class), Clock.systemUTC(), metrics, false);
         try (var executor = Executors.newFixedThreadPool(duplicates + 1)) {
-            var gateway = new ClaimQueueGateway(beans.getBeanProvider(RocketMqRuntime.class), admissions, budget,
-                    tickets, mock(ClaimPollDelay.class), Clock.systemUTC(), metrics, false);
             var first = executor.submit(() -> gateway.submit(campaign, owner, ClaimCommand.COUNTER));
             try {
                 assertThat(sending.await(10, SECONDS)).isTrue();
                 for (int i = 0; i < duplicates; i++) {
                     requests.add(executor.submit(() -> {
-                        started.countDown();
+                        ready.countDown();
+                        assertThat(go.await(5, SECONDS)).isTrue();
                         try {
                             var result = gateway.submit(campaign, owner, ClaimCommand.COUNTER);
                             if (!committed.get()) premature.incrementAndGet();
@@ -263,10 +317,20 @@ class BrokerSendContentionIT extends MySqlIntegrationTest {
                         }
                     }));
                 }
-                assertThat(started.await(5, SECONDS)).isTrue();
-                // 后到者可以立即返回结果未知，也可以等待首个发送提交后共享回执。
-                finished.await(1500, MILLISECONDS);
+                // 建线程的时间不能挤占先就绪者的等待预算。
+                assertThat(ready.await(5, SECONDS)).isTrue();
+                go.countDown();
+                // 快组在全部进入等待后才放行，慢组等所有跟随者超时，首发仍能正常提交。
+                long deadline = System.nanoTime() + SECONDS.toNanos(2);
+                do {
+                    peak = Math.max(peak, gateway.activeWaiters());
+                    if (peak == duplicates) break;
+                } while (!finished.await(1, MILLISECONDS) && System.nanoTime() < deadline);
+                assertThat(peak).isEqualTo(duplicates);
+                if (!fast) assertThat(finished.await(2, SECONDS)).isTrue();
+                assertThat(borrows.get()).as("only the intent before ACK").isOne();
             } finally {
+                go.countDown();
                 ack.countDown();
             }
             assertThat(first.get(10, SECONDS).receipt().claimId()).isEqualTo(id.toString());
@@ -283,10 +347,20 @@ class BrokerSendContentionIT extends MySqlIntegrationTest {
                 WHERE claim_id=? AND confirmed_at IS NOT NULL AND sending_token IS NULL AND sending_until IS NULL
                 """, Integer.class, id.toString());
         var directory = Files.createDirectories(Path.of("target/broker-send-contention"));
-        Files.writeString(directory.resolve("result.json"), json.writerWithDefaultPrettyPrinter().writeValueAsString(
-                Map.of("requests", duplicates + 1, "beginCalls", begins.get(), "journalBorrows", borrows.get(),
-                        "sends", sends.get(), "confirmedRows", confirmed, "unknown", unknown,
-                        "prematureReceipts", premature.get(), "sameReceipts", duplicates + 1 - unknown)));
+        Files.writeString(directory.resolve(fast ? "quick.json" : "result.json"),
+                json.writerWithDefaultPrettyPrinter().writeValueAsString(Map.ofEntries(
+                        Map.entry("requests", duplicates + 1), Map.entry("beginCalls", begins.get()),
+                        Map.entry("journalBorrows", borrows.get()), Map.entry("sends", sends.get()),
+                        Map.entry("confirmedRows", confirmed), Map.entry("unknown", unknown),
+                        Map.entry("prematureReceipts", premature.get()), Map.entry("sameReceipts", duplicates + 1 - unknown),
+                        Map.entry("peak", peak), Map.entry("waitersLeft", gateway.activeWaiters()),
+                        Map.entry("inFlightLeft", gateway.inFlight()))));
+        verify(budget).reserveForSubmit(campaign, id);
+        verify(budget).confirmed(campaign, id, "reserved", false);
+        verify(tickets).sign(id, owner);
+        assertThat(gateway.activeWaiters()).isZero();
+        assertThat(gateway.inFlight()).isZero();
+        assertThat(unknown).isEqualTo(fast ? 0 : duplicates);
         assertThat(premature.get()).isZero();
         assertThat(confirmed).isOne();
         assertThat(sends.get()).isOne();

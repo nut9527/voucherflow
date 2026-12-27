@@ -60,6 +60,9 @@ class HttpSupplierClientLifecycleTest {
             assertThatThrownBy(() -> client.call(request, "ISSUE"))
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessage("Supplier HTTP inside transaction");
+            assertThatThrownBy(() -> client.statement("invalid", 100, 200, 0, 1))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Supplier HTTP inside transaction");
             verifyNoInteractions(transport);
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(false);

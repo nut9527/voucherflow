@@ -76,6 +76,9 @@ voucherflow:
     status-cache-enabled: ${VF_CLAIM_STATUS_CACHE_ENABLED:false}
     status-db-concurrency: ${VF_CLAIM_STATUS_DB_CONCURRENCY:4}
     result-wait-enabled: ${VF_CLAIM_RESULT_WAIT_ENABLED:false}
+    broker-share-wait-ms: ${VF_CLAIM_BROKER_SHARE_WAIT_MS:200}
+    broker-share-per-claim: ${VF_CLAIM_BROKER_SHARE_PER_CLAIM:16}
+    broker-share-total: ${VF_CLAIM_BROKER_SHARE_TOTAL:64}
     result-wait-subscribe-enabled: ${VF_CLAIM_RESULT_WAIT_SUBSCRIBE_ENABLED:true}
     result-wait-max-concurrent: ${VF_CLAIM_RESULT_WAIT_MAX_CONCURRENT:1200}
     result-wait-read-threads: ${VF_CLAIM_RESULT_WAIT_READ_THREADS:8}

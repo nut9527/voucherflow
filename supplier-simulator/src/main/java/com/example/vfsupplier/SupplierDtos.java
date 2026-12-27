@@ -3,6 +3,7 @@ package com.example.vfsupplier;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.util.List;
 
 /** 定义发放请求、查询结果与带事件标识的回调报文。 */
 public final class SupplierDtos {
@@ -21,6 +22,23 @@ public final class SupplierDtos {
             String subjectRef,
             String status,
             Long resultVersion,
+            String voucherRef) {}
+
+    public record Statement(
+            String batchId,
+            long fromMs,
+            long untilMs,
+            long totalRows,
+            String checksum,
+            List<StatementLine> rows) {}
+
+    public record StatementLine(
+            long lineNo,
+            String requestNo,
+            String productCode,
+            String subjectRef,
+            String status,
+            long resultVersion,
             String voucherRef) {}
 
     /** 事件标识供接收方去重，结果版本供接收方判断状态先后。 */

@@ -11,14 +11,15 @@ import javax.crypto.spec.SecretKeySpec;
 final class Protocol {
     private Protocol() {}
 
-    /** 将每个字段的 UTF-8 字节长度写入指纹，区分不同的字段分组。 */
-    static String fingerprint(String product, String subject) {
+    /** 每个字段写入 UTF-8 字节长度，对账单中缺失的凭证以 -1 区分于空串。 */
+    static String fingerprint(String... fields) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            for (String field : new String[] {product, subject}) {
-                byte[] bytes = field.getBytes(StandardCharsets.UTF_8);
-                digest.update(ByteBuffer.allocate(4).putInt(bytes.length).array());
-                digest.update(bytes);
+            for (String field : fields) {
+                byte[] value = field == null ? new byte[0] : field.getBytes(StandardCharsets.UTF_8);
+                digest.update(
+                        ByteBuffer.allocate(4).putInt(field == null ? -1 : value.length).array());
+                digest.update(value);
             }
             return HexFormat.of().formatHex(digest.digest());
         } catch (java.security.GeneralSecurityException ex) {

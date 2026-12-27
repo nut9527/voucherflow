@@ -1,0 +1,324 @@
+{
+  "project": "VoucherFlow",
+  "date": "2026-12-27",
+  "baseline": "bf457d3",
+  "scope": "BROKER submission for an authenticated campaign claimant. A 202 is a signed admission receipt. The HTTP comparison does not issue coupons or measure production RocketMQ capacity.",
+  "runtime": {
+    "java": "21.0.12",
+    "docker": "29.9.2",
+    "mysql": "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902",
+    "redis": "7.4.2-alpine",
+    "rocketmq": "5.3.2 (recovery checks only)"
+  },
+  "sources": [
+    {
+      "path": "src/main/java/com/example/voucherflow/queue/ClaimQueueGateway.java",
+      "beforeSha256": "0BE6FDA49E21A26CFC014BBB24859BE8C1AC075D6E3E0F523F16DE99900D69BF",
+      "afterSha256": "4AE8EAFC9CFB91ACD5F3784C019655AD12E0AAD4A9D10AEE0D48ECA0DDA5E5B0"
+    },
+    {
+      "path": "src/main/resources/application.yml",
+      "beforeSha256": "EA3B56F2F006380F7BDF631D33CBCC8BF2ED3F097BBD78CC81B8DF35BB53D63A",
+      "afterSha256": "CC2159466490645DFB205748405B207B249A8D97A3C569BDB497B48A555C2B78"
+    },
+    {
+      "path": "src/test/java/com/example/voucherflow/queue/BrokerSendContentionIT.java",
+      "beforeSha256": "EC86024DD5C558F60A1909BC6A0DC9D11774E216D3465FB77951F6D9F2836CDA",
+      "afterSha256": "9BBEA679DF757B1026ADED1D5C1B27CE35CE45AA10FCEBFC1D4B44AB4FBFF8CE"
+    },
+    {
+      "path": "src/test/java/com/example/voucherflow/queue/BrokerCoalescingTest.java",
+      "beforeSha256": null,
+      "afterSha256": "E91999199C5281D184421998995972E0101C6871B6528FF95B43DD6DD5A1E3B0"
+    },
+    {
+      "path": "src/test/java/com/example/voucherflow/queue/BrokerCoalescingHttpCheck.java",
+      "beforeSha256": null,
+      "afterSha256": "863EFB6E373ED06AA9C1599B302E82DA129B1EEBEE75F0285181EDDF8285BD98"
+    }
+  ],
+  "method": {
+    "baseline": "Original source with the HTTP test and read-only activeWaiters() = 0 and inFlight() = sending.size() added in an isolated copy for HTTP only. waitMs=0 labels the old code. Setting 0 in the new version disables waiting but keeps the earlier merge point.",
+    "config": {
+      "waitMs": 200,
+      "perClaim": 16,
+      "perInstance": 64
+    },
+    "journal": "BrokerSendContentionIT uses a real MySQL journal, a gated sender, a mock reservation and a mock signer. The baseline releases after duplicates return. After the change, the quick case opens the ACK gate at 16 concurrent waiters and the slow case waits until all 16 return. Borrows count only the journal data source.",
+    "http": "BrokerCoalescingHttpCheck uses a local HTTP server, session authentication, Redis and MySQL. The first submit is held inside a controlled sender. 16 repeats and 4 other authenticated customers on the same campaign start together. Only the repeated claim's ACK is delayed. Sample waiters until release. Each 202 checks the expected claim ID, status and ticket.",
+    "runs": "Separate JVM and containers per run. Each excludes one 500 ms warm-up burst. A ran before then after. B ran after then before with extra counters. Each alternates 100 and 500 ms holds for three rounds. See actualHoldMs. These are local, small-sample diagnostics.",
+    "fields": "p95Ms includes the initiator and 16 retries. followersP95Ms excludes the initiator. otherP95Ms covers four other customers. Each uses nearest rank per round. Medians summarize those round values. otherRate is successful other requests divided by seconds from release of the start gate until the last other response. It is not sustained throughput.",
+    "counts": "timeouts and otherTimeouts count 10 s HTTP client timeouts. unknown counts 503 RESULT_UNKNOWN responses. shared and expired are successful joins and elapsed wait budgets, respectively. totalReservations counts calls to reserveForSubmit across all 21 requests. sends and early (202 before ACK release) refer only to the repeated claim. Additional counters were recorded only in run B.",
+    "rerun": "The initial journal test started followers as their threads were created. Only 13 were observed together in one run. A common start barrier was added and all 35 unit and database cases reran successfully at the unchanged 200 ms budget."
+  },
+  "journal": {
+    "before": {
+      "unknown": 16,
+      "sends": 1,
+      "beginCalls": 1,
+      "sameReceipts": 1,
+      "requests": 17,
+      "prematureReceipts": 0,
+      "journalBorrows": 2,
+      "confirmedRows": 1
+    },
+    "beforeAckThread": {
+      "connectionBoundDuringAck": false,
+      "transactionDuringAck": false,
+      "activePoolAfter": 0,
+      "confirmedRows": 1,
+      "springProxy": false,
+      "activePoolBefore": 0,
+      "activePoolDuringAck": 0,
+      "synchronizationDuringAck": false
+    },
+    "afterFast": {
+      "waitersLeft": 0,
+      "peak": 16,
+      "confirmedRows": 1,
+      "inFlightLeft": 0,
+      "requests": 17,
+      "journalBorrows": 2,
+      "unknown": 0,
+      "sends": 1,
+      "sameReceipts": 17,
+      "beginCalls": 1,
+      "prematureReceipts": 0
+    },
+    "afterSlow": {
+      "waitersLeft": 0,
+      "peak": 16,
+      "confirmedRows": 1,
+      "inFlightLeft": 0,
+      "requests": 17,
+      "journalBorrows": 2,
+      "unknown": 16,
+      "sends": 1,
+      "sameReceipts": 1,
+      "beginCalls": 1,
+      "prematureReceipts": 0
+    },
+    "afterAckThread": {
+      "synchronizationDuringAck": false,
+      "connectionBoundDuringAck": false,
+      "transactionDuringAck": false,
+      "activePoolAfter": 0,
+      "confirmedRows": 1,
+      "springProxy": false,
+      "activePoolBefore": 0,
+      "activePoolDuringAck": 0
+    }
+  },
+  "broker": {
+    "indexed": 2,
+    "unresolved": 0,
+    "decisions": 3,
+    "deadLettersReplayed": 1,
+    "confirmed": 3,
+    "deliveryAttempt": 2
+  },
+  "tests": {
+    "afterDistinct": 39,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "byClass": {
+      "BrokerCoalescingTest": 11,
+      "ClaimQueueMetricsTest": 3,
+      "ClaimReceiptTest": 6,
+      "BrokerClaimAdmissionsIT": 4,
+      "BrokerSendContentionIT": 6,
+      "ClaimReceiptRecoveryIT": 5,
+      "BrokerRecoveryCheck": 1,
+      "QueuedClaimBrokerCheck": 2,
+      "BrokerCoalescingHttpCheck": 1
+    },
+    "spotlessFilesWithViolations": {
+      "before": 264,
+      "after": 264,
+      "newTestFiles": 0
+    }
+  },
+  "http": {
+    "before": {
+      "combined": [
+        {
+          "holdMs": 100,
+          "rounds": 6,
+          "totals": {
+            "same": 102,
+            "accepted": 6,
+            "unknown": 96,
+            "timeouts": 0,
+            "sends": 6,
+            "early": 0,
+            "other": 24,
+            "otherAccepted": 24,
+            "otherTimeouts": 0
+          },
+          "medians": {
+            "actualHoldMs": 102.997,
+            "p95Ms": 134.0715,
+            "otherP95Ms": 38.4825,
+            "otherRate": 104.905
+          },
+          "max": {
+            "peak": 0,
+            "waitersLeft": 0,
+            "inFlightLeft": 0
+          }
+        },
+        {
+          "holdMs": 500,
+          "rounds": 6,
+          "totals": {
+            "same": 102,
+            "accepted": 6,
+            "unknown": 96,
+            "timeouts": 0,
+            "sends": 6,
+            "early": 0,
+            "other": 24,
+            "otherAccepted": 24,
+            "otherTimeouts": 0
+          },
+          "medians": {
+            "actualHoldMs": 506.4375,
+            "p95Ms": 535.384,
+            "otherP95Ms": 35.5925,
+            "otherRate": 110.86
+          },
+          "max": {
+            "peak": 0,
+            "waitersLeft": 0,
+            "inFlightLeft": 0
+          }
+        }
+      ],
+      "extraCountersRunB": [
+        {
+          "holdMs": 100,
+          "rounds": 3,
+          "shared": 0,
+          "expired": 0,
+          "totalReservations": 63,
+          "medianFollowersP95Ms": 42.707
+        },
+        {
+          "holdMs": 500,
+          "rounds": 3,
+          "shared": 0,
+          "expired": 0,
+          "totalReservations": 63,
+          "medianFollowersP95Ms": 29.993
+        }
+      ],
+      "A": [
+        {"waitMs": 0, "round": 1, "holdMs": 100, "actualHoldMs": 111.486, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 144.161, "peak": 0, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 44.574, "otherRate": 88.22, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 1, "holdMs": 500, "actualHoldMs": 505.482, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 538.35, "peak": 0, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 41.289, "otherRate": 95.97, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 2, "holdMs": 100, "actualHoldMs": 102.66, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 137.099, "peak": 0, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 29.837, "otherRate": 131.42, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 2, "holdMs": 500, "actualHoldMs": 502.022, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 528.963, "peak": 0, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 35.941, "otherRate": 110.03, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 3, "holdMs": 100, "actualHoldMs": 103.334, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 128.842, "peak": 0, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 25.005, "otherRate": 156.42, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 3, "holdMs": 500, "actualHoldMs": 509.964, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 534.606, "peak": 0, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 24.463, "otherRate": 160.83, "waitersLeft": 0, "inFlightLeft": 0}
+      ],
+      "B": [
+        {"waitMs": 0, "round": 1, "holdMs": 100, "actualHoldMs": 105.631, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 140.279, "peak": 0, "early": 0, "followersP95Ms": 45.763, "shared": 0, "expired": 0, "totalReservations": 21, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 49.403, "otherRate": 80.09, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 1, "holdMs": 500, "actualHoldMs": 507.393, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 539.213, "peak": 0, "early": 0, "followersP95Ms": 33.998, "shared": 0, "expired": 0, "totalReservations": 21, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 40.194, "otherRate": 98.08, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 2, "holdMs": 100, "actualHoldMs": 101.183, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 131.044, "peak": 0, "early": 0, "followersP95Ms": 42.707, "shared": 0, "expired": 0, "totalReservations": 21, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 50.461, "otherRate": 78.53, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 2, "holdMs": 500, "actualHoldMs": 501.394, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 534.569, "peak": 0, "early": 0, "followersP95Ms": 29.993, "shared": 0, "expired": 0, "totalReservations": 21, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 34.027, "otherRate": 116.3, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 3, "holdMs": 100, "actualHoldMs": 100.633, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 128.786, "peak": 0, "early": 0, "followersP95Ms": 23.397, "shared": 0, "expired": 0, "totalReservations": 21, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 32.391, "otherRate": 121.59, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 0, "round": 3, "holdMs": 500, "actualHoldMs": 509.483, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 536.162, "peak": 0, "early": 0, "followersP95Ms": 28.969, "shared": 0, "expired": 0, "totalReservations": 21, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 35.244, "otherRate": 111.69, "waitersLeft": 0, "inFlightLeft": 0}
+      ]
+    },
+    "after": {
+      "combined": [
+        {
+          "holdMs": 100,
+          "rounds": 6,
+          "totals": {
+            "same": 102,
+            "accepted": 102,
+            "unknown": 0,
+            "timeouts": 0,
+            "sends": 6,
+            "early": 0,
+            "other": 24,
+            "otherAccepted": 24,
+            "otherTimeouts": 0
+          },
+          "medians": {
+            "actualHoldMs": 108.604,
+            "p95Ms": 140.3865,
+            "otherP95Ms": 28.7605,
+            "otherRate": 137.39
+          },
+          "max": {
+            "peak": 16,
+            "waitersLeft": 0,
+            "inFlightLeft": 0
+          }
+        },
+        {
+          "holdMs": 500,
+          "rounds": 6,
+          "totals": {
+            "same": 102,
+            "accepted": 6,
+            "unknown": 96,
+            "timeouts": 0,
+            "sends": 6,
+            "early": 0,
+            "other": 24,
+            "otherAccepted": 24,
+            "otherTimeouts": 0
+          },
+          "medians": {
+            "actualHoldMs": 507.7055,
+            "p95Ms": 535.427,
+            "otherP95Ms": 25.3645,
+            "otherRate": 155.24
+          },
+          "max": {
+            "peak": 16,
+            "waitersLeft": 0,
+            "inFlightLeft": 0
+          }
+        }
+      ],
+      "extraCountersRunB": [
+        {
+          "holdMs": 100,
+          "rounds": 3,
+          "shared": 48,
+          "expired": 0,
+          "totalReservations": 15,
+          "medianFollowersP95Ms": 125.479
+        },
+        {
+          "holdMs": 500,
+          "rounds": 3,
+          "shared": 0,
+          "expired": 48,
+          "totalReservations": 15,
+          "medianFollowersP95Ms": 226.87
+        }
+      ],
+      "A": [
+        {"waitMs": 200, "round": 1, "holdMs": 100, "actualHoldMs": 110.268, "same": 17, "accepted": 17, "unknown": 0, "timeouts": 0, "p95Ms": 150.956, "peak": 16, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 27.058, "otherRate": 145.45, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 1, "holdMs": 500, "actualHoldMs": 506.62, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 536.252, "peak": 16, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 25.323, "otherRate": 154.84, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 2, "holdMs": 100, "actualHoldMs": 108.781, "same": 17, "accepted": 17, "unknown": 0, "timeouts": 0, "p95Ms": 142.266, "peak": 16, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 25.879, "otherRate": 152.35, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 2, "holdMs": 500, "actualHoldMs": 501.138, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 532.831, "peak": 16, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 23.495, "otherRate": 166.66, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 3, "holdMs": 100, "actualHoldMs": 108.427, "same": 17, "accepted": 17, "unknown": 0, "timeouts": 0, "p95Ms": 141.538, "peak": 16, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 24.238, "otherRate": 162.68, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 3, "holdMs": 500, "actualHoldMs": 508.791, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 537.954, "peak": 16, "early": 0, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 22.53, "otherRate": 174.83, "waitersLeft": 0, "inFlightLeft": 0}
+      ],
+      "B": [
+        {"waitMs": 200, "round": 1, "holdMs": 100, "actualHoldMs": 100.187, "same": 17, "accepted": 17, "unknown": 0, "timeouts": 0, "p95Ms": 134.248, "peak": 16, "early": 0, "followersP95Ms": 122.878, "shared": 16, "expired": 0, "totalReservations": 5, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 35.59, "otherRate": 111.14, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 1, "holdMs": 500, "actualHoldMs": 500.481, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 529.402, "peak": 16, "early": 0, "followersP95Ms": 222.463, "shared": 0, "expired": 16, "totalReservations": 5, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 27.317, "otherRate": 144.76, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 2, "holdMs": 100, "actualHoldMs": 106.776, "same": 17, "accepted": 17, "unknown": 0, "timeouts": 0, "p95Ms": 139.235, "peak": 16, "early": 0, "followersP95Ms": 127.301, "shared": 16, "expired": 0, "totalReservations": 5, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 35.364, "otherRate": 111.76, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 2, "holdMs": 500, "actualHoldMs": 510.601, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 536.87, "peak": 16, "early": 0, "followersP95Ms": 228.199, "shared": 0, "expired": 16, "totalReservations": 5, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 31.473, "otherRate": 125.82, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 3, "holdMs": 100, "actualHoldMs": 109.765, "same": 17, "accepted": 17, "unknown": 0, "timeouts": 0, "p95Ms": 138.302, "peak": 16, "early": 0, "followersP95Ms": 125.479, "shared": 16, "expired": 0, "totalReservations": 5, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 30.463, "otherRate": 129.33, "waitersLeft": 0, "inFlightLeft": 0},
+        {"waitMs": 200, "round": 3, "holdMs": 500, "actualHoldMs": 511.092, "same": 17, "accepted": 1, "unknown": 16, "timeouts": 0, "p95Ms": 534.602, "peak": 16, "early": 0, "followersP95Ms": 226.87, "shared": 0, "expired": 16, "totalReservations": 5, "sends": 1, "other": 4, "otherAccepted": 4, "otherTimeouts": 0, "otherP95Ms": 25.406, "otherRate": 155.64, "waitersLeft": 0, "inFlightLeft": 0}
+      ]
+    }
+  }
+}

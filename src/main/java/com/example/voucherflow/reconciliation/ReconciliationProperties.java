@@ -10,6 +10,24 @@ import org.springframework.stereotype.Component;
 public class ReconciliationProperties {
     private int batchSize = 200;
     private int maxBatchesPerTick = 4;
+    private int statementPageSize = 100;
+    private long statementGraceMs = 300_000;
+
+    public int getStatementPageSize() {
+        return statementPageSize;
+    }
+
+    public void setStatementPageSize(int value) {
+        statementPageSize = value;
+    }
+
+    public long getStatementGraceMs() {
+        return statementGraceMs;
+    }
+
+    public void setStatementGraceMs(long value) {
+        statementGraceMs = value;
+    }
 
     public int getMaxBatchesPerTick() {
         return maxBatchesPerTick;
@@ -29,6 +47,9 @@ public class ReconciliationProperties {
 
     @PostConstruct
     void validate() {
+        if (statementPageSize < 1 || statementPageSize > 100 || statementGraceMs < 0 || statementGraceMs > 86_400_000) {
+            throw new IllegalArgumentException("Invalid supplier statement page size or grace period");
+        }
         if (maxBatchesPerTick < 1 || maxBatchesPerTick > 16) {
             throw new IllegalArgumentException("Reconciliation max batches per tick must be between 1 and 16");
         }
