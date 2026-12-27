@@ -69,7 +69,7 @@ public class WorkerTimingProbe {
             var timing = pool.current.get();
             if (timing == null) return call.proceed();
             String id = ((MappedStatement) call.getArgs()[0]).getId();
-            if (id.endsWith(".ClaimInboxWorkerMapper.lockDue")) {
+            if (id.endsWith(".ClaimInboxWorkerMapper.lockDue") || id.endsWith(".ClaimInboxWorkerMapper.lockDueBatch")) {
                 var rows = call.proceed();
                 timing.takenUs = TimedPool.epochMicros();
                 return rows;

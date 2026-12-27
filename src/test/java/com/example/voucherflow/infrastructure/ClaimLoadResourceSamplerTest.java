@@ -152,6 +152,25 @@ class ClaimLoadResourceSamplerTest {
     }
 
     @Test
+    void reportsOnlyRegisteredWorkerCountersWithoutResettingThem() {
+        var metrics = new SimpleMeterRegistry();
+        var sampler = sampler(metrics, mock(StringRedisTemplate.class), false);
+        try {
+            metrics.counter("vf.claim.inbox.worker.unknown").increment();
+            assertThat(sampler.snapshot()).doesNotContainKey("inboxWorker");
+            var rows = metrics.counter("vf.claim.inbox.worker.hint.rows");
+            metrics.counter("vf.claim.inbox.worker.scan.empty");
+            rows.increment(3);
+            assertThat(sampler.snapshot()).containsEntry("inboxWorker", Map.of("hint.rows", 3L, "scan.empty", 0L));
+            rows.increment();
+            assertThat(sampler.snapshot()).containsEntry("inboxWorker", Map.of("hint.rows", 4L, "scan.empty", 0L));
+        } finally {
+            sampler.stop();
+            metrics.close();
+        }
+    }
+
+    @Test
     void aggregatesGcPausesAcrossCausesOnlyWhenObserved() {
         var metrics = new SimpleMeterRegistry();
         var sampler = sampler(metrics, mock(StringRedisTemplate.class), false);

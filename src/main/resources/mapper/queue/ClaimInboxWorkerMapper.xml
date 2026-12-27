@@ -1,11 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper">
-    <select id="dueCampaigns" resultType="long">
+    <select id="scanCampaigns" resultType="long">
         SELECT campaign_id FROM claim_inbox i FORCE INDEX (ix_claim_inbox_due)
-        WHERE status='PENDING' AND available_at&lt;=UTC_TIMESTAMP(3)
+        WHERE status='PENDING' AND available_at&lt;=TIMESTAMPADD(MICROSECOND, -#{graceMs} * 1000, UTC_TIMESTAMP(3))
         AND NOT EXISTS (SELECT 1 FROM claim_inbox_pauses p
                         WHERE p.campaign_id=i.campaign_id AND p.retry_at&gt;UTC_TIMESTAMP(3))
+        <!-- 扫描索引与 Worker 取批索引不同。按主键试共享锁，跳过已被其他事务锁住的待办。 -->
+        <if test="graceMs &gt; 0">
+            AND EXISTS (SELECT 1 FROM claim_inbox probe FORCE INDEX (PRIMARY)
+                        WHERE probe.claim_id=i.claim_id AND probe.status='PENDING' FOR SHARE OF probe SKIP LOCKED)
+        </if>
         GROUP BY campaign_id ORDER BY MIN(available_at),campaign_id LIMIT #{limit}
     </select>
     <sql id="notPaused">

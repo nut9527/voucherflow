@@ -23,6 +23,7 @@ import com.example.voucherflow.issuance.mapper.LocalIssueMapper;
 import com.example.voucherflow.notification.NotificationService;
 import com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper;
 import com.example.voucherflow.support.MySqlIntegrationTest;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -38,6 +39,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.jdbc.core.simple.SimpleJdbcInsert;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -86,6 +88,105 @@ class InboxIntegratedWorkerIT extends MySqlIntegrationTest {
     @Autowired ClaimDecisions decisions;
     @Autowired InboxWakeup wakeup;
     @Autowired @Qualifier("inboxSubscription") RedisMessageListenerContainer subscription;
+
+    @Test
+    void hotCampaignRotatesAcrossThreeSubscribersAndStillAcceptsBroadcasts(
+            @Autowired StringRedisTemplate redis) throws Exception {
+        worker.stop();
+        boolean running = subscription.isRunning();
+        var metrics = new SimpleMeterRegistry();
+        var sender = new InboxWakeup(redis, metrics, 0, 0);
+        var receivers = new ArrayList<>(List.of(wakeup));
+        var registries = List.of(new SimpleMeterRegistry(), new SimpleMeterRegistry());
+        var extra = new ArrayList<RedisMessageListenerContainer>();
+        try {
+            if (!running) subscription.start();
+            for (var registry : registries) {
+                var receiver = new InboxWakeup(redis, registry, 0, 0);
+                receivers.add(receiver);
+                var listener = new InboxWakeup.Subscription()
+                        .inboxSubscription(redis.getConnectionFactory(), receiver, registry);
+                extra.add(listener);
+                listener.afterPropertiesSet();
+                listener.start();
+            }
+            var directed = metrics.get("vf.claim.inbox.worker.directed").counter();
+            var delivered = new ArrayList<Integer>();
+            long hot = Long.MAX_VALUE;
+            for (int i = 1; i <= 6; i++) {
+                sender.committed(hot, 1);
+                int sent = i;
+                await().atMost(Duration.ofSeconds(3)).pollInterval(Duration.ofMillis(5))
+                        .until(() -> directed.count() == sent);
+
+                // 公共频道的标记排在本次定向消息之后。逐个读到标记，排除先前测试的真实活动提示。
+                long marker = hot - i;
+                assertThat(redis.convertAndSend(InboxWakeup.CHANNEL, Long.toString(marker))).isEqualTo(3L);
+                long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+                for (int j = 0; j < receivers.size(); j++) {
+                    Long id;
+                    while ((id = receivers.get(j).awaitCampaign(deadline - System.nanoTime())) != null && id != marker) {
+                        if (id == hot) delivered.add(j);
+                    }
+                    assertThat(id).isEqualTo(marker);
+                }
+                assertThat(delivered).hasSize(i);
+            }
+            assertThat(delivered.subList(0, 3)).containsExactlyInAnyOrder(0, 1, 2);
+            assertThat(delivered.subList(3, 6)).isEqualTo(delivered.subList(0, 3));
+            assertThat(metrics.get("vf.claim.inbox.worker.broadcast").counter().count()).isZero();
+        } finally {
+            sender.stop();
+            for (var receiver : receivers.subList(1, receivers.size())) receiver.stop();
+            for (var listener : extra) listener.destroy();
+            if (!running) subscription.stop();
+            registries.forEach(SimpleMeterRegistry::close);
+            metrics.close();
+        }
+    }
+
+    @Test
+    void scanDoesNotOfferWorkAlreadyLockedByAnotherWorker() {
+        worker.stop();
+        long campaign = publish();
+        admission.submit(campaign, user());
+        assertThat(jdbc.update("""
+                UPDATE claim_inbox SET available_at=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND
+                WHERE campaign_id=? AND status='PENDING'
+                """, campaign)).isOne();
+        var holder = new TransactionTemplate(transactions.getTransactionManager());
+        holder.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        var scanner = new TransactionTemplate(transactions.getTransactionManager());
+        scanner.setPropagationBehavior(TransactionDefinition.PROPAGATION_NOT_SUPPORTED);
+        holder.executeWithoutResult(lock -> {
+            assertThat(inbox.lockDueBatch(campaign, 32)).isPresent();
+            scanner.executeWithoutResult(read -> {
+                assertThat(inbox.dueCampaigns(16)).contains(campaign);
+                assertThat(inbox.scanCampaigns(16, ClaimInboxWorker.SCAN_GRACE_MS)).doesNotContain(campaign);
+                assertThat(processor.processRecovering(campaign, 32)).isZero();
+            });
+        });
+        assertThat(inbox.scanCampaigns(16, ClaimInboxWorker.SCAN_GRACE_MS)).contains(campaign);
+        assertThat(processor.processRecovering(campaign, 32)).isOne();
+    }
+
+    @Test
+    void scanGraceOnlyFiltersRecoveryAndDoesNotDelayDirectHints() {
+        worker.stop();
+        long campaign = publish();
+        admission.submit(campaign, user());
+        // 用宽时间差验证 SQL 过滤，不依赖本机能否在几十毫秒内完成断言。
+        assertThat(inbox.scanCampaigns(16, 60_000)).doesNotContain(campaign);
+        assertThat(inbox.dueCampaigns(16)).contains(campaign);
+        assertThat(processor.processRecovering(campaign, 32)).isOne();
+        admission.submit(campaign, user());
+        assertThat(jdbc.update("""
+                UPDATE claim_inbox SET available_at=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND
+                WHERE campaign_id=? AND status='PENDING'
+                """, campaign)).isOne();
+        assertThat(inbox.scanCampaigns(16, ClaimInboxWorker.SCAN_GRACE_MS)).contains(campaign);
+        assertThat(processor.processRecovering(campaign, 32)).isOne();
+    }
 
     @Test
     void workersShareTheCampaignButSkipLockedPendingRows() {

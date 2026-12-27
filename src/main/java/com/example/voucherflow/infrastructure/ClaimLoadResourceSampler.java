@@ -38,6 +38,9 @@ import tools.jackson.databind.SerializationFeature;
 @ConditionalOnProperty(name = "voucherflow.load.resource-sampling", havingValue = "true")
 final class ClaimLoadResourceSampler {
     private static final Logger log = LoggerFactory.getLogger(ClaimLoadResourceSampler.class);
+    private static final List<String> WORKER_COUNTERS = List.of(
+            "received", "queued", "dequeued", "scans", "scanned", "hint.empty", "hint.batches", "hint.rows",
+            "scan.empty", "scan.batches", "scan.rows", "misses", "full", "directed", "broadcast", "errors");
     private final MeterRegistry metrics;
     private final ClaimLoadRedisCommands redis;
     private final StringRedisTemplate clockRedis;
@@ -124,6 +127,15 @@ final class ClaimLoadResourceSampler {
         timer(sample, "inboxCommit", metrics.find("vf.claim.inbox.admission.commit.time").timer());
         timer(sample, "redisAdmission", metrics.find("vf.claim.queue.admission.time").timer());
         sample.put("redisCommands", redis.snapshot());
+
+        var worker = new LinkedHashMap<String, Long>();
+        for (String name : WORKER_COUNTERS) {
+            var counter = metrics.find("vf.claim.inbox.worker." + name).counter();
+            if (counter == null) continue;
+            double count = counter.count();
+            if (Double.isFinite(count) && count >= 0) worker.put(name, (long) count);
+        }
+        if (!worker.isEmpty()) sample.put("inboxWorker", worker);
 
         var pools = new LinkedHashMap<String, Object>();
         for (var active : metrics.find("hikaricp.connections.active").gauges()) {

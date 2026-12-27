@@ -13,7 +13,11 @@ public interface ClaimInboxWorkerMapper {
 
     record Slot(int slotId, boolean occupied) {}
 
-    List<Long> dueCampaigns(@Param("limit") int limit);
+    default List<Long> dueCampaigns(int limit) {
+        return scanCampaigns(limit, 0);
+    }
+
+    List<Long> scanCampaigns(@Param("limit") int limit, @Param("graceMs") int graceMs);
 
     /** 一次锁定读只返回一个活动，集合顺序与待办索引一致。 */
     final class LockedBatch extends CampaignRow {

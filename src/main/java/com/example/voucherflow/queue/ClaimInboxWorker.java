@@ -20,7 +20,9 @@ import org.springframework.stereotype.Component;
 final class ClaimInboxWorker {
     private static final Logger log = LoggerFactory.getLogger(ClaimInboxWorker.class);
     private static final int CAMPAIGNS_PER_SCAN = 16;
-    private static final long SCAN_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
+    // 新到期待办先由合并提示唤醒。兜底检查仍在原 100 ms 调度预算内，不推迟下一条提示。
+    static final int SCAN_GRACE_MS = 40;
+    private static final long SCAN_NANOS = TimeUnit.MILLISECONDS.toNanos(100 - SCAN_GRACE_MS);
     private final ClaimInboxWorkerMapper inbox;
     private final ClaimInboxProcessor processor;
     private final ExecutorService executor;
@@ -72,14 +74,16 @@ final class ClaimInboxWorker {
                 long remaining = scanner ? nextScan - System.nanoTime() : TimeUnit.SECONDS.toNanos(1);
                 if (remaining <= 0) {
                     // 直接办理扫描结果，即使提示队列已满也可以恢复。
-                    for (long id : inbox.dueCampaigns(CAMPAIGNS_PER_SCAN)) {
+                    var due = inbox.scanCampaigns(CAMPAIGNS_PER_SCAN, SCAN_GRACE_MS);
+                    wakeup.recordScan(due.size());
+                    for (long id : due) {
                         if (Thread.currentThread().isInterrupted()) return;
-                        processReady(id);
+                        processReady(id, true);
                     }
                     nextScan = System.nanoTime() + SCAN_NANOS;
                 } else {
                     Long id = wakeup.awaitCampaign(remaining);
-                    if (id != null) processReady(id);
+                    if (id != null) processReady(id, false);
                 }
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
@@ -91,11 +95,14 @@ final class ClaimInboxWorker {
         }
     }
 
-    private void processReady(long campaignId) {
+    private void processReady(long campaignId, boolean fromScan) {
         try {
             // 满批活动放回队尾，可立即取下一批，不越过先到的其他活动。
-            if (processor.processRecovering(campaignId, batchSize) == batchSize) wakeup.offer(campaignId);
+            int count = processor.processRecovering(campaignId, batchSize);
+            wakeup.recordCompletion(fromScan, count, count == batchSize);
+            if (count == batchSize) wakeup.offer(campaignId);
         } catch (RuntimeException failure) {
+            wakeup.recordFailure();
             log.warn("SQL claim inbox batch will retry, campaignId={}", campaignId, failure);
             pauseAfterFailure();
         }

@@ -1,8 +1,12 @@
 package com.example.voucherflow.queue;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -21,7 +25,9 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.connection.Message;
+import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 
 class InboxWakeupTest {
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
@@ -68,6 +74,7 @@ class InboxWakeupTest {
         }
         verify(redis, timeout(3000)).convertAndSend(InboxWakeup.CHANNEL, "44");
         verify(redis).convertAndSend(InboxWakeup.CHANNEL, "42");
+        verify(redis).getConnectionFactory();
         verifyNoMoreInteractions(redis);
         assertThat(metrics.get("vf.claim.inbox.wakeup.early").counter().count()).isEqualTo(2);
     }
@@ -78,6 +85,59 @@ class InboxWakeupTest {
         wakeup.committed(42, 32);
         verify(redis, timeout(3000)).convertAndSend(InboxWakeup.CHANNEL, "42");
         assertThat(metrics.get("vf.claim.inbox.wakeup.early").counter().count()).isZero();
+    }
+
+    @Test
+    void disconnectedWorkerFallsBackToBroadcast() {
+        var factory = mock(LettuceConnectionFactory.class);
+        when(redis.getConnectionFactory()).thenReturn(factory);
+        String direct = InboxWakeup.DIRECT_PREFIX + java.util.UUID.randomUUID();
+        when(redis.execute(any(RedisScript.class), anyList(), anyString()))
+                .thenReturn(List.of(direct, InboxWakeup.DIRECT_PREFIX + "invalid"));
+        when(redis.convertAndSend(direct, "42")).thenReturn(0L);
+        wakeup = new InboxWakeup(redis, metrics, 0, 0);
+        wakeup.committed(42, 1);
+        verify(redis, timeout(3000)).convertAndSend(InboxWakeup.CHANNEL, "42");
+        verify(redis).convertAndSend(direct, "42");
+        assertThat(metrics.get("vf.claim.inbox.worker.directed").counter().count()).isZero();
+    }
+
+    @Test
+    void ambiguousPublishDoesNotBroadcastAgain() {
+        var factory = mock(LettuceConnectionFactory.class);
+        when(redis.getConnectionFactory()).thenReturn(factory);
+        String direct = InboxWakeup.DIRECT_PREFIX + java.util.UUID.randomUUID();
+        when(redis.execute(any(RedisScript.class), anyList(), anyString()))
+                .thenReturn(List.of(direct));
+        when(redis.convertAndSend(direct, "42")).thenThrow(new IllegalStateException("timeout"));
+        wakeup = new InboxWakeup(redis, metrics, 0, 0);
+        wakeup.committed(42, 1);
+        wakeup.committed(43, 1);
+        verify(redis, timeout(3000)).convertAndSend(direct, "43");
+        verify(redis, never()).convertAndSend(InboxWakeup.CHANNEL, "42");
+        assertThat(metrics.get("vf.claim.inbox.wakeup.errors").counter().count()).isOne();
+    }
+
+    @Test
+    void redisClusterKeepsBroadcastWithoutUsingNodeLocalRoster() {
+        var factory = mock(LettuceConnectionFactory.class);
+        when(factory.isClusterAware()).thenReturn(true);
+        when(redis.getConnectionFactory()).thenReturn(factory);
+        wakeup = new InboxWakeup(redis, metrics, 0, 0);
+        wakeup.committed(42, 1);
+        verify(redis, timeout(3000)).convertAndSend(InboxWakeup.CHANNEL, "42");
+        verify(redis, never()).execute(any(RedisScript.class), anyList(), anyString());
+    }
+
+    @Test
+    void restrictedDiscoveryStillPublishesLegacyHint() {
+        var factory = mock(LettuceConnectionFactory.class);
+        when(redis.getConnectionFactory()).thenReturn(factory);
+        when(redis.execute(any(RedisScript.class), anyList(), anyString()))
+                .thenThrow(new IllegalStateException("discovery unavailable"));
+        wakeup = new InboxWakeup(redis, metrics, 0, 0);
+        wakeup.committed(42, 1);
+        verify(redis, timeout(3000)).convertAndSend(InboxWakeup.CHANNEL, "42");
     }
 
     @Test
@@ -150,7 +210,7 @@ class InboxWakeupTest {
         var inbox = mock(ClaimInboxWorkerMapper.class);
         var processor = mock(ClaimInboxProcessor.class);
         var stock = mock(StockUnitPool.class);
-        when(inbox.dueCampaigns(16)).thenReturn(List.of()).thenReturn(List.of(42L)).thenReturn(List.of());
+        when(inbox.scanCampaigns(16, ClaimInboxWorker.SCAN_GRACE_MS)).thenReturn(List.of(42L)).thenReturn(List.of());
         when(processor.processRecovering(42, 32)).thenReturn(32, 2);
         var worker = new ClaimInboxWorker(inbox, processor, Optional.of(wakeup), stock, 1, 32);
         try {
@@ -161,5 +221,8 @@ class InboxWakeupTest {
             worker.stop();
         }
         verify(processor, times(2)).processRecovering(42, 32);
+        assertThat(metrics.get("vf.claim.inbox.worker.scan.rows").counter().count()).isEqualTo(32);
+        assertThat(metrics.get("vf.claim.inbox.worker.hint.rows").counter().count()).isEqualTo(2);
+        assertThat(metrics.get("vf.claim.inbox.worker.full").counter().count()).isOne();
     }
 }

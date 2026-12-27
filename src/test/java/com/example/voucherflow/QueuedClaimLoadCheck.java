@@ -2379,6 +2379,10 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                         resourceLogs, burstStartMs, drainEndMs, commitClock, storeClock, json);
                                         report.put("openingResourceSamples", resources.opening());
                                         report.put("resourceWindow", resources);
+                                        if (INTEGRATED && SQL_INBOX && hotApiPort != 0 && mixed) {
+                                                report.put("inboxWorkerDiagnostics", InboxWorkerDiagnostics.report(
+                                                                resources, WORKER_COUNT, 0L, hotDurationSeconds));
+                                        }
                                         if (sessionReads != null) {
                                                 report.put("compilationScope", CompilationScope.report(
                                                                 resourceLogs, HOT_API_TIER_1, WORKER_TIER_1, API_TIER_1, json));

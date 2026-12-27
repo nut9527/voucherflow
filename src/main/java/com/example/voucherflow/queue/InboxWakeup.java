@@ -6,7 +6,9 @@ import jakarta.annotation.PreDestroy;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +30,7 @@ import org.springframework.stereotype.Component;
 @ConditionalOnProperty(name = "voucherflow.messaging.integrated-claim-flow", havingValue = "true")
 final class InboxWakeup implements MessageListener {
     static final String CHANNEL = "vf:claim:inbox:ready:v1";
+    static final String DIRECT_PREFIX = InboxWorkerChannels.PREFIX;
     private static final int MAX_PENDING = 256;
     // 从第一条成功提交计时，后续提示不重置截止时间。
     private final int coalesceMillis;
@@ -37,8 +40,29 @@ final class InboxWakeup implements MessageListener {
     private final Map<Long, Pending> pending = new HashMap<>();
     private final LinkedHashSet<Long> ready = new LinkedHashSet<>();
     private final StringRedisTemplate redis;
+    private final InboxWorkerChannels channels;
     private final Counter failures;
     private final Counter early;
+    private final Counter received, queued, dequeued, scans, scanned, full, errors;
+    private final Completions hint, scan;
+    private final Counter directed, broadcast;
+
+    private static final String METRIC = "vf.claim.inbox.worker.";
+
+    private record Completions(Counter empty, Counter batches, Counter rows) {
+        Completions(MeterRegistry registry, String origin) {
+            this(registry.counter(METRIC + origin + ".empty"), registry.counter(METRIC + origin + ".batches"),
+                    registry.counter(METRIC + origin + ".rows"));
+        }
+
+        void record(int count) {
+            if (count == 0) empty.increment();
+            else {
+                batches.increment();
+                rows.increment(count);
+            }
+        }
+    }
 
     private static final class Pending {
         long rows;
@@ -54,11 +78,23 @@ final class InboxWakeup implements MessageListener {
         this.coalesceMillis = coalesceMillis;
         this.wakeupRows = wakeupRows;
         this.redis = redis;
+        channels = new InboxWorkerChannels(redis);
         sender.setRemoveOnCancelPolicy(true);
         metrics.gauge("vf.claim.inbox.wakeup.coalesce.ms", this, w -> w.coalesceMillis);
         metrics.gauge("vf.claim.inbox.wakeup.rows", this, w -> w.wakeupRows);
         failures = metrics.counter("vf.claim.inbox.wakeup.errors");
         early = metrics.counter("vf.claim.inbox.wakeup.early");
+        received = metrics.counter(METRIC + "received");
+        queued = metrics.counter(METRIC + "queued");
+        dequeued = metrics.counter(METRIC + "dequeued");
+        scans = metrics.counter(METRIC + "scans");
+        scanned = metrics.counter(METRIC + "scanned");
+        full = metrics.counter(METRIC + "full");
+        errors = metrics.counter(METRIC + "errors");
+        directed = metrics.counter(METRIC + "directed");
+        broadcast = metrics.counter(METRIC + "broadcast");
+        hint = new Completions(metrics, "hint");
+        scan = new Completions(metrics, "scan");
     }
 
     // 仅从已成功退出受理事务的路径调用，不在写线程上等待 Redis。
@@ -88,7 +124,13 @@ final class InboxWakeup implements MessageListener {
         }
         if (batch.expedited) early.increment();
         try {
-            redis.convertAndSend(CHANNEL, Long.toString(campaignId));
+            String id = Long.toString(campaignId);
+            if (channels.sendToOne(id)) {
+                directed.increment();
+            } else {
+                redis.convertAndSend(CHANNEL, id);
+                broadcast.increment();
+            }
         } catch (RuntimeException unavailable) {
             failures.increment(); // 等下一次提示或定期扫描，不积压重试。
         }
@@ -100,7 +142,9 @@ final class InboxWakeup implements MessageListener {
         if (body.length == 0 || body.length > 19) return;
         if (body[0] < '1' || body[0] > '9') return;
         try {
-            offer(Long.parseLong(new String(body, StandardCharsets.US_ASCII)));
+            long campaignId = Long.parseLong(new String(body, StandardCharsets.US_ASCII));
+            received.increment();
+            offer(campaignId);
         } catch (NumberFormatException ignored) {
             // 跨进程提示可能损坏，定期扫描仍可取到真实待办。
         }
@@ -108,7 +152,10 @@ final class InboxWakeup implements MessageListener {
 
     void offer(long campaignId) {
         synchronized (ready) {
-            if (ready.size() < MAX_PENDING && ready.add(campaignId)) ready.notify();
+            if (ready.size() < MAX_PENDING && ready.add(campaignId)) {
+                queued.increment();
+                ready.notify();
+            }
         }
     }
 
@@ -120,8 +167,23 @@ final class InboxWakeup implements MessageListener {
                 if (remaining <= 0) return null;
                 TimeUnit.NANOSECONDS.timedWait(ready, remaining);
             }
+            dequeued.increment();
             return ready.removeFirst();
         }
+    }
+
+    void recordScan(int campaigns) {
+        scans.increment();
+        scanned.increment(campaigns);
+    }
+
+    void recordCompletion(boolean fromScan, int count, boolean fullBatch) {
+        (fromScan ? scan : hint).record(count);
+        if (fullBatch) full.increment();
+    }
+
+    void recordFailure() {
+        errors.increment();
     }
 
     @PreDestroy
@@ -142,7 +204,8 @@ final class InboxWakeup implements MessageListener {
             subscription.setSubscriptionExecutor(new SimpleAsyncTaskExecutor("vf-inbox-subscription-"));
             subscription.setTaskExecutor(Runnable::run);
             subscription.setRecoveryInterval(500);
-            subscription.addMessageListener(wakeup, ChannelTopic.of(CHANNEL));
+            subscription.addMessageListener(wakeup, List.of(
+                    ChannelTopic.of(CHANNEL), ChannelTopic.of(DIRECT_PREFIX + UUID.randomUUID())));
             metrics.gauge("vf.claim.inbox.wakeup.subscribed", subscription,
                     container -> container.isListening() ? 1 : 0);
             return subscription;

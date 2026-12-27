@@ -56,6 +56,7 @@ final class ClaimInboxProcessor {
     private final TransactionTemplate transaction;
     private final boolean protectSellout;
     private final Counter confirmed;
+    private final Counter misses;
 
     ClaimInboxProcessor(CampaignMapper campaigns, ClaimInboxWorkerMapper inbox, LocalClaimBatchWriter writer,
             StockUnitPool stock, ClaimDecisions decisions, TransactionTemplate template,
@@ -69,6 +70,7 @@ final class ClaimInboxProcessor {
         this.publisher = publisher.orElse(null);
         this.protectSellout = protectSellout;
         confirmed = metrics.counter("vf.claim.inbox.sellout.confirmed");
+        misses = metrics.counter("vf.claim.inbox.worker.misses");
         this.transaction = new TransactionTemplate(template.getTransactionManager());
         transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         transaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
@@ -172,7 +174,10 @@ final class ClaimInboxProcessor {
     private Outcome issue(long campaignId, int limit) {
         if (publisher != null) {
             var locked = inbox.lockDueBatch(campaignId, limit);
-            if (locked.isEmpty()) return IDLE;
+            if (locked.isEmpty()) {
+                misses.increment();
+                return IDLE;
+            }
             var batch = locked.get();
             return issueLocked(requireInboxRoute(batch), batch.getPending());
         }
