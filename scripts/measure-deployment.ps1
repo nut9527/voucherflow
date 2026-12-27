@@ -11,6 +11,8 @@ param(
     [ValidateRange(0,500)][int]$DirectBurstWaitMs = 0,
     [ValidateSet(512,4096)][int]$WorkerSlots = 4096,
     [switch]$StoreProbe,
+    [switch]$MysqlLogSamples,
+    [ValidateRange(0,100000)][int]$MysqlGroupNoDelayCount = 0,
     [switch]$BatchTrace,
     [switch]$StoreLockControl,
     [switch]$MavenOffline,
@@ -26,14 +28,16 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $unified = $Window -in 'Unified','UnifiedCompare'
+if ($MysqlLogSamples -and !$unified) { throw '-MysqlLogSamples 仅用于统一入口验收' }
+if ($MysqlGroupNoDelayCount -and $Window -ne 'Unified') { throw '组提交提前结束等待仅用于单一 Unified 候选' }
 if ($unified) {
     if (($Entry -and $Entry -ne 'gateway') -or ($GatewayPath -and $GatewayPath -ne 'bridge') -or
             ($SqlAdmission -and $SqlAdmission -ne 'enforce') -or $SqlFeedbackPolicy -eq 'both' -or
-            $ConnectionPlan -eq 'both' -or $VerifyAcceptance -or $WorkerTier1 -or $ApiTier1 -or
+            $ConnectionPlan -eq 'both' -or $VerifyAcceptance -or
             $GatewayWorkers -ne 1 -or ($PSBoundParameters.ContainsKey('GatewayClient') -and $GatewayClient -ne 'node')) {
         throw '统一验收需要单网关、bridge 路径、Node 客户端、SQL enforce 和唯一连接计划'
     }
-    if ($Window -eq 'UnifiedCompare' -and ($SqlFeedbackPolicy -or $PSBoundParameters.ContainsKey('GatewayEngine') -or $SeparateResultApi)) {
+    if ($Window -eq 'UnifiedCompare' -and ($SqlFeedbackPolicy -or $PSBoundParameters.ContainsKey('GatewayEngine') -or $SeparateResultApi -or $WorkerTier1 -or $ApiTier1)) {
         throw 'UnifiedCompare 固定对照顺序。单一候选配置请使用 Unified'
     }
     $Entry = 'gateway'
@@ -44,7 +48,9 @@ if ($unified) {
     $SqlAdmission = 'enforce'
 }
 $capacityGateway = $Window -eq 'SqlCapacity' -and $Entry -eq 'gateway'
-if ($ApiTier1 -and !$capacityGateway) { throw 'API 一级编译对照仅用于 P4 统一入口' }
+if ($ApiTier1 -and !$capacityGateway -and !($Window -eq 'Unified' -and $SeparateResultApi)) {
+    throw 'API 一级编译对照需要统一网关和独立结果服务'
+}
 if ($capacityGateway -and (!$SeparateResultApi -or $ConnectionPlan -eq 'auto' -or
         $GatewayPath -notin 'host','bridge' -or $VerifyAcceptance)) {
     throw 'P4 网关验证需要独立结果服务、显式单路径和固定连接计划'
@@ -254,6 +260,10 @@ try {
     if ($SqlAdmission) { $candidate.SqlAdmission = $SqlAdmission }
     if ($SqlFeedbackPolicy) { $candidate.SqlFeedbackPolicy = $SqlFeedbackPolicy }
     if ($unified) {
+        $candidate.WorkerTier1 = $WorkerTier1.IsPresent
+        $candidate.ApiTier1 = $ApiTier1.IsPresent
+        $candidate.MysqlLogSamples = $MysqlLogSamples.IsPresent
+        $candidate.MysqlGroupNoDelayCount = $MysqlGroupNoDelayCount
         . (Join-Path $PSScriptRoot 'unified-claim.ps1')
         Invoke-UnifiedClaimSeries -Common $candidate -Compare:($Window -eq 'UnifiedCompare') `
             -Engine $GatewayEngine -Split:$SeparateResultApi -Policy $SqlFeedbackPolicy -Fresh:($ConnectionPlan -eq 'fixed') `

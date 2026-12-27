@@ -8,6 +8,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.example.voucherflow.common.BusinessException;
+import com.example.voucherflow.infrastructure.RedemptionPool;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -20,6 +21,7 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.support.StaticListableBeanFactory;
 
 class DirectClaimConcurrencyTest {
     private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
@@ -53,10 +55,58 @@ class DirectClaimConcurrencyTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"9,8,true,1,6", "3,8,true,1,1", "9,3,true,1,3", "9,8,false,1,8", "9,8,true,0,8"})
+    void onlyQueuedTransactionsLeaveOneOrdinaryConnectionFree(
+            int total, int max, boolean transactionScoped, int waitMs, int limit) {
+        var capacity = withStorePool(total, max, transactionScoped, waitMs);
+        assertThat(metrics.get("vf.claim.direct.limit").gauge().value()).isEqualTo(limit);
+        withSlotsHeld(capacity, limit, () -> {
+            assertThatThrownBy(() -> capacity.execute(() -> 1)).isInstanceOf(AdmissionException.class);
+            return null;
+        });
+        assertThat(capacity.execute(() -> 42)).isEqualTo(42);
+    }
+
+    private DirectClaimConcurrency withStorePool(int total, int max, boolean transactionScoped, int waitMs) {
+        try (var pool = new RedemptionPool(2)) {
+            pool.setMaximumPoolSize(total);
+            pool.afterPropertiesSet();
+            var beans = new StaticListableBeanFactory();
+            beans.addBean("dataSource", pool);
+            return new DirectClaimConcurrency(true, max, 0, metrics, transactionScoped, waitMs,
+                    beans.getBeanProvider(RedemptionPool.class));
+        }
+    }
+
+    @Test
+    void disabledIsolationSkipsTheLimitAndQueue() {
+        var capacity = new DirectClaimConcurrency(false, 1, 0, metrics, true, 500);
+        assertThat(capacity.execute(() -> capacity.execute(() -> 42))).isEqualTo(42);
+        assertThat(metrics.find("vf.claim.direct.limit").gauge()).isNull();
+        assertThat(metrics.find("vf.claim.direct.waiting").gauge()).isNull();
+    }
+
+    @Test
+    void absentStorePoolKeepsTheConfiguredLimit() {
+        var capacity = new DirectClaimConcurrency(true, 8, 0, metrics, true, 1,
+                new StaticListableBeanFactory().getBeanProvider(RedemptionPool.class));
+        assertThat(withSlotsHeld(capacity, 8, () -> 42)).isEqualTo(42);
+        assertThat(metrics.get("vf.claim.direct.limit").gauge().value()).isEqualTo(8);
+    }
+
+    @Test
+    void poolCapDoesNotShrinkTheWaitingQueue() throws Exception {
+        assertQueueCapacity(withStorePool(9, 8, true, 500), 6, 16);
+    }
+
+    @ParameterizedTest
     @CsvSource({"1,1,200", "8,6,200", "1,2,500", "8,16,500"})
     void burstWaitBoundsTheQueueAndRejectsOverflowBeforeAnyWaiterTimesOut(int slots, int limit, int waitMs)
             throws Exception {
-        var capacity = new DirectClaimConcurrency(true, slots, 0, metrics, true, waitMs);
+        assertQueueCapacity(new DirectClaimConcurrency(true, slots, 0, metrics, true, waitMs), slots, limit);
+    }
+
+    private void assertQueueCapacity(DirectClaimConcurrency capacity, int slots, int limit) throws Exception {
         var waiting = metrics.get("vf.claim.direct.waiting").gauge();
         var queued = new ArrayList<Future<Integer>>();
         try (var executor = Executors.newFixedThreadPool(limit)) {

@@ -453,6 +453,33 @@ foreach ($case in $gatewayCases) {
 }
 
 . (Join-Path $PSScriptRoot 'unified-claim.ps1')
+$initial = @{ mode='COMMIT_IO'; offsetMs=500; logFileIo=@(@{}, @{}); explicitCommit=@{attempts=50; totalMs=140} }
+$next = @{ mode='COMMIT_IO'; offsetMs=1500; logFileIo=@(@{}, @{}); explicitCommit=@{attempts=61; totalMs=163} }
+if ((Test-UnifiedCommitSamples @($initial)) -or (Test-UnifiedCommitSamples @($next,$initial)) -or
+        !(Test-UnifiedCommitSamples @($initial,$next))) { throw 'MySQL 提交差分样本判定异常' }
+$next.explicitCommit.attempts = 50
+if (Test-UnifiedCommitSamples @($initial,$next)) { throw '没有新增提交不能计入采样证据' }
+$peers = @{}
+foreach ($role in 'hot-api','store-api','result-api','worker-1','worker-2','worker-3') {
+    $peers["queued-$role.log"] = @{ tieredCompilation=$true; tieredStopAtLevel=4 }
+}
+$scope = @{ verified=$true; peers=[pscustomobject]$peers }
+if (!(Test-UnifiedCompilationScope $scope) -or (Test-UnifiedCompilationScope $scope -WorkerTier1)) {
+    throw '默认编译设置不能当作 Worker 一级编译'
+}
+foreach ($i in 1..3) { $scope.peers."queued-worker-$i.log".tieredStopAtLevel = 1 }
+if (!(Test-UnifiedCompilationScope $scope -WorkerTier1) -or (Test-UnifiedCompilationScope $scope)) {
+    throw 'Worker 一级编译配置判定错误'
+}
+$scope.peers.'queued-result-api.log'.tieredStopAtLevel = 1
+if (Test-UnifiedCompilationScope $scope -WorkerTier1) { throw '不能连带切换结果 API 编译层级' }
+foreach ($role in 'hot-api','store-api') { $scope.peers."queued-$role.log".tieredStopAtLevel = 1 }
+if (!(Test-UnifiedCompilationScope $scope -ApiTier1 -WorkerTier1) -or (Test-UnifiedCompilationScope $scope -ApiTier1)) {
+    throw 'API 和 Worker 一级编译配置判定错误'
+}
+foreach ($role in 'hot-api','store-api','result-api') { $scope.peers."queued-$role.log".tieredStopAtLevel = 4 }
+$scope.peers.PSObject.Properties.Remove('queued-worker-3.log')
+if (Test-UnifiedCompilationScope $scope -WorkerTier1) { throw '缺少 Worker 运行时证据' }
 $limited = New-GatewayResult 10 1
 $limited.accepted--
 $limited.routing.receiptUrlsChecked--

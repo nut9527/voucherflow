@@ -22,6 +22,32 @@ import org.springframework.jdbc.core.ResultSetExtractor;
 
 class QueuedLoadDiagnosticsTest {
     @Test
+    void samplesCommitAndLogWaitsIndependentlyWithoutSessionData() {
+        var jdbc = mock(JdbcTemplate.class);
+        var denied = new PermissionDeniedDataAccessException("private", new SQLException("private", "42000", 1142));
+        var io = List.of(Map.<String, Object>of("miscWaitMs", 10.5));
+        var commit = Map.<String, Object>of("attempts", 42, "totalMs", 400.0, "maxMs", 30.0);
+        when(jdbc.queryForList(contains("file_summary_by_event_name"))).thenReturn(io).thenThrow(denied);
+        when(jdbc.queryForMap(contains("statement/sql/commit"))).thenThrow(denied).thenReturn(commit);
+        var diagnostics = new QueuedLoadDiagnostics(jdbc);
+        long origin = System.nanoTime();
+        diagnostics.sampleCommitIo(origin);
+        diagnostics.sampleCommitIo(origin);
+        var ticks = (List<?>) diagnostics.databaseReport().get("mysqlSampleTimeline");
+        assertThat(ticks).hasSize(2);
+        var first = (Map<?, ?>) ticks.getFirst();
+        var second = (Map<?, ?>) ticks.getLast();
+        assertThat(first.get("logFileIo")).isEqualTo(io);
+        assertThat(first.get("commitError")).isEqualTo("SQLException code=1142");
+        assertThat(second.get("explicitCommit")).isEqualTo(commit);
+        assertThat(second.get("fileIoError")).isEqualTo("SQLException code=1142");
+        assertThat(ticks.toString()).doesNotContain("private");
+        verify(jdbc, times(2)).queryForList(contains("file_summary_by_event_name"));
+        verify(jdbc, times(2)).queryForMap(contains("statement/sql/commit"));
+        verifyNoMoreInteractions(jdbc);
+    }
+
+    @Test
     void samplesHostWithoutQueryingTheDatabaseAndOmitsUnavailableReadings() {
         var jdbc = mock(JdbcTemplate.class);
         var os = mock(OperatingSystemMXBean.class);

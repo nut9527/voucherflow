@@ -161,7 +161,8 @@ docker compose @defaultStack logs -f --tail 100 app claim-hot-api claim-inbox-wo
 | `VF_CLAIM_CONSUMER_THREADS` | 每个 Broker 消费实例的并发数，默认 4 |
 | `VF_CLAIM_WORKER_BATCH_SIZE` | Broker 计数桶每个事务最多处理的笔数，范围 1–4，默认 1。只合并同次拉取中相邻的首次投递，按消息数取得速率额度，库存不足或领取重复时回到逐笔处理 |
 | `VF_CLAIM_WORKER_BUCKET_GROUPS` | 开启后按活动和首选库存桶分组，每批最多 2 笔，每实例并行事务数受消费线程数和连接池共同约束。关闭后使用原批大小 |
-| `VF_WRITE_ISOLATION_ENABLED`、`VF_REDEEM_CONNECTIONS`、`VF_DIRECT_CONCURRENCY` | 主应用从连接池划出 2 个供核销使用。直领事务默认最多 8 个在途。独立 Worker 使用自己的连接池 |
+| `VF_MYSQL_GROUP_NO_DELAY_COUNT=0` | 主库 binlog 组提交等待保持 2,000 微秒。0 禁用按事务数提前结束等待，设为 4 则组内达到 4 笔时结束等待，不降低双 1 持久化级别。修改后需重建主库容器才生效。参见[隔离对照与限制](../perf/queued-claim.md#mysql-提交与连接池复测) |
+| `VF_WRITE_ISOLATION_ENABLED`、`VF_REDEEM_CONNECTIONS`、`VF_DIRECT_CONCURRENCY` | 主应用默认划出 2 条核销连接，直领配置上限为 8。开启写隔离、事务级许可且突发等待大于 0 时，实际直领上限取配置值和 `max(1, 通用池大小 − 1)` 的较小值，查看 `vf.claim.direct.limit`。例如总池 9 条、核销 2 条，直领最多 6 笔并行，给查券和后台履约留出余量。通用池只有 1 条时仍可直领。队列容量按配置上限计算。独立 Worker 使用自己的连接池 |
 | `VF_DIRECT_BURST_WAIT_MS=0` | 0 保留 Compose 原有的 5 ms 等待。启用写隔离后，1–200 ms 最多允许 `min(VF_DIRECT_CONCURRENCY, 6)` 人排队，201–500 ms 允许 `2 × min(VF_DIRECT_CONCURRENCY, 8)` 人。每次写事务开始前公平排队，队满或超时返回 429。重试另计，回查仍用原时限。观察 `vf.claim.direct.waiting` 和 `vf.claim.direct.wait.granted` |
 | `VF_CLAIM_STATUS_CACHE_ENABLED`、`VF_CLAIM_STATUS_DB_CONCURRENCY` | API 和 Worker 同时开启后，状态查询优先读本人领取结果缓存。临时状态有效 2 秒，终态 10 分钟。每台 API 默认允许 4 个并发回源，同一领取合并查询 |
 | `VF_CLAIM_RESULT_WAIT_ENABLED`、`VF_CLAIM_RESULT_WAIT_SUBSCRIBE_ENABLED` | 默认开启有界等待。两个 HTTP 入口订阅结果通知。SQL Worker 在提交后发出唤醒信号，自身关闭订阅 |

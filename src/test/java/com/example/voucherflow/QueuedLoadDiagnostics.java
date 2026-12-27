@@ -159,6 +159,36 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
         sampleDatabase(null, false);
     }
 
+    // 复用驱动连接，在每秒中点取累计值，错开持续窗口第 10、50 秒的主库快照。
+    void scheduleCommitIo(long startNanos) {
+        sampler.scheduleAtFixedRate(() -> sampleCommitIo(startNanos),
+                startNanos + TimeUnit.MILLISECONDS.toNanos(500) - System.nanoTime(),
+                TimeUnit.SECONDS.toNanos(1), TimeUnit.NANOSECONDS);
+    }
+
+    void sampleCommitIo(long startNanos) {
+        var tick = new LinkedHashMap<String, Object>();
+        long start = System.nanoTime();
+        tick.put("mode", "COMMIT_IO");
+        tick.put("driverStartEpochMs", System.currentTimeMillis());
+        tick.put("offsetMs", TimeUnit.NANOSECONDS.toMillis(start - startNanos));
+        sampleLogFiles(tick, start);
+        try {
+            // 统计服务端显式 COMMIT，不把 Hikari 等待或隐式提交算进来。
+            tick.put("explicitCommit", jdbc.queryForMap("""
+                    SELECT COUNT_STAR AS attempts, SUM_TIMER_WAIT/1000000000 AS totalMs,
+                           MAX_TIMER_WAIT/1000000000 AS maxMs
+                    FROM performance_schema.events_statements_summary_global_by_event_name
+                    WHERE EVENT_NAME='statement/sql/commit'
+                    """));
+        } catch (DataAccessException error) {
+            tick.put("commitError", failure(error));
+        }
+        tick.put("durationMs", (System.nanoTime() - start) / 1_000_000.0);
+        tick.put("driverEndEpochMs", System.currentTimeMillis());
+        mysqlSampleTimeline.add(tick);
+    }
+
     // 与其他 MySQL 采样互斥，复用驱动的一条连接。上次拒绝在热门开场后第 25 秒。
     void sampleStore(long hotStartNanos) {
         sampler.scheduleWithFixedDelay(new Runnable() {

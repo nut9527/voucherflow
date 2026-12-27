@@ -21,6 +21,31 @@ function Get-UnifiedClaimPlan {
     }
 }
 
+function Test-UnifiedCompilationScope {
+    param($Scope, [switch]$WorkerTier1, [switch]$ApiTier1)
+    # 独立结果部署包含三个 API 和三个 Worker，逐个核对进程上报的实际配置。
+    if ($Scope.verified -ne $true -or $Scope.peers.PSObject.Properties.Name.Count -ne 6) { return $false }
+    foreach ($name in 'hot-api','store-api','result-api','worker-1','worker-2','worker-3') {
+        $peer = $Scope.peers."queued-$name.log"
+        $limited = if ($name -like 'worker-*') { $WorkerTier1 } else { $ApiTier1 }
+        $level = if ($limited) { 1 } else { 4 }
+        if ($peer.tieredCompilation -ne $true -or $peer.tieredStopAtLevel -ne $level) { return $false }
+    }
+    return $true
+}
+
+function Test-UnifiedCommitSamples {
+    param($Samples)
+    # 只有预热留下的累计值或单个采样时，无法复算本轮服务端 COMMIT 均值。
+    $usable = @($Samples | Where-Object {
+        $_.mode -eq 'COMMIT_IO' -and $_.logFileIo.Count -eq 2 -and
+        $null -ne $_.explicitCommit.attempts -and $null -ne $_.explicitCommit.totalMs
+    })
+    return $usable.Count -ge 2 -and $usable[-1].offsetMs -gt $usable[0].offsetMs -and
+        $usable[-1].explicitCommit.attempts -gt $usable[0].explicitCommit.attempts -and
+        $usable[-1].explicitCommit.totalMs -gt $usable[0].explicitCommit.totalMs
+}
+
 function Test-UnifiedRedisStartupTimeout {
     param([string]$Directory)
     if (!(Test-Path -LiteralPath $Directory -PathType Container) -or
@@ -66,6 +91,8 @@ function Invoke-UnifiedClaimSeries {
             $files.lookupSha256 = if ($job.Separate) { 'deploy/gateway/lookup-recovery.inc' } else { 'deploy/gateway/lookup-hot.inc' }
         }
         if ($job.Separate) { $files.resultOverlaySha256 = 'deploy/compose.claim-result-bench.yaml' }
+        if ($options.WorkerTier1) { $files.workerTierOverlaySha256 = 'deploy/compose.claim-worker-tier1-bench.yaml' }
+        if ($options.ApiTier1) { $files.apiTierOverlaySha256 = 'deploy/compose.claim-api-tier1-bench.yaml' }
         $hashes = @{}
         foreach ($key in $files.Keys) { $hashes[$key] = (Get-FileHash -LiteralPath (Join-Path $project $files[$key])).Hash }
         Write-Host "UNIFIED start=$($records.Count+1)/$($jobs.Count) group=$($job.Group) engine=$($job.Engine) split=$($job.Separate) policy=$($job.Policy) hot=$seconds"
@@ -106,6 +133,16 @@ function Invoke-UnifiedClaimSeries {
         $issues = @(Get-QueueGatewayFailures -Result $row -BurstSeconds $seconds -GatewayEngine $job.Engine `
             -GatewayPath bridge -NewClaimsPerSecond $rate -SqlAdmission enforce -SqlFeedbackPolicy $job.Policy)
         if ($executionFailed) { $issues += '压测驱动执行或一致性断言失败' }
+        if ($job.Separate -and ($row.environment.workerTier1 -isnot [bool] -or
+                $row.environment.workerTier1 -ne $options.WorkerTier1 -or
+                $row.environment.apiTier1 -isnot [bool] -or $row.environment.apiTier1 -ne $options.ApiTier1 -or
+                !(Test-UnifiedCompilationScope -Scope $row.compilationScope -WorkerTier1:($options.WorkerTier1) -ApiTier1:($options.ApiTier1)))) {
+            $issues += '独立结果部署的三个 API 或三个 Worker 编译层级不符'
+        }
+        if ($options.MysqlLogSamples -and (!$row.environment.mysqlLogSamples -or
+                !(Test-UnifiedCommitSamples $row.apiDiagnostics.mysqlSampleTimeline))) {
+            $issues += '缺少 MySQL 提交与日志文件采样'
+        }
         if ($actual.imageId -ne $ExpectedImages[$Image] -or $actual.supplierImageId -ne $ExpectedImages["$Image-supplier"] -or
                 $actual.gatewayImageId -ne $gatewayImages[$job.Engine] -or $row.workerJarSha256 -ne $JarHash -or
                 $job.Separate -ne ($row.environment.resultApiLayout -eq 'separate-result-api')) {

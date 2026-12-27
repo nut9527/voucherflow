@@ -153,6 +153,8 @@ final class DeployedPeers implements AutoCloseable {
             follow(results, hotLog.resolveSibling("queued-result-api.log"), "VF_FLOW_READY ");
             evidence.put("resultImageId", results.getImageId());
             evidence.put("resultOverlaySha256", digest(Path.of("deploy/compose.claim-result-bench.yaml")));
+            if (env.containsKey("VF_BENCH_WORKER_TIER_1"))
+                evidence.put("workerTierOverlaySha256", digest(Path.of("deploy/compose.claim-worker-tier1-bench.yaml")));
             if (env.containsKey("VF_BENCH_API_TIER_1"))
                 evidence.put("apiTierOverlaySha256", digest(Path.of("deploy/compose.claim-api-tier1-bench.yaml")));
         }

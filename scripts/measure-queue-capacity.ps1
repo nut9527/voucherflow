@@ -28,6 +28,7 @@ param(
     [switch]$WorkerCapacity,
     [switch]$MysqlWriteHeadroom,
     [switch]$MysqlGroupCommit,
+    [ValidateRange(0,100000)][int]$MysqlGroupNoDelayCount = 0,
     [switch]$IssueStages,
     [switch]$IssueValues,
     [string]$MysqlStorageRoot,
@@ -70,6 +71,7 @@ param(
     [switch]$LockSamples,
     [switch]$SessionSamples,
     [switch]$StoreProbe,
+    [switch]$MysqlLogSamples,
     [switch]$StoreLockControl,
     [switch]$RequireMilestone,
     [switch]$Both600Windows,
@@ -95,8 +97,8 @@ $ErrorActionPreference = 'Stop'
 if ($VerifyAcceptance -and (!$DeploymentImage -or !$ResultApiConnections -or $GatewayEngine -ne 'nginx')) {
     throw '受理故障验证需要隔离的 Nginx 和独立结果服务'
 }
-if ($ApiTier1 -and (!$SqlCapacityCase -or !$ResultApiConnections -or $RoutingEntry -ne 'gateway' -or $HotApiTier1)) {
-    throw 'API 一级编译对照需要 P4 统一入口和独立结果服务'
+if ($ApiTier1 -and (!$DeploymentImage -or !$ResultApiConnections -or $RoutingEntry -ne 'gateway' -or $HotApiTier1)) {
+    throw 'API 一级编译对照需要部署镜像、统一网关和独立结果服务'
 }
 if ($WorkerTier1 -and (!$DeploymentImage -or !$ResultApiConnections -or $HotApiTier1)) {
     throw 'Worker 编译对照需要独立结果部署'
@@ -206,6 +208,11 @@ if ($IngressOutput -eq 'Quiet' -and ($HotApiAtomicSessionTouch -or $SessionSampl
 if ($StoreLockControl -and (!$StoreProbe -or $BurstSeconds -ne 10 -or $MixedSeconds -ne 60 -or
         $Rounds -ne 1 -or ($Scenarios -join ',') -ne 'mixed')) {
     throw '锁等待对照需要 -StoreProbe 且仅支持单轮混合突发'
+}
+if ($MysqlGroupNoDelayCount -and !$MysqlGroupCommit) { throw '-MysqlGroupNoDelayCount 需要 -MysqlGroupCommit' }
+if ($MysqlLogSamples -and (!$DeploymentImage -or !$DockerPeers -or !$SqlInbox -or !$IngressDiagnostics -or
+        $SessionSamples -or $LockSamples -or $StoreProbe)) {
+    throw '-MysqlLogSamples 仅用于隔离部署，不能与其他 MySQL 采样同时使用'
 }
 if ($StoreProbe -and (!$DeploymentImage -or !$DockerStoreApi -or !$SqlInbox -or !$IngressDiagnostics -or
         $SessionSamples -or $LockSamples -or $WorkerCapacity -or $RequireMilestone)) {
@@ -329,6 +336,7 @@ foreach ($caseName in $Cases) {
         "-Dvf.load.workerCapacity=$($WorkerCapacity.IsPresent.ToString().ToLowerInvariant())",
         "-Dvf.load.mysqlWriteHeadroom=$($MysqlWriteHeadroom.IsPresent.ToString().ToLowerInvariant())",
         "-Dvf.load.mysqlGroupCommit=$($MysqlGroupCommit.IsPresent.ToString().ToLowerInvariant())",
+        "-Dvf.load.mysqlGroupNoDelayCount=$MysqlGroupNoDelayCount",
         "-Dvf.load.separateStoreApi=$($SeparateStoreApi.IsPresent.ToString().ToLowerInvariant())",
         "-Dspring.datasource.hikari.maximum-pool-size=$ApiConnections",
         "-Dvoucherflow.write-isolation.enabled=$($WriteIsolation.IsPresent.ToString().ToLowerInvariant())",
@@ -338,6 +346,7 @@ foreach ($caseName in $Cases) {
         "-Dvoucherflow.messaging.feedback.mode=$FeedbackMode", "-Dvf.load.lockSamples=$($LockSamples.IsPresent)",
         "-Dvf.load.sessionSamples=$($SessionSamples.IsPresent)",
         "-Dvf.load.storeProbe=$($StoreProbe.IsPresent)",
+        "-Dvf.load.mysqlLogSamples=$($MysqlLogSamples.IsPresent)",
         "-Dvf.load.storeLockControl=$($StoreLockControl.IsPresent)",
         "-Dvoucherflow.messaging.feedback.max-rate=$FeedbackMaxRate", "-Dvoucherflow.messaging.service-rate=$ServiceRate",
         "-Dvoucherflow.messaging.queue-budget=${QueueBudgetSeconds}s",

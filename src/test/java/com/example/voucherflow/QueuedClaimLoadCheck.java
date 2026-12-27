@@ -153,6 +153,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
         static final boolean LOCK_SAMPLES = Boolean.getBoolean("vf.load.lockSamples");
         static final boolean SESSION_SAMPLES = Boolean.getBoolean("vf.load.sessionSamples");
         static final boolean STORE_PROBE = Boolean.getBoolean("vf.load.storeProbe");
+        static final boolean MYSQL_LOG_SAMPLES = Boolean.getBoolean("vf.load.mysqlLogSamples");
         static final boolean STORE_LOCK_CONTROL = Boolean.getBoolean("vf.load.storeLockControl");
         static final boolean CONNECTION_ATTRIBUTION = Boolean.getBoolean("vf.load.connectionAttribution");
         private static final int PEER_HTTP_PORT = 8080;
@@ -711,13 +712,22 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 if (VERIFY_ACCEPTANCE)
                         assertThat(DEPLOYED && SQL_INBOX && "gateway".equals(ENTRY) && RESULT_API_CONNECTIONS > 0)
                                         .as("Acceptance exercise requires isolated SQL peers").isTrue();
-                if (LOCK_SAMPLES || SESSION_SAMPLES || STORE_PROBE || VERIFY_ACCEPTANCE) {
+                if (MYSQL_LOG_SAMPLES)
+                        assertThat(DEPLOYED && COMPARE_CLOCKS && !LOCK_SAMPLES && !SESSION_SAMPLES && !STORE_PROBE
+                                        && Boolean.getBoolean("vf.load.apiDiagnostics"))
+                                        .as("Log sampling requires an isolated deployment and the driver sampler").isTrue();
+                if (LOCK_SAMPLES || SESSION_SAMPLES || STORE_PROBE || VERIFY_ACCEPTANCE || MYSQL_LOG_SAMPLES) {
                         // Grant the benchmark account visibility into locks on this disposable MySQL instance.
                         try (var conn = java.sql.DriverManager.getConnection(
                                 database.getJdbcUrl(), "root", database.getPassword());
                                 var grant = conn.createStatement()) {
-                                grant.execute("GRANT SELECT ON performance_schema.* TO 'vf_test'@'%'");
-                                grant.execute("GRANT PROCESS ON *.* TO 'vf_test'@'%'");
+                                if (LOCK_SAMPLES || SESSION_SAMPLES || STORE_PROBE || VERIFY_ACCEPTANCE) {
+                                        grant.execute("GRANT SELECT ON performance_schema.* TO 'vf_test'@'%'");
+                                        grant.execute("GRANT PROCESS ON *.* TO 'vf_test'@'%'");
+                                } else {
+                                        grant.execute("GRANT SELECT ON performance_schema.file_summary_by_event_name TO 'vf_test'@'%'");
+                                        grant.execute("GRANT SELECT ON performance_schema.events_statements_summary_global_by_event_name TO 'vf_test'@'%'");
+                                }
                                 // Only the instrumented Docker run's disposable MySQL instance. No history or SQL capture.
                                 if (COMPARE_CLOCKS && (LOCK_SAMPLES || SESSION_SAMPLES || STORE_PROBE)) {
                                         grant.executeUpdate("UPDATE performance_schema.setup_consumers SET ENABLED='YES' "
@@ -1008,7 +1018,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         if (SEPARATE_STORE_API) logs.add(storeApiLog);
                                         var evidence = Map.of("phase", "warmup", "mixedStarted", false,
                                                         "hotApiTier1", HOT_API_TIER_1,
-                                                        "compilationScope", CompilationScope.report(logs, HOT_API_TIER_1, WORKER_TIER_1, json),
+                                                        "compilationScope", CompilationScope.report(logs, HOT_API_TIER_1,
+                                                                        WORKER_TIER_1, API_TIER_1, json),
                                                         "workerJarSha256", artifactHash,
                                                         "sessionReads", sessionReads.report(hotApiLog).warmup());
                                         Files.writeString(report.resolveSibling("warmup-failure.json"),
@@ -1167,11 +1178,14 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 environment.put("mysqlCapacity", mysqlCapacity);
                 var logSettings = jdbc.queryForMap("""
                                 SELECT @@GLOBAL.innodb_log_writer_threads + 0 AS dedicatedLogWriters,
-                                       @@GLOBAL.binlog_group_commit_sync_delay AS groupSyncDelayUs
+                                       @@GLOBAL.binlog_group_commit_sync_delay AS groupSyncDelayUs,
+                                       @@GLOBAL.binlog_group_commit_sync_no_delay_count AS groupNoDelayCount
                                 """);
                 if (Boolean.getBoolean("vf.load.mysqlGroupCommit")) {
                         assertThat(((Number) logSettings.get("dedicatedLogWriters")).intValue()).isZero();
                         assertThat(((Number) logSettings.get("groupSyncDelayUs")).intValue()).isEqualTo(2000);
+                        assertThat(((Number) logSettings.get("groupNoDelayCount")).intValue())
+                                        .isEqualTo(Integer.getInteger("vf.load.mysqlGroupNoDelayCount", 0));
                 }
                 environment.put("mysqlLogSettings", logSettings);
                 environment.put("mysqlDurability", jdbc.queryForMap("""
@@ -1218,6 +1232,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 environment.put("inboxBatchLookup", INBOX_BATCH_LOOKUP);
                 environment.put("hotApiProcessors", hotProcessorHint(false));
                 environment.put("hotApiTier1", HOT_API_TIER_1);
+                environment.put("workerTier1", WORKER_TIER_1);
+                environment.put("mysqlLogSamples", MYSQL_LOG_SAMPLES);
                 environment.put("apiTier1", API_TIER_1);
                 if (RESULT_API_CONNECTIONS > 0) environment.put("resultApiProcessors", hotProcessorHint(true));
                 environment.put("apiActiveProcessorCountScope", "JVM sizing hints on shared host");
@@ -1988,6 +2004,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         long burstStartNs = startNs + TimeUnit.SECONDS.toNanos(surgeStart);
                         long burstEndNs = burstStartNs + hotCount * 1_000_000_000L / burstRate;
                         if (STORE_PROBE) diagnostics.sampleStore(burstStartNs);
+                        if (MYSQL_LOG_SAMPLES) diagnostics.scheduleCommitIo(startNs);
                         var lockControl = STORE_LOCK_CONTROL ? monitor.schedule(
                                         () -> holdTestCampaign(direct, burstStartNs),
                                         burstStartNs + TimeUnit.MILLISECONDS.toNanos(25_020) - System.nanoTime(),
@@ -2322,7 +2339,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         report.put("resourceWindow", resources);
                                         if (sessionReads != null) {
                                                 report.put("compilationScope", CompilationScope.report(
-                                                                resourceLogs, HOT_API_TIER_1, WORKER_TIER_1, json));
+                                                                resourceLogs, HOT_API_TIER_1, WORKER_TIER_1, API_TIER_1, json));
                                                 report.put("requestResume", RequestResumeDiagnostics.report(log,
                                                                 resources.samples().get(log.getFileName().toString()),
                                                                 burstStartMs, burstEndMs, commitClock));
@@ -2415,6 +2432,10 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         });
                                 }
                                 report.put("storeClaimRejections", storeReport);
+                                if (storeApiPort != 0 && DIRECT_BURST_WAIT_MS > 0 && INTEGRATED) {
+                                        var limit = apiMeter(storeApiPort, "vf.claim.direct.limit", null);
+                                        report.put("directConcurrencyLimit", (int) meterStatistic(limit, "VALUE"));
+                                }
                                 report.put("storePermitContention", Map.of(
                                                 "contended", storeCounter("vf.claim.direct.contended", null, null) - contended,
                                                 "grantedAfterWait", storeCounter("vf.claim.direct.wait.granted", null, null) - granted));

@@ -10,7 +10,31 @@
 
 ### 统一网关六轮
 
-[Redis 与门店复测](#redis-与门店复测) · [首轮实测与判定](results/unified-claims-20261227.json) · [运行编排](../scripts/unified-claim.ps1) · [验收门槛](../scripts/queue-capacity-milestone.ps1)
+[MySQL 提交与连接池复测](#mysql-提交与连接池复测) · [Redis 与门店复测](#redis-与门店复测) · [首轮实测与判定](results/unified-claims-20261227.json) · [运行编排](../scripts/unified-claim.ps1) · [验收门槛](../scripts/queue-capacity-milestone.ps1)
+
+#### MySQL 提交与连接池复测
+
+2026-12-27，本机 Docker。对比[上轮六轮](results/redis-store-20261227.json)和[本轮报告](results/mysql-pool-20261227.json)的 `measurements.final`。六轮均核对镜像、网关连接、实际 JVM 编译层级及双 1 持久化配置。第 4 轮通过，总计 **1/6，整组未通过**。门店总失败从 55 降到 52，全部为第 1 轮的并发拒绝。保留现有部署默认值。
+
+| 窗口 | 最终见券人数合计 | 计划发起至 202 P95 中位数 | 计划发起至本人见券 P95 中位数 | 门店失败 |
+| --- | --- | --- | --- | --- |
+| 10 秒 × 3 | 16,026 → 14,621 | 675 → 414 ms | 2,020 → 944 ms | 38 → 52 |
+| 60 秒 × 3 | 103,135 → 108,000 | 175 → 141 ms | 460 → 347 ms | 17 → 0 |
+
+三轮持续负载均有 36,000 人两秒内见券、6,200 笔门店业务成功。中段分别确认 23,994、23,768、23,991 张，未证明积压不增长。首轮短窗缺少有效校时，2,621 人最终见券，两秒达标数缺测。该轮热门期主机 CPU 平均 99.02%，直领等许可 P95 为 270.75 ms。随后两轮短窗均收齐 6,000 张券，回执 P95 分别为 65 和 414 ms。主机负载存在波动，不能据中位数断言短窗已稳定。
+
+```powershell
+# 需要下文列出的镜像和本地 Maven 依赖。独立测量在临时 MySQL 内按 0、4、4、0 切换阈值
+. .\scripts\project-runtime.ps1
+Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dit.test=MySqlCommitGroupCheck','failsafe:integration-test','failsafe:verify')
+
+# 仅在统一入口的独立结果服务候选上组合两个编译选项
+.\scripts\measure-deployment.ps1 -MavenOffline -Window Unified -GatewayEngine nginx -SeparateResultApi -SqlFeedbackPolicy balanced -DirectBurstWaitMs 500 -WorkerTier1 -ApiTier1 -MysqlGroupNoDelayCount 4 -MysqlLogSamples
+```
+
+- **提交实验。** [MySqlCommitGroupCheck](../src/test/java/com/example/voucherflow/support/MySqlCommitGroupCheck.java) 使用同一临时库，每线程独立连接、独立主键行，屏障后同步提交。每档 8 线程共 1,920 个样本，JDBC 提交均值 6.58 → 4.57 ms，下降 30.6%。1 线程每档 240 个样本，均值 6.51 → 6.11 ms，两次 P95 交叉。此结果不代表线上 HTTP 提速幅度。默认最大等待 2,000 微秒，阈值 0 不提前结束，4 表示凑齐 4 个事务时停止等待。主库可用 `VF_MYSQL_GROUP_NO_DELAY_COUNT` 单独配置，压测仅作用于临时容器。
+- **门店观测。** 两个额外诊断轮在隔离副本中单跑 10 秒网关突发并开启 `StoreProbe`，不计六轮。基线为 `ba5f54b`，中间版启用连接池封顶、阈值 4 和 Worker 一级编译。直领借连接 P95 从 12.63 降至 0.04 ms，提交 P95 从 109.53 降至 94.02 ms，等许可 P95 从 15.07 升至 62.43 ms。并发上限读取 `vf.claim.direct.limit`，本轮实际 6，等待队列仍为 16。
+- **正式采样。** `-MysqlLogSamples` 复用驱动连接，在每秒中点读取 `performance_schema` 中的显式提交和日志文件累计统计，写入 `apiDiagnostics.mysqlSampleTimeline`。服务端均值由相邻或首末有效样本的耗时增量除以次数增量。MISC 包含同步、打开和关闭，不能等同于刷盘。门店本地分段与跨进程时钟分开核验。日志计时仅含成功请求，需同时看拒绝数。
 
 #### Redis 与门店复测
 

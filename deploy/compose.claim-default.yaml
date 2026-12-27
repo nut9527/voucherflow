@@ -63,6 +63,7 @@ services:
       - --innodb-redo-log-capacity=512M
       - --innodb-log-writer-threads=OFF
       - --binlog-group-commit-sync-delay=2000
+      - --binlog-group-commit-sync-no-delay-count=${VF_MYSQL_GROUP_NO_DELAY_COUNT:-0}
       - --innodb-flush-log-at-trx-commit=1
       - --sync-binlog=1
   app:

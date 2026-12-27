@@ -17,6 +17,18 @@ public class MySqlTestConfiguration {
     @Bean
     @ServiceConnection
     MySQLContainer mysqlContainer() throws IOException {
+        var mysql = isolatedMySql(Boolean.getBoolean("vf.load.mysqlWriteHeadroom"),
+                Boolean.getBoolean("vf.load.mysqlGroupCommit"), Integer.getInteger("vf.load.mysqlGroupNoDelayCount", 0));
+        String scratch = System.getProperty("vf.load.mysqlScratch", "");
+        if (!scratch.isBlank()) {
+            Path directory = verifiedScratch(Path.of(scratch));
+            mysql.withLabel("vf.mysql.scratch", directory.getFileName().toString())
+                    .withFileSystemBind(directory.toString(), "/var/lib/mysql", BindMode.READ_WRITE);
+        }
+        return mysql;
+    }
+
+    static MySQLContainer isolatedMySql(boolean writeHeadroom, boolean groupCommit, int threshold) {
         MySQLContainer mysql = new MySQLContainer(
                         DockerImageName.parse(
                                 "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902"))
@@ -24,24 +36,19 @@ public class MySqlTestConfiguration {
                 .withUsername("vf_test")
                 .withPassword("isolated-test-password");
         var args = new java.util.ArrayList<>(java.util.List.of("--default-time-zone=+00:00", "--character-set-server=utf8mb4"));
-        if (Boolean.getBoolean("vf.load.mysqlWriteHeadroom")) {
+        if (writeHeadroom) {
             args.add("--innodb-buffer-pool-size=512M");
             args.add("--innodb-redo-log-capacity=512M");
         }
-        if (Boolean.getBoolean("vf.load.mysqlGroupCommit")) {
+        if (groupCommit) {
             // Coalesce concurrent fsyncs on the disposable instance. Both logs remain synchronous.
             args.add("--innodb-log-writer-threads=OFF");
             args.add("--binlog-group-commit-sync-delay=2000");
+            if (threshold > 0) args.add("--binlog-group-commit-sync-no-delay-count=" + threshold);
         }
-        if (Boolean.getBoolean("vf.load.mysqlWriteHeadroom") || Boolean.getBoolean("vf.load.mysqlGroupCommit")) {
+        if (writeHeadroom || groupCommit) {
             args.add("--innodb-flush-log-at-trx-commit=1");
             args.add("--sync-binlog=1");
-        }
-        String scratch = System.getProperty("vf.load.mysqlScratch", "");
-        if (!scratch.isBlank()) {
-            Path directory = verifiedScratch(Path.of(scratch));
-            mysql.withLabel("vf.mysql.scratch", directory.getFileName().toString())
-                    .withFileSystemBind(directory.toString(), "/var/lib/mysql", BindMode.READ_WRITE);
         }
         return mysql.withCommand(args.toArray(String[]::new));
     }
