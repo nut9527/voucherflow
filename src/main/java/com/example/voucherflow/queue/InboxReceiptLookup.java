@@ -42,6 +42,7 @@ final class InboxReceiptLookup implements AutoCloseable {
     }
 
     private final ClaimInboxAdmissionMapper inbox;
+    private final BrokerClaimAdmissions broker;
     private final long waitMillis;
     private final InboxBorrowTiming borrow;
     private final DistributionSummary rows;
@@ -51,6 +52,7 @@ final class InboxReceiptLookup implements AutoCloseable {
     private final InboxSellouts sellouts;
     private final ArrayBlockingQueue<Request> queue = new ArrayBlockingQueue<>(256);
     private final Map<Key, Request> waiting = new HashMap<>();
+    private List<Request> reading = List.of();
     private final Thread worker;
     private volatile boolean closed;
 
@@ -60,17 +62,29 @@ final class InboxReceiptLookup implements AutoCloseable {
 
     InboxReceiptLookup(ClaimInboxAdmissionMapper inbox, MeterRegistry metrics, long waitMillis,
             boolean batched, InboxSellouts sellouts) {
+        this(inbox, metrics, waitMillis, batched, sellouts, null);
+    }
+
+    InboxReceiptLookup(BrokerClaimAdmissions broker, MeterRegistry metrics, long waitMillis) {
+        this(null, metrics, waitMillis, true, null, broker);
+    }
+
+    private InboxReceiptLookup(ClaimInboxAdmissionMapper inbox, MeterRegistry metrics, long waitMillis,
+            boolean batched, InboxSellouts sellouts, BrokerClaimAdmissions broker) {
         this.inbox = inbox;
+        this.broker = broker;
         this.sellouts = sellouts;
         this.waitMillis = waitMillis;
-        borrow = new InboxBorrowTiming(metrics, "lookup");
-        rows = metrics.summary("vf.claim.inbox.admission.lookup.rows");
-        overloaded = metrics.counter("vf.claim.inbox.admission.lookup.overloaded");
-        timeouts = metrics.counter("vf.claim.inbox.admission.lookup.timeouts");
-        joined = metrics.counter("vf.claim.inbox.admission.lookup.joined");
-        metrics.gauge("vf.claim.inbox.admission.lookup.depth", queue, ArrayBlockingQueue::size);
+        borrow = broker == null ? new InboxBorrowTiming(metrics, "lookup") : null;
+        var prefix = broker == null ? "vf.claim.inbox.admission.lookup." : "vf.claim.broker.lookup.";
+        rows = metrics.summary(prefix + "rows");
+        overloaded = metrics.counter(prefix + "overloaded");
+        timeouts = metrics.counter(prefix + "timeouts");
+        joined = metrics.counter(prefix + "joined");
+        metrics.gauge(prefix + "depth", queue, ArrayBlockingQueue::size);
         worker = batched || sellouts != null
-                ? Thread.ofPlatform().daemon().name("vf-inbox-receipt-lookup").start(this::run) : null;
+                ? Thread.ofPlatform().daemon().name(broker == null
+                        ? "vf-inbox-receipt-lookup" : "vf-broker-receipt-lookup").start(this::run) : null;
     }
 
     boolean check(long campaign, long user, UUID claim) {
@@ -135,9 +149,10 @@ final class InboxReceiptLookup implements AutoCloseable {
     private void run() {
         try {
             while (!closed) {
-                // 直接取走积压，不额外等待凑批。
                 var batch = new ArrayList<Request>(MAX_BATCH);
                 batch.add(queue.take());
+                // 仅 Broker 限流回查短暂收集同批请求。已有积压或 SQL 入口直接取走。
+                if (broker != null && queue.isEmpty() && waitMillis > 12) Thread.sleep(6);
                 queue.drainTo(batch, MAX_BATCH - 1);
                 if (sellouts != null) {
                     resolveMixed(batch);
@@ -222,10 +237,22 @@ final class InboxReceiptLookup implements AutoCloseable {
     private void resolve(long campaign, List<Request> requests) {
         if (closed) return;
         try {
-            var users = requests.stream().map(r -> r.key.user).distinct().toList();
+            if (broker != null) {
+                // 同号只共享尚未开始的查询。确认可能在 SELECT 读到空结果后提交，
+                // 新请求必须排入下一批，不能继承旧的未命中结果。
+                synchronized (waiting) {
+                    if (closed) return;
+                    reading = requests;
+                    for (var request : requests) waiting.remove(request.key, request);
+                }
+            }
+            var users = requests.stream().filter(r -> !r.result.isDone()).map(r -> r.key.user).distinct().toList();
+            if (users.isEmpty()) return;
             rows.record(users.size());
             var found = new HashMap<Long, String>();
-            for (var row : borrow.measure(() -> inbox.existing(campaign, users))) {
+            var matches = broker == null ? borrow.measure(() -> inbox.existing(campaign, users))
+                    : broker.confirmedForCampaign(campaign, users);
+            for (var row : matches) {
                 if (row.claimId() == null || !users.contains(row.userId()) || found.put(row.userId(), row.claimId()) != null)
                     throw new IllegalStateException("Invalid inbox receipt");
             }
@@ -238,6 +265,12 @@ final class InboxReceiptLookup implements AutoCloseable {
         } catch (RuntimeException unavailable) {
             // 失败和主库确定未命中必须区分，避免将未知结果返回为队满拒绝。
             for (var request : requests) request.result.completeExceptionally(unavailable);
+        } finally {
+            if (broker != null) {
+                synchronized (waiting) {
+                    reading = List.of();
+                }
+            }
         }
     }
 
@@ -251,6 +284,7 @@ final class InboxReceiptLookup implements AutoCloseable {
             if (closed) return;
             closed = true;
             for (var request : waiting.values()) request.result.completeExceptionally(unknown());
+            for (var request : reading) request.result.completeExceptionally(unknown());
             queue.clear();
         }
         if (worker != null && worker != Thread.currentThread()) worker.interrupt();

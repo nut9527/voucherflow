@@ -36,7 +36,8 @@ public final class ReconciliationDtos {
             String targetEventId,
             String state,
             String evidence,
-            Instant createdAt) {}
+            Instant createdAt,
+            Instant resolvedAt) {}
 
     public record RepairRequest(
             @NotNull UUID commandId,

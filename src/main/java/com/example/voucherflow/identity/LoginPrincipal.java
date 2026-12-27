@@ -4,6 +4,7 @@ import com.example.voucherflow.identity.model.Role;
 import java.io.Serial;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import org.springframework.security.core.CredentialsContainer;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -28,6 +29,11 @@ public final class LoginPrincipal implements UserDetails, CredentialsContainer {
 
     public long id() {
         return id;
+    }
+
+    /** 登录限流与用户查询须使用相同的账号形式。 */
+    public static String normalizeUsername(String username) {
+        return username == null ? "" : username.trim().toLowerCase(Locale.ROOT);
     }
 
     public Role role() {

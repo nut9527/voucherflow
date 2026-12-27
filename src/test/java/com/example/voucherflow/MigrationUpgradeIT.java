@@ -238,12 +238,24 @@ class MigrationUpgradeIT {
                     assertThat(rows.getObject(1)).isNull();
                     assertThat(rows.getObject(2)).isNull();
                 }
-                try (var rows =
-                        sql.executeQuery(
-                                "SELECT accounting_valid,accounting_observed_at FROM reconciliation_runs")) {
-                    assertThat(rows.next()).isTrue();
-                    assertThat(rows.getObject(1)).isNull();
-                    assertThat(rows.getObject(2)).isNull();
+                // 滚动升级期间旧扫描者仍会插入不带 queued_at、started_at 的记录。
+                sql.executeUpdate("""
+                        INSERT INTO reconciliation_runs(campaign_id,cutoff_at,upper_order_id)
+                        VALUES(1,TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)),1)
+                        """);
+                try (var rows = sql.executeQuery("""
+                        SELECT accounting_valid,accounting_observed_at,queued_at,
+                               claimable_at=cutoff_at AS eligible_since_cutoff
+                        FROM reconciliation_runs
+                        """)) {
+                    for (int i = 0; i < 2; i++) {
+                        assertThat(rows.next()).isTrue();
+                        assertThat(rows.getObject(1)).isNull();
+                        assertThat(rows.getObject(2)).isNull();
+                        assertThat(rows.getObject(3)).isNull();
+                        assertThat(rows.getBoolean("eligible_since_cutoff")).isTrue();
+                    }
+                    assertThat(rows.next()).isFalse();
                 }
             }
         }

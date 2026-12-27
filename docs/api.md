@@ -27,6 +27,8 @@
 3. 登录成功后重新请求 `/api/auth/csrf`，保存更新后的 token；后续写请求使用它。
 4. 登出后旧会话失效；再次登录前重新获取 CSRF token。
 
+启用限流时，登录默认在一分钟固定窗口内按来源 IP 最多放行 30 次，同一来源内的同一账号最多放行 10 次。用户名去除首尾空格并转为小写。放行后认证失败也计数。收到 429 时按 `Retry-After` 指示的秒数等待，限流服务不可用时返回 503。
+
 会话空闲期限为 30 分钟。普通用户（`USER`）领取和查询本人记录，店员（`CLERK`）凭码核销本店券，管理员（`ADMIN`）管理活动、门店、店员和对账，并可核销升级前的通用券。
 
 ## 门店与店员
@@ -39,6 +41,23 @@
 | POST | `/admin/stores/{storeId}/clerks` | `username`、`password`。账号名为 4～50 个 ASCII 字母、数字、点、下划线或短横线，保存时转为小写。密码至少 8 个字符，UTF-8 编码至多 72 字节 |
 
 店员使用通常的登录流程。账号名重复返回 `409 USERNAME_TAKEN`。每个店员绑定一家门店，核销请求只接受券码，所属店由服务端读取。
+
+### 店员撤权与交班
+
+下列接口沿用 `/api` 前缀。管理员变更店员时必须传入当前门店，原因必填，最多 200 字。调店与停用和审计记录同事务提交。原门店已变更或店员已停用时返回 409。停用后不能再登录，已有会话在核销和调阅回执时也会重新核对权限。
+
+| 方法 | 路径 | 权限与用途 |
+| --- | --- | --- |
+| POST | `/admin/stores/{storeId}/clerks/{clerkId}/transfer` | ADMIN，提交 `targetStoreId` 和 `reason`，目标须为另一家门店 |
+| POST | `/admin/stores/{storeId}/clerks/{clerkId}/disable` | ADMIN，提交 `reason`，停用该店员 |
+| GET | `/admin/clerks/{clerkId}/audit` | ADMIN，按编号查变更、原门店、目标门店、操作人、原因和时间 |
+| GET | `/clerk/redemptions?storeId=…&from=…&until=…` | CLERK，只能查当前所属门店的核销回执 |
+| GET | `/admin/stores/{storeId}/redemptions?from=…&until=…` | ADMIN，查指定门店同一班次的回执 |
+| GET | `/admin/stores/{storeId}/settlement` | ADMIN，可选 `campaignId` 和 `asOf`，按截止时点核账 |
+
+班次按 UTC 时间 `[from, until)` 查询，例如 `from=2026-12-26T00:00:00Z&until=2026-12-26T08:00:00Z`。审计和班次均使用 `afterId`、`size` 和 `nextCursor`。班次的 `total` 是整个区间的唯一回执数。明细只包含回执、券、活动、门店、首次操作人编号和核销时间。调店不会移动历史回执。门店归属损坏的记录由管理员从活动诊断定位。
+
+结算返回毫秒精度的截止时点 `asOf`，不传则取数据库当前时间。用同一时点分别核对门店和活动，跨店活动返回 404。从成功订单独立计算的累计发放数 `issued` 应等于有效未用 `available`、已用 `used` 和过期未用 `expiredUnused` 之和。已用券应逐笔匹配 `receipts`，缺券或门店错配会令 `consistent=false`。已建单未完成数 `pending` 另列。排队尚未建单的申请按领取号追踪。该接口按业务时间重算，结算前仍需等待在途事务提交并复查活动账本。
 
 ## 活动
 
@@ -88,6 +107,10 @@
 
 切换开关只影响新建活动。编辑排队本地券草稿时省略两个字段会保留原路由。发布后引擎与派发方式固定，可在活动详情中核对。已发布的 SQL 活动在回退后继续通过 SQL 待办处理。
 
+管理详情和管理列表中的 `claimRouteIssue` 提示当前部署缺少的领取通道或库存单元发布限制。值为 `null` 表示通道检查通过，发布时仍需满足门店、时间窗口和供应商协议等条件。该字段不出现在公开详情中。
+
+首次发布时，若[部署未配置所选通道](operations.md#发布前的通道检查)，返回 `409 INVALID_CAMPAIGN_STATE`，活动仍是草稿，不初始化库存或待办名额。例如默认部署下，仅指定引擎 2 会选中专用 Broker 通道。要用 SQL，请在草稿中明确设置 `claimEngineVersion=2` 和 `claimDispatch=SQL_INBOX` 后再发布。已发布活动缺少通道时，管理端仍可查看提示，重复发布返回原活动，不会改道。
+
 公开列表支持可选正整数查询参数 `storeId`，按门店筛选后再按游标分页。列表项包含 `id`、`name`、`storeId`、`totalStock`、`status`、`phase`、`startAt`、`endAt`。详情增加 `description`、`redeemEndAt`、`claimMode`、`claimEngineVersion`、`claimDispatch`、`fulfillmentMode`、`redeemableItem`、`usageRules`。发布后门店、商品和规则均冻结。`phase` 为 `NOT_STARTED`、`CLAIMABLE`、`ENDED` 或 `DISABLED`。
 
 管理详情包含 `id`、`name`、`description`、`totalStock`、`availableStock`、`reservedStock`、`issuedStock`、`status`、三个窗口时间、领取与履约配置（含 `claimEngineVersion` 和 `claimDispatch`）、`createdBy`、`createdAt`、`updatedAt`。公开接口不返回剩余库存与管理信息。
@@ -116,7 +139,7 @@ SQL 准入拒绝后，服务会先尝试找回本人的原回执。同进程若�
 | DIRECT + LOCAL | 首次完成 201 | `orderId`、`campaignId`、`fulfillmentStatus=FULFILLED`、`voucherId`、`replayed=false` |
 | DIRECT + SUPPLIER | 首次受理 202 | 已预留库存，返回 `orderId`、`campaignId`、`fulfillmentStatus=PENDING`、`voucherId=null`、`replayed=false` |
 | DIRECT 重复领取 | 200 | 同一订单的当前状态，`replayed=true` |
-| QUEUED | 202 | Broker 已确认接收，或 MySQL 持久待办事务已提交，返回 `claimId`、`status=QUEUED`、`ticket` |
+| QUEUED | 202 | Broker 已确认且受理记录已持久化，或 MySQL 持久待办事务已提交，返回 `claimId`、`status=QUEUED`、`ticket` |
 | QUEUED 活动结束或停用，且已有领取决定 | 200 | 返回该用户已持久化的领取决定。已受理且仍待处理时可返回原 202 凭据 |
 
 排队入口按用户与活动确定 `claimId`。轮询客户端收到 `202` 后，按 `Retry-After` 等待，再用原会话查询，将 `data.ticket` 放入请求头。默认首次等待 1 秒。Broker 路径启用 `VF_CLAIM_INITIAL_POLL_BACKOFF=true` 后，新确认的申请按队列位置提示 1–3 秒，无法取得位置或重放受理回执时提示 1 秒。后续状态为 `QUEUED` 时，Broker 路径可按 1–5 秒动态提示，SQL 路径提示 1 秒。开启状态缓存时，组件按当前用户和领取编号读取 Redis，缓存失效后合并同一领取的回源查询。已提交终态缓存 10 分钟，排队及供应商处理中状态最多缓存 2 秒。`PROCESSING` 可转查订单，收到 `FULFILLED`、`REJECTED` 或 `FAILED` 即结束轮询。
@@ -143,7 +166,7 @@ X-Claim-Ticket: <ticket>
 
 排队决定以 Worker 取得库存时的活动状态和时间窗口为准。若排队期间活动结束或停用，申请可进入 `REJECTED`。
 
-首次申请遇到 HTTP 500、`503 RESULT_UNKNOWN`、响应丢失或正文不完整时，先用原账号请求 `GET /api/me/claims/by-campaign/{campaignId}?includeVoucher=true`，无需领取编号和票据。会话失效返回 401 时，重新登录原账号后再查。接口只读本人已提交的决定或已受理的 SQL 待办，禁止缓存。返回 `FULFILLED` 时可直接取 `data.voucher`，省略 `includeVoucher` 时仍只返回领取结果。
+首次申请遇到 HTTP 500、`503 RESULT_UNKNOWN`、响应丢失或正文不完整时，先用原账号请求 `GET /api/me/claims/by-campaign/{campaignId}?includeVoucher=true`，无需领取编号和票据。会话失效返回 401 时，重新登录原账号后再查。接口只读本人已提交的决定、已受理的 SQL 待办或 V21 起已落库的 Broker 确认，禁止缓存。返回 `FULFILLED` 时可直接取 `data.voucher`，省略 `includeVoucher` 时仍只返回领取结果。
 
 返回 `QUEUED` 或 `404 NOT_FOUND` 时按 `Retry-After` 提示稍后再查。404 表示此时尚未查到，原申请仍可能提交。查询不会补发。需要重新申请时使用同一账号和活动，并携带当前会话的 CSRF 令牌，数据库按活动与用户去重。
 
@@ -165,9 +188,11 @@ X-Claim-Ticket: <ticket>
 
 订单包含 `orderId`、`campaignId`、`campaignName`、`fulfillmentStatus`、`voucherId`、`expiresAt`、`createdAt`、`completedAt`。本地券在领取事务提交后可查，订单和券一起生效；`completedAt` 由插入已完成订单的 SQL 赋值，可能早于事务提交返回。供应商订单的 `PENDING` 和 `UNKNOWN` 均表示尚无可核销券。查询他人订单返回 404。
 
-管理员凭 `claimId` 查询持久结果。已受理且未决定的 SQL 待办返回 `QUEUED`，此时 `orderId` 为空。`REJECTED` 时返回拒绝原因，已建单时可按 `orderId` 查询履约时间线。出券后返回 `voucherId`，核销后 `redemption` 包含回执编号、门店、操作人和时间。没有持久决定或 SQL 待办时返回 404。仅由 Broker 确认、尚未处理的领取也属于这种情况。
+管理员凭 `claimId` 查询持久结果。未决定的 SQL 待办和已持久确认的 Broker 申请返回 `QUEUED`，此时 `orderId` 为空。`REJECTED` 时返回拒绝原因，已建单时可按 `orderId` 查询履约时间线。出券后返回 `voucherId`，核销后 `redemption` 包含回执编号、门店、操作人和时间。未确认的发送默认返回 404。升级前只有 Broker 消息或 Redis 索引的未决申请仍可能暂时查不到。
 
 运营可按 `waitSeconds` 和 `lastStep` 定位停滞阶段，在时间线上查看任务执行、供应商回执、券和修复命令。`nextAction=START_RECONCILIATION` 时按活动创建对账任务，`PREVIEW_REPAIR` 时按 `diffId` 查看可执行操作，`REVIEW_MANUALLY` 时查看对应 `diffRunId` 的差异证据。`NONE` 表示当前无需处理。
+
+按领取号查询时可选 `?includeUnconfirmed=true`。未决且只有发送登记时返回 `UNCONFIRMED` 和 `BROKER_CONFIRMATION_PENDING`，本地暂无证据时返回 `UNCONFIRMED` 和 `NO_LOCAL_EVIDENCE`。两类均保留待查，不能直接补单或认定 Broker 已收件。省略该参数仍返回 404。时间线和逾期摘要增加 `lastConfirmedAt`（本地最近订单、回执或券记录时间）、`missingEvidence`（缺少的终态或需复核的原因）和 `nextCheckAt`（仅 READY 任务返回下次计划执行时间）。时间线的 `REDEEMED` 事件关联首次核销回执。
 
 ## 券包与核销
 
@@ -185,13 +210,28 @@ X-Claim-Ticket: <ticket>
 
 回执包含 `id`、`voucherId`、`operatorId`、`storeId`、`createdAt`、`replayed`。首次核销要求券未使用且未到期，同店重复核销返回首次回执，保留原操作人、门店和时间，`replayed=true`。未核销的过期券返回 `409 VOUCHER_EXPIRED`。历史通用券的门店、券码和回执门店为 `null`。
 
+出券时已越过核销截止时间的券显示为 `EXPIRED`，`reviewHint` 和新站内通知会提示联系门店复核。到账记录不延长有效期。顾客查看未决进展请使用订单或排队查询。
+
 ## 活动对账
 
 `GET /api/admin/campaigns/{id}/stats`，仅限 ADMIN。
 
 返回 `campaignId`、四项库存、`pendingCount`、`unknownCount`、`fulfilledCount`、`failedCount`、`voucherCount`、`usedCount`、`redemptionCount`、`reserveCount`、`confirmCount`、`releaseCount`、`brokenLinks`、`differences`、`consistent`、`observedAt`。
 
-`differences` 核对库存守恒、订单状态、券数、库存流水累计值和已用券回执数。所有差额为零且 `brokenLinks=0` 时，`consistent=true`。查询在独立只读快照内完成，不修改库存或修复历史记录。
+`differences` 核对库存守恒、订单状态、券数、库存流水累计值和已用券回执数。`brokenLinks` 也检查活动、券和核销回执的门店是否一致，历史通用券允许三者均为空。核销后店员调店不影响历史判断。所有差额为零且 `brokenLinks=0` 时，`consistent=true`。
+
+`GET /api/admin/campaigns/{id}/stats/diagnostics` 仅限 ADMIN，适合结算或排查异常时按需调用。返回 `stats`、`findings` 和 `consistent`。普通统计与扩展检查共用独立只读快照，不修改业务记录。仅当 `stats.consistent=true` 且 `findings` 为空时，最外层 `consistent` 才为真。
+
+`findings` 只列异常类型，每类返回 `type`、数量 `count` 和一个字符串定位编号 `sampleId`。各类可能指向同一笔业务，不能相加当作受影响人数。样例不含用户资料、票据或核销码。
+
+| type | 核对内容 | sampleId |
+| --- | --- | --- |
+| `VOUCHER_STORE` | 活动与券的门店 | 券 ID |
+| `REDEMPTION_STORE` | 券与核销回执的门店 | 核销回执 ID |
+| `NOTIFICATION` | 终态订单、站内通知与所属用户、券的关联，失败通知允许无券 | 订单 ID |
+| `INBOX_DECISION` | SQL 待办是否存在与其状态、领取号相符的决定 | 领取号 |
+| `ORPHAN_DECISION` | SQL 决定能否追溯至待办 | 领取号 |
+| `INBOX_SLOT` | 名额占用是否对应当前待处理记录，忽略历史完成记录的复用 | 活动内的名额编号 |
 
 ## 通知
 
@@ -213,6 +253,10 @@ X-Claim-Ticket: <ticket>
 
 任务状态为 `READY`、`RUNNING`、`COMPLETED`。完成扫描不意味着差异已解决。差异状态为 `OBSERVING`、`OPEN`、`NEEDS_RECHECK`、`RESOLVED` 或 `REVIEW_ONLY`。
 
+未完成的任务每次提交一批后回到队尾，状态可从 `RUNNING` 回到 `READY`。查看进度时以已提交游标和扫描数量为准。不同任务可能交替推进，完成顺序与创建顺序可能不同。
+
+供应商终态入账时，系统复核该订单已有的未决差异。新一轮活动对账也可复核历史遗留项。终态证据和本地记录相符且无冲突时，对应差异转为 `RESOLVED`，差异详情的 `resolvedAt` 记录结案时间，`evidence` 保留原观察及复核依据。过期后才出券、终态冲突或券号不一致需人工核查。有多种未结差异时，运营时间线优先提示 `REVIEW_MANUALLY`。
+
 修复请求：
 
 ```json
@@ -226,7 +270,7 @@ X-Claim-Ticket: <ticket>
 
 `commandId` 是本次操作意图的 UUID，原请求重试必须保留全部参数。`CONFIRM` 和 `RELEASE` 需要新查单所得、与原订单关联一致的成功或明确拒绝证据。`REQUERY` 只给暂停的未决订单增加一次查询额度，累计最多三次。重查返回 `NEEDS_RECHECK`，随后由新证据确认差异状态。
 
-回执包含 `commandId`、`diffId`、`orderId`、`operation`、结果 `revision` 和 `diffState`。相同命令同参数返回原回执；参数变化、旧版本或不允许的状态返回 409。
+回执包含 `commandId`、`diffId`、`orderId`、`operation`、结果 `revision` 和 `diffState`。相同命令同参数返回原回执，参数变化、旧版本或不允许的状态返回 409。回执中的 `diffState` 是命令执行时的状态。即使后续复核已结案，重放原 `REQUERY` 仍返回当时的 `NEEDS_RECHECK`。当前状态以差异详情和订单时间线为准。
 
 ## 状态与错误码
 
@@ -237,7 +281,7 @@ X-Claim-Ticket: <ticket>
 | 403 | `FORBIDDEN` / `CSRF_INVALID` | 角色不符或 CSRF 凭证无效 |
 | 404 | `NOT_FOUND` | 资源不存在，或本人接口无权查看该资源 |
 | 405 | `METHOD_NOT_ALLOWED` | 请求方法不受支持 |
-| 409 | `INVALID_CAMPAIGN_STATE` | 活动状态不允许当前操作 |
+| 409 | `INVALID_CAMPAIGN_STATE` | 活动状态不允许当前操作，或首次发布缺少对应通道 |
 | 409 | `CAMPAIGN_NOT_STARTED` / `CAMPAIGN_ENDED` / `CAMPAIGN_DISABLED` | 新领取不满足活动条件 |
 | 409 | `OUT_OF_STOCK` / `VOUCHER_EXPIRED` | 无可领取库存或券已过期 |
 | 409 | `REVISION_CONFLICT` / `COMMAND_CONFLICT` / `REPAIR_NOT_ALLOWED` | 修复版本、命令身份或证据不满足条件 |

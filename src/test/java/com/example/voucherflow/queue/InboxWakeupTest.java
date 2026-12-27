@@ -65,17 +65,17 @@ class InboxWakeupTest {
     void fullCampaignYieldsToAnotherReadyCampaignBeforeContinuing() {
         var inbox = mock(ClaimInboxWorkerMapper.class);
         var processor = mock(ClaimInboxProcessor.class);
-        when(processor.process(42, 32)).thenReturn(32, 2);
+        when(processor.processRecovering(42, 32)).thenReturn(32, 2);
         wakeup.offer(42);
         wakeup.offer(43);
         var worker = new ClaimInboxWorker(inbox, processor, Optional.of(wakeup), mock(StockUnitPool.class), 1, 32);
         try {
             worker.start();
-            verify(processor, timeout(3000).times(2)).process(42, 32);
+            verify(processor, timeout(3000).times(2)).processRecovering(42, 32);
             var order = inOrder(processor);
-            order.verify(processor).process(42, 32);
-            order.verify(processor).process(43, 32);
-            order.verify(processor).process(42, 32);
+            order.verify(processor).processRecovering(42, 32);
+            order.verify(processor).processRecovering(43, 32);
+            order.verify(processor).processRecovering(42, 32);
         } finally {
             worker.stop();
         }
@@ -87,15 +87,15 @@ class InboxWakeupTest {
         var processor = mock(ClaimInboxProcessor.class);
         var stock = mock(StockUnitPool.class);
         when(inbox.dueCampaigns(16)).thenReturn(List.of()).thenReturn(List.of(42L)).thenReturn(List.of());
-        when(processor.process(42, 32)).thenReturn(32, 2);
+        when(processor.processRecovering(42, 32)).thenReturn(32, 2);
         var worker = new ClaimInboxWorker(inbox, processor, Optional.of(wakeup), stock, 1, 32);
         try {
             worker.start();
             verify(stock).refillLowBuckets();
-            verify(processor, timeout(3000).times(2)).process(42, 32);
+            verify(processor, timeout(3000).times(2)).processRecovering(42, 32);
         } finally {
             worker.stop();
         }
-        verify(processor, times(2)).process(42, 32);
+        verify(processor, times(2)).processRecovering(42, 32);
     }
 }

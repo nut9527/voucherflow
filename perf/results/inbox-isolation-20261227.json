@@ -1,0 +1,160 @@
+{
+  "project": "VoucherFlow",
+  "measured": "2026-12-27",
+  "scope": "SQL_INBOX local issuance, one worker, real MySQL, no HTTP timing",
+  "environment": {
+    "java": 21,
+    "docker": "29.9.2",
+    "mysql": "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902",
+    "timeZone": "UTC",
+    "test": "ClaimInboxIsolationCheck"
+  },
+  "method": {
+    "fault": "24 users, stock 24. Position 0 is the healthy control. Ordered by available_at then claim_id. Set the one slot to free. Make three calls, check rows after every call, repair the slot and make pending work due. Verify all original receipts and occupied slots.",
+    "health": "Batch 24, 480 users per campaign, stock 480. Round 0 warm-up, rounds 1 to 5 measured. Timer covers process() or processRecovering() only. No data generation, admission or scheduling. Each measured batch asserted 24 completions and one physical Spring transaction start.",
+    "paired": "Same JVM, MySQL 8.4 and V22 schema. 10 campaigns per round. Alternate ABBA then BAAB on adjacent campaigns. A is strict, B is recovering. Counter deltas for both arms together from Innodb_row_lock_waits and Innodb_row_lock_time.",
+    "units": "ns is the sum of processor durations. rate = issues * 1e9 / ns. p95ms uses nearest rank on batch durations. Round total is pooled across measured batches only."
+  },
+  "hashesSha256": [
+    {
+      "path": "src/main/java/com/example/voucherflow/queue/ClaimInboxProcessor.java",
+      "before": "653575704840A2523DF6A2462D9B84A2D0C172648609824FC7FA59BB6FE4EB6A",
+      "after": "5E29E8F7142587803D706D27F35983CF710524F73C66C7E5E04BC27BC2887B41"
+    },
+    {
+      "path": "src/main/java/com/example/voucherflow/queue/ClaimInboxWorker.java",
+      "before": "086E02BA9678071CBCF0D7F0731C0A661DB40E6FF819B065590A276FD243CDE7",
+      "after": "D9B8DCD9E69DA68AC08CF4B5B4C469C61D3FFB764A538C5E9655283E3EA1BF3D"
+    },
+    {
+      "path": "src/main/java/com/example/voucherflow/queue/mapper/ClaimInboxWorkerMapper.java",
+      "before": "61DBDF91FA8AC6E59949D89E14778D6E01F2E41C7D2327175DC60ACB8008EC21",
+      "after": "091A7B678B3C33CDB6BF79987A606830CAE9D2876C3944626C62C924855EE82B"
+    },
+    {
+      "path": "src/main/resources/mapper/queue/ClaimInboxAdmissionMapper.xml",
+      "before": "F6A28489A5B2BAFFAA8CF0110A2FAC96FFB7C58B47594E71C94825265471DBC3",
+      "after": "8E2EE6EE4A6D393BD305F33648C996962B3C6FB8272787AD86B41E43F8911BA9"
+    },
+    {
+      "path": "src/main/resources/mapper/queue/ClaimInboxWorkerMapper.xml",
+      "before": "5F23C4F49118DA60633C186FF62C6D9EC0DE097C79031B9C30F82265FC1801E3",
+      "after": "D1D2DB161C5C9BEA6515AE7006BBF56A2183ED09B2A2CF87B0DC93C0E9FFB20C"
+    },
+    {
+      "path": "src/main/resources/db/migration/V22__claim_inbox_isolations.sql",
+      "before": "absent",
+      "after": "69B355E6BFF9AB87EB9B7602115887C9EB21FC9EDDB0CD895056229E7F6FA432"
+    }
+  ],
+  "pairedSourceComparison": {
+    "control": "V21 working tree snapshot before edits. Processor and Worker Mapper (interface and XML) renamed for parallel loading, source equality checked after reversing the renames.",
+    "treatment": "Final V22 processor and Worker Mapper. Same current admission outside the timed region for both arms.",
+    "records": [
+      {"strict": true, "position": 0, "issuedBeforeRepair": 24, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 0, "issuedBeforeRepair": 24, "verified": 24, "occupied": 0},
+      {"strict": true, "position": 1, "issuedBeforeRepair": 0, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 1, "issuedBeforeRepair": 23, "verified": 24, "occupied": 0},
+      {"strict": true, "position": 12, "issuedBeforeRepair": 0, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 12, "issuedBeforeRepair": 23, "verified": 24, "occupied": 0},
+      {"strict": true, "position": 24, "issuedBeforeRepair": 0, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 24, "issuedBeforeRepair": 23, "verified": 24, "occupied": 0},
+      {"jointRound": 0, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 0, "batches": 100, "issues": 2400, "ns": 3504484500, "rate": 684.84, "p95ms": 45.366, "transactions": 100},
+      {"strict": false, "round": 0, "batches": 100, "issues": 2400, "ns": 3489917400, "rate": 687.7, "p95ms": 45.456, "transactions": 100},
+      {"jointRound": 1, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 1, "batches": 100, "issues": 2400, "ns": 3275743000, "rate": 732.66, "p95ms": 41.472, "transactions": 100},
+      {"strict": false, "round": 1, "batches": 100, "issues": 2400, "ns": 3219556500, "rate": 745.44, "p95ms": 38.547, "transactions": 100},
+      {"jointRound": 2, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 2, "batches": 100, "issues": 2400, "ns": 3289902500, "rate": 729.5, "p95ms": 43.576, "transactions": 100},
+      {"strict": false, "round": 2, "batches": 100, "issues": 2400, "ns": 3239972400, "rate": 740.75, "p95ms": 41.311, "transactions": 100},
+      {"jointRound": 3, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 3, "batches": 100, "issues": 2400, "ns": 2846523600, "rate": 843.13, "p95ms": 37.021, "transactions": 100},
+      {"strict": false, "round": 3, "batches": 100, "issues": 2400, "ns": 2851225600, "rate": 841.74, "p95ms": 37.722, "transactions": 100},
+      {"jointRound": 4, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 4, "batches": 100, "issues": 2400, "ns": 3221933800, "rate": 744.89, "p95ms": 38.618, "transactions": 100},
+      {"strict": false, "round": 4, "batches": 100, "issues": 2400, "ns": 3232954000, "rate": 742.36, "p95ms": 40.894, "transactions": 100},
+      {"jointRound": 5, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 5, "batches": 100, "issues": 2400, "ns": 3312747800, "rate": 724.47, "p95ms": 47.863, "transactions": 100},
+      {"strict": false, "round": 5, "batches": 100, "issues": 2400, "ns": 3384883000, "rate": 709.03, "p95ms": 49.031, "transactions": 100},
+      {"strict": true, "round": "total", "batches": 500, "issues": 12000, "ns": 15946850700, "rate": 752.5, "p95ms": 40.752, "transactions": 500},
+      {"strict": false, "round": "total", "batches": 500, "issues": 12000, "ns": 15928591500, "rate": 753.36, "p95ms": 41.338, "transactions": 500}
+    ]
+  },
+  "currentCodeReplay": {
+    "control": "Current process() strict rollback on current mapper.",
+    "treatment": "Current processRecovering() on current mapper. scheduledRecoveryDelayUs is MySQL decided_at minus available_at, separate test with an unmodified due time.",
+    "records": [
+      {"strict": true, "position": 0, "issuedBeforeRepair": 24, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 0, "issuedBeforeRepair": 24, "verified": 24, "occupied": 0},
+      {"strict": true, "position": 1, "issuedBeforeRepair": 0, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 1, "issuedBeforeRepair": 23, "verified": 24, "occupied": 0},
+      {"strict": true, "position": 12, "issuedBeforeRepair": 0, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 12, "issuedBeforeRepair": 23, "verified": 24, "occupied": 0},
+      {"strict": true, "position": 24, "issuedBeforeRepair": 0, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 24, "issuedBeforeRepair": 23, "verified": 24, "occupied": 0},
+      {"jointRound": 0, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 0, "batches": 100, "issues": 2400, "ns": 4578598200, "rate": 524.18, "p95ms": 72.667, "transactions": 100},
+      {"strict": false, "round": 0, "batches": 100, "issues": 2400, "ns": 4968098800, "rate": 483.08, "p95ms": 83.098, "transactions": 100},
+      {"jointRound": 1, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 1, "batches": 100, "issues": 2400, "ns": 3470287000, "rate": 691.59, "p95ms": 41.851, "transactions": 100},
+      {"strict": false, "round": 1, "batches": 100, "issues": 2400, "ns": 3378681400, "rate": 710.34, "p95ms": 43.661, "transactions": 100},
+      {"jointRound": 2, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 2, "batches": 100, "issues": 2400, "ns": 3761401200, "rate": 638.06, "p95ms": 52.216, "transactions": 100},
+      {"strict": false, "round": 2, "batches": 100, "issues": 2400, "ns": 3750731800, "rate": 639.88, "p95ms": 51.45, "transactions": 100},
+      {"jointRound": 3, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 3, "batches": 100, "issues": 2400, "ns": 3828566000, "rate": 626.87, "p95ms": 59.018, "transactions": 100},
+      {"strict": false, "round": 3, "batches": 100, "issues": 2400, "ns": 3793056400, "rate": 632.74, "p95ms": 48.29, "transactions": 100},
+      {"jointRound": 4, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 4, "batches": 100, "issues": 2400, "ns": 3479873000, "rate": 689.68, "p95ms": 43.459, "transactions": 100},
+      {"strict": false, "round": 4, "batches": 100, "issues": 2400, "ns": 3613910600, "rate": 664.1, "p95ms": 50.698, "transactions": 100},
+      {"jointRound": 5, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 5, "batches": 100, "issues": 2400, "ns": 4077593800, "rate": 588.58, "p95ms": 56.217, "transactions": 100},
+      {"strict": false, "round": 5, "batches": 100, "issues": 2400, "ns": 3828388300, "rate": 626.9, "p95ms": 52.384, "transactions": 100},
+      {"strict": true, "round": "total", "batches": 500, "issues": 12000, "ns": 18617721000, "rate": 644.55, "p95ms": 53.348, "transactions": 500},
+      {"strict": false, "round": "total", "batches": 500, "issues": 12000, "ns": 18364768500, "rate": 653.43, "p95ms": 50.209, "transactions": 500},
+      {"scheduledRecoveryDelayUs": 40000}
+    ]
+  },
+  "exploratorySeparateRuns": {
+    "note": "Earlier sequential runs in separate JVMs and MySQL containers. Initial isolation build preceded campaign pauses. Failed the proposed regression thresholds. No pooled P95 was collected for these two runs.",
+    "control": [
+      {"strict": true, "position": 0, "issuedBeforeRepair": 24, "verified": 24, "occupied": 0},
+      {"strict": true, "position": 1, "issuedBeforeRepair": 0, "verified": 24, "occupied": 0},
+      {"strict": true, "position": 12, "issuedBeforeRepair": 0, "verified": 24, "occupied": 0},
+      {"strict": true, "position": 24, "issuedBeforeRepair": 0, "verified": 24, "occupied": 0},
+      {"strict": true, "round": 0, "batches": 100, "issues": 2400, "ns": 3282825900, "rate": 731.08, "p95ms": 45.159, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 1, "batches": 100, "issues": 2400, "ns": 2824205500, "rate": 849.8, "p95ms": 36.102, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 2, "batches": 100, "issues": 2400, "ns": 2513031300, "rate": 955.02, "p95ms": 30.425, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 3, "batches": 100, "issues": 2400, "ns": 2418861800, "rate": 992.2, "p95ms": 29.444, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 4, "batches": 100, "issues": 2400, "ns": 3140079700, "rate": 764.31, "p95ms": 39.343, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": true, "round": 5, "batches": 100, "issues": 2400, "ns": 2780986000, "rate": 863, "p95ms": 35.836, "transactions": 100, "rowWaits": 0, "waitMs": 0}
+    ],
+    "initialImplementation": [
+      {"strict": false, "position": 0, "issuedBeforeRepair": 24, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 1, "issuedBeforeRepair": 23, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 12, "issuedBeforeRepair": 23, "verified": 24, "occupied": 0},
+      {"strict": false, "position": 24, "issuedBeforeRepair": 23, "verified": 24, "occupied": 0},
+      {"strict": false, "round": 0, "batches": 100, "issues": 2400, "ns": 3216227200, "rate": 746.22, "p95ms": 40.682, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": false, "round": 1, "batches": 100, "issues": 2400, "ns": 3006363600, "rate": 798.31, "p95ms": 41.783, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": false, "round": 2, "batches": 100, "issues": 2400, "ns": 2620923900, "rate": 915.71, "p95ms": 33.897, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": false, "round": 3, "batches": 100, "issues": 2400, "ns": 3268876100, "rate": 734.2, "p95ms": 42.08, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": false, "round": 4, "batches": 100, "issues": 2400, "ns": 3492003200, "rate": 687.28, "p95ms": 44.944, "transactions": 100, "rowWaits": 0, "waitMs": 0},
+      {"strict": false, "round": 5, "batches": 100, "issues": 2400, "ns": 2946591000, "rate": 814.5, "p95ms": 36.484, "transactions": 100, "rowWaits": 0, "waitMs": 0}
+    ]
+  },
+  "regression": {
+    "InboxWakeupTest": 5,
+    "MigrationIT": 7,
+    "MigrationUpgradeIT": 1,
+    "ClaimInboxAdmissionIT": 4,
+    "ClaimInboxDeadlockIT": 1,
+    "ClaimInboxIsolationIT": 10,
+    "ClaimInboxTimeoutRecoveryIT": 3,
+    "ClaimInboxWorkerIT": 11,
+    "InboxIntegratedWorkerIT": 2,
+    "StockUnitPoolIT": 5,
+    "StoredDataUpgradeCheck": 1,
+    "ClaimInboxIsolationCheck": 2
+  }
+}

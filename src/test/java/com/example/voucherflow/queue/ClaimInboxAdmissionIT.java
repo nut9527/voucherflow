@@ -39,6 +39,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @TestPropertySource(properties = {
     "voucherflow.messaging.inbox-producer-enabled=true",
+    "voucherflow.messaging.inbox-route-enabled=true",
     "voucherflow.messaging.ticket-secret=inbox-admission-test-secret-at-least-32-bytes",
     "voucherflow.messaging.inbox-capacity-per-campaign=2",
     "voucherflow.inventory.unit-pool-publication-enabled=true"

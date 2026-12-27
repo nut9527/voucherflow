@@ -2,6 +2,7 @@ package com.example.voucherflow.fulfillment;
 
 import java.util.Objects;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,12 +20,15 @@ import com.example.voucherflow.redemption.model.VoucherRow;
 /** 在同一事务中确认履约终态、库存流水、券和站内通知。 */
 @Service
 public class FulfillmentFinalizer {
+    public record SupplierTerminal(long orderId, long revision) {}
+
     private final OrderMapper orders;
     private final InventoryService inventory;
     private final VoucherMapper vouchers;
     private final NotificationService notifications;
     private final SupplierStore supplier;
     private final SupplierReceiptStore receipts;
+    private final ApplicationEventPublisher events;
 
     public FulfillmentFinalizer(
             OrderMapper orders,
@@ -32,13 +36,15 @@ public class FulfillmentFinalizer {
             VoucherMapper vouchers,
             NotificationService notifications,
             SupplierStore supplier,
-            SupplierReceiptStore receipts) {
+            SupplierReceiptStore receipts,
+            ApplicationEventPublisher events) {
         this.orders = orders;
         this.inventory = inventory;
         this.vouchers = vouchers;
         this.notifications = notifications;
         this.supplier = supplier;
         this.receipts = receipts;
+        this.events = events;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -176,7 +182,9 @@ public class FulfillmentFinalizer {
         }
         supplier.completeWithReceipt(order.id(), receipt.id(), commandId);
         receipts.setState(receipt.id(), "APPLIED");
-        return new EvidenceApplyResult("APPLIED", supplier.find(order.id()).revision());
+        long revision = supplier.find(order.id()).revision();
+        events.publishEvent(new SupplierTerminal(order.id(), revision));
+        return new EvidenceApplyResult("APPLIED", revision);
     }
 
     private VoucherRow issueVoucher(OrderRow order, String supplierVoucherRef) {

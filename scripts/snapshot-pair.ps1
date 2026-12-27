@@ -1,7 +1,8 @@
 # 暂停两端写入后保存成对数据库快照、抢券队列及对应运行制品信息。
 param(
     [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,30}$')][string]$Run,
-    [switch]$PreparePending
+    [switch]$PreparePending,
+    [switch]$BrokerLedgerOnly
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'recovery-runtime.ps1')
@@ -86,7 +87,9 @@ SELECT JSON_OBJECT('pending', (SELECT COUNT(*) FROM claim_inbox WHERE status='PE
     }
     $supplier = Get-RecoveryDatabaseManifest $compose supplier-db vf_supplier
     $orders = @(Get-RecoveryOrders $compose voucherflow)
-    $accepted = @(Get-RecoveryAcceptedClaims $compose)
+    $broker = Get-RecoveryBrokerManifest -ComposeArguments $compose -Tables $main.tables.table -LedgerOnly:$BrokerLedgerOnly
+    $accepted = $broker.confirmed
+    if ($broker.unconfirmed.Count) { Write-Warning 'Unconfirmed Broker sends require separate reconciliation.' }
     $undecided = $accepted.Count - (Get-RecoveryDecisionCount $compose voucherflow $accepted)
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
     # Broker 停止后连同 commitlog、重试和消费位点归档，覆盖已受理但尚未落库的领取。
@@ -101,7 +104,7 @@ SELECT JSON_OBJECT('pending', (SELECT COUNT(*) FROM claim_inbox WHERE status='PE
         tar -czf $storeArchive -C $storeDirectory .
         if ($LASTEXITCODE -ne 0) { throw 'Broker store backup failed.' }
         $brokerHash = (Get-FileHash -LiteralPath $storeArchive -Algorithm SHA256).Hash
-    } elseif ($accepted.Count -or 'broker' -in $running) {
+    } elseif ($accepted.Count -or $broker.unconfirmed.Count -or 'broker' -in $running) {
         throw 'Missing source broker storage for queued claims.'
     }
     $dumps = @{}
@@ -120,6 +123,8 @@ SELECT JSON_OBJECT('pending', (SELECT COUNT(*) FROM claim_inbox WHERE status='PE
         dumps = $dumps
         artifacts = $artifacts
         brokerStoreSha256 = $brokerHash; acceptedClaims = $accepted; undecidedClaimCount = $undecided
+        unconfirmedClaims = $broker.unconfirmed
+        brokerInventory = $broker | Select-Object source,ledgerPending,redisEntries,missingFromRedis
     } | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $destination 'manifest.json') -Encoding utf8NoBOM
     Write-Host "Paired snapshot saved: $destination"
 } finally {

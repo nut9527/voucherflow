@@ -1,0 +1,1168 @@
+{
+  "project": "VoucherFlow",
+  "date": "2026-12-27",
+  "scope": "MySQL reconciliation for local fulfillment, supplier guards, lease handoff and bounded polling",
+  "runtime": {
+    "java": "21.0.12",
+    "docker": "29.9.2",
+    "mysql": "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902",
+    "dbTimeZone": "UTC"
+  },
+  "productionSources": [
+    {
+      "path": "src/main/java/com/example/voucherflow/reconciliation/DifferenceClassifier.java",
+      "beforeSha256": "A3827128071AEC5D75743B8D5CEB9F99691B54A8FD49C976F72B090496959999",
+      "afterSha256": "9A56F6EB1CCEA9D75CED597CBBB53D44CE36D9AEDAFFE8E39DD36E6DF09807EF"
+    },
+    {
+      "path": "src/main/java/com/example/voucherflow/reconciliation/ReconciliationProperties.java",
+      "beforeSha256": "5725C373D2A8C84FF6CAE16A285CF5484EF44577BF77220F5233C7F7BECC51B2",
+      "afterSha256": "997E4EF51B3C72988AAF77E7B2DAC5C864311DD6A115AA8B7C0BDD4CD708C40C"
+    },
+    {
+      "path": "src/main/java/com/example/voucherflow/reconciliation/ReconciliationStore.java",
+      "beforeSha256": "45E99C6783999E66041C337BD45B8D2B647036492BD913973189DC0AD0BEE56F",
+      "afterSha256": "166FCCDF978754C8CFAE1247040D7DB3F8BC640B1474EF2C96E68EA8AF4E826F"
+    },
+    {
+      "path": "src/main/java/com/example/voucherflow/reconciliation/ReconciliationWorker.java",
+      "beforeSha256": "EA639286AE972997E6A719BE6F09FD01D76F886583D2A9ABCA727D78E9B22454",
+      "afterSha256": "9FB982F4525FED5067640E9938F57C4AB2162145FB9AAAC3F4180AB1D82ED621"
+    },
+    {
+      "path": "src/main/resources/application.yml",
+      "beforeSha256": "B98B794B287066E0E2D629237DA266A6EB147BCDC71249497FDCFFBC230B16B3",
+      "afterSha256": "EA3B56F2F006380F7BDF631D33CBCC8BF2ED3F097BBD78CC81B8DF35BB53D63A"
+    }
+  ],
+  "measurement": {
+    "fixture": "One local campaign per size, one stock bucket, fixed orders and stock ledger. Each A/B pair scans the same rows in the same MySQL Testcontainer. The final order for each size above 401 was deliberately completed at expiry.",
+    "arms": "A replays the original per-order store.order(id) during iteration on the measured worker. B uses one projected primary-key IN query for local rows on the current page. Same page query, claim, snapshot, lease renewal every ten orders, final transaction and frozen upper bound. Three pairs in AB/BA/AB order.",
+    "timing": "No scheduler delay. activeNs accumulates claim + process. pageNs and reviewNs are wall time inside JdbcTemplate.query. dbReviewPs is the change in performance_schema digest SUM_TIMER_WAIT in picoseconds. Subtracting server time does not isolate network latency.",
+    "counting": "pageSql and reviewSql only count the two types of order reads, not all SQL. dbSql, sentRows and examinedRows summarize the review SQL on MySQL. Bytes_sent measured separately using one connection, with an empty-probe subtraction on 200 rows.",
+    "comparison": "Per arm, medians and maxima of three unrounded samples. All runs retained. Local Docker host shared with functional checks during parts of the runs. No production workload or capacity claim.",
+    "plans": "EXPLAIN ANALYZE on the first page, one lookup and a 200-ID batch. Separate index probe after ANALYZE TABLE over a 10000-row and a 401-row campaign compares auto, forced composite and forced primary key. Hints only in test code.",
+    "scheduling": "Same SQL for limits 1 and 4. Three BC/CB/BC pairs, each case uses fresh equal-sized campaigns (1000 and 2 orders). Wall time includes enqueue and 3000 ms pauses between calls to tick. Each lease triggers eight real parallel redemption service calls. Nearest-rank P95 across 48 calls per arm per round. Shared pool sampled at 2 ms.",
+    "supplier": "SUPPLIER_CHECK uses a mock supplier with real MySQL. Further integration tests use a local HTTP supplier, including a newer callback finishing during a query. Takeover uses a containerized HTTP fixture and shortens the remaining lease to 2 seconds."
+  },
+  "ab": [
+    {
+      "size": 401,
+      "sqlReductionPct": 99.252,
+      "wins": 3,
+      "activeReductionPct": 66.952,
+      "stats": {
+        "A": {
+          "activeNs": {
+            "median": 627499700,
+            "worst": 658314700
+          },
+          "pageNs": {
+            "median": 5266200,
+            "worst": 6183600
+          },
+          "reviewNs": {
+            "median": 375556100,
+            "worst": 399874000
+          },
+          "dbReviewPs": {
+            "median": 46458927000,
+            "worst": 48237263000
+          },
+          "examinedRows": {
+            "median": 401,
+            "worst": 401
+          }
+        },
+        "B": {
+          "activeNs": {
+            "median": 207379200,
+            "worst": 264535800
+          },
+          "pageNs": {
+            "median": 4731200,
+            "worst": 5070600
+          },
+          "reviewNs": {
+            "median": 4577800,
+            "worst": 5353900
+          },
+          "dbReviewPs": {
+            "median": 1053051000,
+            "worst": 1166165000
+          },
+          "examinedRows": {
+            "median": 803,
+            "worst": 803
+          }
+        }
+      },
+      "rows": [
+        {
+          "size": 401,
+          "round": 1,
+          "arm": "A",
+          "activeNs": 658314700,
+          "pageSql": 3,
+          "pageNs": 6183600,
+          "reviewSql": 401,
+          "reviewNs": 399874000,
+          "dbSql": 401,
+          "dbReviewPs": 48237263000,
+          "sentRows": 401,
+          "examinedRows": 401,
+          "cursor": 401,
+          "upper": 401,
+          "scanned": 401,
+          "diffs": "[]"
+        },
+        {
+          "size": 401,
+          "round": 1,
+          "arm": "B",
+          "activeNs": 264535800,
+          "pageSql": 3,
+          "pageNs": 5070600,
+          "reviewSql": 3,
+          "reviewNs": 5353900,
+          "dbSql": 3,
+          "dbReviewPs": 1166165000,
+          "sentRows": 401,
+          "examinedRows": 803,
+          "cursor": 401,
+          "upper": 401,
+          "scanned": 401,
+          "diffs": "[]"
+        },
+        {
+          "size": 401,
+          "round": 2,
+          "arm": "B",
+          "activeNs": 207379200,
+          "pageSql": 3,
+          "pageNs": 4731200,
+          "reviewSql": 3,
+          "reviewNs": 4577800,
+          "dbSql": 3,
+          "dbReviewPs": 1034999000,
+          "sentRows": 401,
+          "examinedRows": 803,
+          "cursor": 401,
+          "upper": 401,
+          "scanned": 401,
+          "diffs": "[]"
+        },
+        {
+          "size": 401,
+          "round": 2,
+          "arm": "A",
+          "activeNs": 566328400,
+          "pageSql": 3,
+          "pageNs": 5266200,
+          "reviewSql": 401,
+          "reviewNs": 336472300,
+          "dbSql": 401,
+          "dbReviewPs": 40697500000,
+          "sentRows": 401,
+          "examinedRows": 401,
+          "cursor": 401,
+          "upper": 401,
+          "scanned": 401,
+          "diffs": "[]"
+        },
+        {
+          "size": 401,
+          "round": 3,
+          "arm": "A",
+          "activeNs": 627499700,
+          "pageSql": 3,
+          "pageNs": 4629200,
+          "reviewSql": 401,
+          "reviewNs": 375556100,
+          "dbSql": 401,
+          "dbReviewPs": 46458927000,
+          "sentRows": 401,
+          "examinedRows": 401,
+          "cursor": 401,
+          "upper": 401,
+          "scanned": 401,
+          "diffs": "[]"
+        },
+        {
+          "size": 401,
+          "round": 3,
+          "arm": "B",
+          "activeNs": 201706900,
+          "pageSql": 3,
+          "pageNs": 3987300,
+          "reviewSql": 3,
+          "reviewNs": 4213300,
+          "dbSql": 3,
+          "dbReviewPs": 1053051000,
+          "sentRows": 401,
+          "examinedRows": 803,
+          "cursor": 401,
+          "upper": 401,
+          "scanned": 401,
+          "diffs": "[]"
+        }
+      ]
+    },
+    {
+      "size": 10000,
+      "sqlReductionPct": 99.5,
+      "wins": 3,
+      "activeReductionPct": 56.596,
+      "stats": {
+        "A": {
+          "activeNs": {
+            "median": 12162812200,
+            "worst": 14088211700
+          },
+          "pageNs": {
+            "median": 81361000,
+            "worst": 95370100
+          },
+          "reviewNs": {
+            "median": 8059895800,
+            "worst": 9335409200
+          },
+          "dbReviewPs": {
+            "median": 1084091760000,
+            "worst": 1282615567000
+          },
+          "examinedRows": {
+            "median": 10000,
+            "worst": 10000
+          }
+        },
+        "B": {
+          "activeNs": {
+            "median": 5279087600,
+            "worst": 6854833500
+          },
+          "pageNs": {
+            "median": 87789700,
+            "worst": 104140300
+          },
+          "reviewNs": {
+            "median": 95083400,
+            "worst": 114603100
+          },
+          "dbReviewPs": {
+            "median": 29162123000,
+            "worst": 38691278000
+          },
+          "examinedRows": {
+            "median": 10000,
+            "worst": 10000
+          }
+        }
+      },
+      "rows": [
+        {
+          "size": 10000,
+          "round": 1,
+          "arm": "A",
+          "activeNs": 14088211700,
+          "pageSql": 50,
+          "pageNs": 95370100,
+          "reviewSql": 10000,
+          "reviewNs": 9335409200,
+          "dbSql": 10000,
+          "dbReviewPs": 1282615567000,
+          "sentRows": 10000,
+          "examinedRows": 10000,
+          "cursor": 10511,
+          "upper": 10511,
+          "scanned": 10000,
+          "diffs": "[10511/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 10000,
+          "round": 1,
+          "arm": "B",
+          "activeNs": 3930244700,
+          "pageSql": 50,
+          "pageNs": 76874600,
+          "reviewSql": 50,
+          "reviewNs": 85770800,
+          "dbSql": 50,
+          "dbReviewPs": 28594472000,
+          "sentRows": 10000,
+          "examinedRows": 10000,
+          "cursor": 10511,
+          "upper": 10511,
+          "scanned": 10000,
+          "diffs": "[10511/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 10000,
+          "round": 2,
+          "arm": "B",
+          "activeNs": 5279087600,
+          "pageSql": 50,
+          "pageNs": 104140300,
+          "reviewSql": 50,
+          "reviewNs": 114603100,
+          "dbSql": 50,
+          "dbReviewPs": 38691278000,
+          "sentRows": 10000,
+          "examinedRows": 10000,
+          "cursor": 10511,
+          "upper": 10511,
+          "scanned": 10000,
+          "diffs": "[10511/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 10000,
+          "round": 2,
+          "arm": "A",
+          "activeNs": 12162812200,
+          "pageSql": 50,
+          "pageNs": 81361000,
+          "reviewSql": 10000,
+          "reviewNs": 8059895800,
+          "dbSql": 10000,
+          "dbReviewPs": 1084091760000,
+          "sentRows": 10000,
+          "examinedRows": 10000,
+          "cursor": 10511,
+          "upper": 10511,
+          "scanned": 10000,
+          "diffs": "[10511/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 10000,
+          "round": 3,
+          "arm": "A",
+          "activeNs": 11504787200,
+          "pageSql": 50,
+          "pageNs": 78572300,
+          "reviewSql": 10000,
+          "reviewNs": 7702998400,
+          "dbSql": 10000,
+          "dbReviewPs": 989984214000,
+          "sentRows": 10000,
+          "examinedRows": 10000,
+          "cursor": 10511,
+          "upper": 10511,
+          "scanned": 10000,
+          "diffs": "[10511/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 10000,
+          "round": 3,
+          "arm": "B",
+          "activeNs": 6854833500,
+          "pageSql": 50,
+          "pageNs": 87789700,
+          "reviewSql": 50,
+          "reviewNs": 95083400,
+          "dbSql": 50,
+          "dbReviewPs": 29162123000,
+          "sentRows": 10000,
+          "examinedRows": 10000,
+          "cursor": 10511,
+          "upper": 10511,
+          "scanned": 10000,
+          "diffs": "[10511/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        }
+      ]
+    },
+    {
+      "size": 100000,
+      "sqlReductionPct": 99.5,
+      "wins": 3,
+      "activeReductionPct": 58.68,
+      "stats": {
+        "A": {
+          "activeNs": {
+            "median": 169109111900,
+            "worst": 186815584100
+          },
+          "pageNs": {
+            "median": 1201966700,
+            "worst": 1217492300
+          },
+          "reviewNs": {
+            "median": 112420266700,
+            "worst": 119072309100
+          },
+          "dbReviewPs": {
+            "median": 15140194104000,
+            "worst": 17759173913000
+          },
+          "examinedRows": {
+            "median": 100000,
+            "worst": 100000
+          }
+        },
+        "B": {
+          "activeNs": {
+            "median": 69875453000,
+            "worst": 81288309000
+          },
+          "pageNs": {
+            "median": 1355356700,
+            "worst": 1654630600
+          },
+          "reviewNs": {
+            "median": 1515787900,
+            "worst": 1880229800
+          },
+          "dbReviewPs": {
+            "median": 515765536000,
+            "worst": 641674707000
+          },
+          "examinedRows": {
+            "median": 100000,
+            "worst": 100000
+          }
+        }
+      },
+      "rows": [
+        {
+          "size": 100000,
+          "round": 1,
+          "arm": "A",
+          "activeNs": 169109111900,
+          "pageSql": 500,
+          "pageNs": 1201966700,
+          "reviewSql": 100000,
+          "reviewNs": 112420266700,
+          "dbSql": 100000,
+          "dbReviewPs": 15140194104000,
+          "sentRows": 100000,
+          "examinedRows": 100000,
+          "cursor": 116894,
+          "upper": 116894,
+          "scanned": 100000,
+          "diffs": "[116894/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 100000,
+          "round": 1,
+          "arm": "B",
+          "activeNs": 69875453000,
+          "pageSql": 500,
+          "pageNs": 1355356700,
+          "reviewSql": 500,
+          "reviewNs": 1515787900,
+          "dbSql": 500,
+          "dbReviewPs": 515765536000,
+          "sentRows": 100000,
+          "examinedRows": 100000,
+          "cursor": 116894,
+          "upper": 116894,
+          "scanned": 100000,
+          "diffs": "[116894/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 100000,
+          "round": 2,
+          "arm": "B",
+          "activeNs": 81288309000,
+          "pageSql": 500,
+          "pageNs": 1654630600,
+          "reviewSql": 500,
+          "reviewNs": 1880229800,
+          "dbSql": 500,
+          "dbReviewPs": 641674707000,
+          "sentRows": 100000,
+          "examinedRows": 100000,
+          "cursor": 116894,
+          "upper": 116894,
+          "scanned": 100000,
+          "diffs": "[116894/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 100000,
+          "round": 2,
+          "arm": "A",
+          "activeNs": 186815584100,
+          "pageSql": 500,
+          "pageNs": 1217492300,
+          "reviewSql": 100000,
+          "reviewNs": 119072309100,
+          "dbSql": 100000,
+          "dbReviewPs": 17759173913000,
+          "sentRows": 100000,
+          "examinedRows": 100000,
+          "cursor": 116894,
+          "upper": 116894,
+          "scanned": 100000,
+          "diffs": "[116894/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 100000,
+          "round": 3,
+          "arm": "A",
+          "activeNs": 138535701900,
+          "pageSql": 500,
+          "pageNs": 954070500,
+          "reviewSql": 100000,
+          "reviewNs": 90736886400,
+          "dbSql": 100000,
+          "dbReviewPs": 12295893124000,
+          "sentRows": 100000,
+          "examinedRows": 100000,
+          "cursor": 116894,
+          "upper": 116894,
+          "scanned": 100000,
+          "diffs": "[116894/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        },
+        {
+          "size": 100000,
+          "round": 3,
+          "arm": "B",
+          "activeNs": 49584939400,
+          "pageSql": 500,
+          "pageNs": 1022748700,
+          "reviewSql": 500,
+          "reviewNs": 1144355200,
+          "dbSql": 500,
+          "dbReviewPs": 365290918000,
+          "sentRows": 100000,
+          "examinedRows": 100000,
+          "cursor": 116894,
+          "upper": 116894,
+          "scanned": 100000,
+          "diffs": "[116894/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+        }
+      ]
+    }
+  ],
+  "bytes": [
+    {
+      "size": 401,
+      "arm": "A",
+      "sampledRows": 200,
+      "bytes": 692988
+    },
+    {
+      "size": 401,
+      "arm": "B",
+      "sampledRows": 200,
+      "bytes": 17410
+    },
+    {
+      "size": 10000,
+      "arm": "A",
+      "sampledRows": 200,
+      "bytes": 693200
+    },
+    {
+      "size": 10000,
+      "arm": "B",
+      "sampledRows": 200,
+      "bytes": 17518
+    },
+    {
+      "size": 100000,
+      "arm": "A",
+      "sampledRows": 200,
+      "bytes": 694000
+    },
+    {
+      "size": 100000,
+      "arm": "B",
+      "sampledRows": 200,
+      "bytes": 17918
+    }
+  ],
+  "plans": [
+    {
+      "size": 401,
+      "page": "-> Limit: 200 row(s)  (cost=40.9 rows=200) (actual time=0.632..0.756 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 0) and (fulfillment_orders.id <= 401))  (cost=40.9 rows=401) (actual time=0.577..0.692 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (0 < id <= 401)  (cost=40.9 rows=401) (actual time=0.139..0.237 rows=200 loops=1) ",
+      "single": "-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=339e-6..388e-6 rows=1 loops=1) ",
+      "batch": "-> Filter: (fulfillment_orders.id in (1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,194,195,196,197,198,199,200))  (cost=40.4 rows=200) (actual time=0.378..0.506 rows=200 loops=1)     -> Table scan on fulfillment_orders  (cost=40.4 rows=401) (actual time=0.0258..0.128 rows=401 loops=1) "
+    },
+    {
+      "size": 10000,
+      "page": "-> Limit: 200 row(s)  (cost=261 rows=200) (actual time=0.319..0.441 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 2) and (fulfillment_orders.id > 0) and (fulfillment_orders.id <= 10511))  (cost=261 rows=2600) (actual time=0.319..0.432 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (0 < id <= 10511)  (cost=261 rows=5200) (actual time=0.029..0.312 rows=601 loops=1) ",
+      "single": "-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=153e-6..196e-6 rows=1 loops=1) ",
+      "batch": "-> Filter: (fulfillment_orders.id in (512,513,514,515,516,517,518,519,520,521,522,523,524,525,526,527,528,529,530,531,532,533,534,535,536,537,538,539,540,541,542,543,544,545,546,547,548,549,550,551,552,553,554,555,556,557,558,559,560,561,562,563,564,565,566,567,568,569,570,571,572,573,574,575,576,577,578,579,580,581,582,583,584,585,586,587,588,589,590,591,592,593,594,595,596,597,598,599,600,601,602,603,604,605,606,607,608,609,610,611,612,613,614,615,616,617,618,619,620,621,622,623,624,625,626,627,628,629,630,631,632,633,634,635,636,637,638,639,640,641,642,643,644,645,646,647,648,649,650,651,652,653,654,655,656,657,658,659,660,661,662,663,664,665,666,667,668,669,670,671,672,673,674,675,676,677,678,679,680,681,682,683,684,685,686,687,688,689,690,691,692,693,694,695,696,697,698,699,700,701,702,703,704,705,706,707,708,709,710,711))  (cost=90.2 rows=200) (actual time=0.0114..0.177 rows=200 loops=1)     -> Index range scan on fulfillment_orders using PRIMARY over (id = 512) OR (id = 513) OR (198 more)  (cost=90.2 rows=200) (actual time=0.0105..0.161 rows=200 loops=1) "
+    },
+    {
+      "size": 100000,
+      "page": "-> Limit: 200 row(s)  (cost=2869 rows=200) (actual time=5.21..5.33 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 3) and (fulfillment_orders.id > 0) and (fulfillment_orders.id <= 116894))  (cost=2869 rows=27480) (actual time=5.21..5.32 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (0 < id <= 116894)  (cost=2869 rows=54960) (actual time=0.0382..4.94 rows=10601 loops=1) ",
+      "single": "-> Rows fetched before execution  (cost=0..0 rows=1) (actual time=383e-6..431e-6 rows=1 loops=1) ",
+      "batch": "-> Filter: (fulfillment_orders.id in (16895,16896,16897,16898,16899,16900,16901,16902,16903,16904,16905,16906,16907,16908,16909,16910,16911,16912,16913,16914,16915,16916,16917,16918,16919,16920,16921,16922,16923,16924,16925,16926,16927,16928,16929,16930,16931,16932,16933,16934,16935,16936,16937,16938,16939,16940,16941,16942,16943,16944,16945,16946,16947,16948,16949,16950,16951,16952,16953,16954,16955,16956,16957,16958,16959,16960,16961,16962,16963,16964,16965,16966,16967,16968,16969,16970,16971,16972,16973,16974,16975,16976,16977,16978,16979,16980,16981,16982,16983,16984,16985,16986,16987,16988,16989,16990,16991,16992,16993,16994,16995,16996,16997,16998,16999,17000,17001,17002,17003,17004,17005,17006,17007,17008,17009,17010,17011,17012,17013,17014,17015,17016,17017,17018,17019,17020,17021,17022,17023,17024,17025,17026,17027,17028,17029,17030,17031,17032,17033,17034,17035,17036,17037,17038,17039,17040,17041,17042,17043,17044,17045,17046,17047,17048,17049,17050,17051,17052,17053,17054,17055,17056,17057,17058,17059,17060,17061,17062,17063,17064,17065,17066,17067,17068,17069,17070,17071,17072,17073,17074,17075,17076,17077,17078,17079,17080,17081,17082,17083,17084,17085,17086,17087,17088,17089,17090,17091,17092,17093,17094))  (cost=90.3 rows=200) (actual time=0.0195..0.23 rows=200 loops=1)     -> Index range scan on fulfillment_orders using PRIMARY over (id = 16895) OR (id = 16896) OR (198 more)  (cost=90.3 rows=200) (actual time=0.0179..0.21 rows=200 loops=1) "
+    }
+  ],
+  "indexProbe": [
+    {
+      "size": 10000,
+      "page": 1,
+      "cursor": 0,
+      "upper": 10000,
+      "rows": 200,
+      "index": "auto",
+      "plan": "-> Limit: 200 row(s)  (cost=381 rows=200) (actual time=0.108..0.234 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 0) and (fulfillment_orders.id <= 10000))  (cost=381 rows=2603) (actual time=0.0831..0.2 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (0 < id <= 10000)  (cost=381 rows=5206) (actual time=0.0559..0.155 rows=200 loops=1) "
+    },
+    {
+      "size": 10000,
+      "page": 1,
+      "cursor": 0,
+      "upper": 10000,
+      "rows": 200,
+      "index": "ix_order_campaign_id",
+      "plan": "-> Limit: 200 row(s)  (cost=0.71 rows=1) (actual time=0.0275..0.449 rows=200 loops=1)     -> Index range scan on fulfillment_orders using ix_order_campaign_id over (campaign_id = 1 AND 0 < id <= 10000), with index condition: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 0) and (fulfillment_orders.id <= 10000))  (cost=0.71 rows=1) (actual time=0.0266..0.436 rows=200 loops=1) "
+    },
+    {
+      "size": 10000,
+      "page": 1,
+      "cursor": 0,
+      "upper": 10000,
+      "rows": 200,
+      "index": "PRIMARY",
+      "plan": "-> Limit: 200 row(s)  (cost=0.46 rows=0.5) (actual time=0.0232..0.231 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 0) and (fulfillment_orders.id <= 10000))  (cost=0.46 rows=0.5) (actual time=0.0221..0.218 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (0 < id <= 10000)  (cost=0.46 rows=1) (actual time=0.0195..0.191 rows=200 loops=1) "
+    },
+    {
+      "size": 10000,
+      "page": 25,
+      "cursor": 4800,
+      "upper": 10000,
+      "rows": 200,
+      "index": "auto",
+      "plan": "-> Limit: 200 row(s)  (cost=381 rows=200) (actual time=0.04..0.184 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 4800) and (fulfillment_orders.id <= 10000))  (cost=381 rows=2603) (actual time=0.0388..0.156 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (4800 < id <= 10000)  (cost=381 rows=5206) (actual time=0.0371..0.136 rows=200 loops=1) "
+    },
+    {
+      "size": 10000,
+      "page": 25,
+      "cursor": 4800,
+      "upper": 10000,
+      "rows": 200,
+      "index": "ix_order_campaign_id",
+      "plan": "-> Limit: 200 row(s)  (cost=0.71 rows=1) (actual time=0.0227..0.336 rows=200 loops=1)     -> Index range scan on fulfillment_orders using ix_order_campaign_id over (campaign_id = 1 AND 4800 < id <= 10000), with index condition: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 4800) and (fulfillment_orders.id <= 10000))  (cost=0.71 rows=1) (actual time=0.0217..0.325 rows=200 loops=1) "
+    },
+    {
+      "size": 10000,
+      "page": 25,
+      "cursor": 4800,
+      "upper": 10000,
+      "rows": 200,
+      "index": "PRIMARY",
+      "plan": "-> Limit: 200 row(s)  (cost=0.46 rows=0.5) (actual time=0.0179..0.169 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 4800) and (fulfillment_orders.id <= 10000))  (cost=0.46 rows=0.5) (actual time=0.017..0.157 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (4800 < id <= 10000)  (cost=0.46 rows=1) (actual time=0.0152..0.137 rows=200 loops=1) "
+    },
+    {
+      "size": 10000,
+      "page": 50,
+      "cursor": 9800,
+      "upper": 10000,
+      "rows": 200,
+      "index": "auto",
+      "plan": "-> Limit: 200 row(s)  (cost=40.6 rows=100) (actual time=0.0281..0.191 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 9800) and (fulfillment_orders.id <= 10000))  (cost=40.6 rows=100) (actual time=0.0273..0.18 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (9800 < id <= 10000)  (cost=40.6 rows=200) (actual time=0.0251..0.141 rows=200 loops=1) "
+    },
+    {
+      "size": 10000,
+      "page": 50,
+      "cursor": 9800,
+      "upper": 10000,
+      "rows": 200,
+      "index": "ix_order_campaign_id",
+      "plan": "-> Limit: 200 row(s)  (cost=0.71 rows=1) (actual time=0.0224..0.318 rows=200 loops=1)     -> Index range scan on fulfillment_orders using ix_order_campaign_id over (campaign_id = 1 AND 9800 < id <= 10000), with index condition: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 9800) and (fulfillment_orders.id <= 10000))  (cost=0.71 rows=1) (actual time=0.0217..0.307 rows=200 loops=1) "
+    },
+    {
+      "size": 10000,
+      "page": 50,
+      "cursor": 9800,
+      "upper": 10000,
+      "rows": 200,
+      "index": "PRIMARY",
+      "plan": "-> Limit: 200 row(s)  (cost=0.46 rows=0.5) (actual time=0.0163..0.187 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 1) and (fulfillment_orders.id > 9800) and (fulfillment_orders.id <= 10000))  (cost=0.46 rows=0.5) (actual time=0.0155..0.16 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (9800 < id <= 10000)  (cost=0.46 rows=1) (actual time=0.0141..0.14 rows=200 loops=1) "
+    },
+    {
+      "size": 401,
+      "page": 1,
+      "cursor": 0,
+      "upper": 16784,
+      "rows": 200,
+      "index": "auto",
+      "plan": "-> Limit: 200 row(s)  (cost=120 rows=200) (actual time=1.01..1.05 rows=200 loops=1)     -> Sort: fulfillment_orders.id, limit input to 200 row(s) per chunk  (cost=120 rows=401) (actual time=0.994..1.03 rows=200 loops=1)         -> Index lookup on fulfillment_orders using uk_order_campaign_user (campaign_id=2), with index condition: ((fulfillment_orders.id > 0) and (fulfillment_orders.id <= 16784))  (cost=120 rows=401) (actual time=0.0921..0.603 rows=401 loops=1) "
+    },
+    {
+      "size": 401,
+      "page": 1,
+      "cursor": 0,
+      "upper": 16784,
+      "rows": 200,
+      "index": "ix_order_campaign_id",
+      "plan": "-> Limit: 200 row(s)  (cost=0.71 rows=1) (actual time=0.0239..0.342 rows=200 loops=1)     -> Index range scan on fulfillment_orders using ix_order_campaign_id over (campaign_id = 2 AND 0 < id <= 16784), with index condition: ((fulfillment_orders.campaign_id = 2) and (fulfillment_orders.id > 0) and (fulfillment_orders.id <= 16784))  (cost=0.71 rows=1) (actual time=0.0229..0.33 rows=200 loops=1) "
+    },
+    {
+      "size": 401,
+      "page": 1,
+      "cursor": 0,
+      "upper": 16784,
+      "rows": 200,
+      "index": "PRIMARY",
+      "plan": "-> Limit: 200 row(s)  (cost=0.46 rows=0.5) (actual time=7.16..7.32 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 2) and (fulfillment_orders.id > 0) and (fulfillment_orders.id <= 16784))  (cost=0.46 rows=0.5) (actual time=7.16..7.31 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (0 < id <= 16784)  (cost=0.46 rows=1) (actual time=0.0153..6.51 rows=10200 loops=1) "
+    },
+    {
+      "size": 401,
+      "page": 2,
+      "cursor": 16583,
+      "upper": 16784,
+      "rows": 200,
+      "index": "auto",
+      "plan": "-> Limit: 200 row(s)  (cost=40.8 rows=7.74) (actual time=0.0471..0.213 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 2) and (fulfillment_orders.id > 16583) and (fulfillment_orders.id <= 16784))  (cost=40.8 rows=7.74) (actual time=0.0461..0.2 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (16583 < id <= 16784)  (cost=40.8 rows=201) (actual time=0.0274..0.161 rows=200 loops=1) "
+    },
+    {
+      "size": 401,
+      "page": 2,
+      "cursor": 16583,
+      "upper": 16784,
+      "rows": 200,
+      "index": "ix_order_campaign_id",
+      "plan": "-> Limit: 200 row(s)  (cost=0.71 rows=1) (actual time=0.0219..0.332 rows=200 loops=1)     -> Index range scan on fulfillment_orders using ix_order_campaign_id over (campaign_id = 2 AND 16583 < id <= 16784), with index condition: ((fulfillment_orders.campaign_id = 2) and (fulfillment_orders.id > 16583) and (fulfillment_orders.id <= 16784))  (cost=0.71 rows=1) (actual time=0.0212..0.319 rows=200 loops=1) "
+    },
+    {
+      "size": 401,
+      "page": 2,
+      "cursor": 16583,
+      "upper": 16784,
+      "rows": 200,
+      "index": "PRIMARY",
+      "plan": "-> Limit: 200 row(s)  (cost=0.46 rows=0.5) (actual time=0.0147..0.172 rows=200 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 2) and (fulfillment_orders.id > 16583) and (fulfillment_orders.id <= 16784))  (cost=0.46 rows=0.5) (actual time=0.014..0.161 rows=200 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (16583 < id <= 16784)  (cost=0.46 rows=1) (actual time=0.0123..0.14 rows=200 loops=1) "
+    },
+    {
+      "size": 401,
+      "page": 3,
+      "cursor": 16783,
+      "upper": 16784,
+      "rows": 1,
+      "index": "auto",
+      "plan": "-> Limit: 200 row(s)  (cost=0.46 rows=0.05) (actual time=0.0184..0.0211 rows=1 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 2) and (fulfillment_orders.id > 16783) and (fulfillment_orders.id <= 16784))  (cost=0.46 rows=0.05) (actual time=0.0174..0.02 rows=1 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (16783 < id <= 16784)  (cost=0.46 rows=1) (actual time=0.0151..0.0176 rows=1 loops=1) "
+    },
+    {
+      "size": 401,
+      "page": 3,
+      "cursor": 16783,
+      "upper": 16784,
+      "rows": 1,
+      "index": "ix_order_campaign_id",
+      "plan": "-> Limit: 200 row(s)  (cost=0.71 rows=1) (actual time=0.0235..0.0258 rows=1 loops=1)     -> Index range scan on fulfillment_orders using ix_order_campaign_id over (campaign_id = 2 AND 16783 < id <= 16784), with index condition: ((fulfillment_orders.campaign_id = 2) and (fulfillment_orders.id > 16783) and (fulfillment_orders.id <= 16784))  (cost=0.71 rows=1) (actual time=0.0226..0.0248 rows=1 loops=1) "
+    },
+    {
+      "size": 401,
+      "page": 3,
+      "cursor": 16783,
+      "upper": 16784,
+      "rows": 1,
+      "index": "PRIMARY",
+      "plan": "-> Limit: 200 row(s)  (cost=0.46 rows=0.5) (actual time=0.0233..0.0265 rows=1 loops=1)     -> Filter: ((fulfillment_orders.campaign_id = 2) and (fulfillment_orders.id > 16783) and (fulfillment_orders.id <= 16784))  (cost=0.46 rows=0.5) (actual time=0.0223..0.0254 rows=1 loops=1)         -> Index range scan on fulfillment_orders using PRIMARY over (16783 < id <= 16784)  (cost=0.46 rows=1) (actual time=0.0204..0.0233 rows=1 loops=1)"
+    }
+  ],
+  "contention": {
+    "poolSampleIntervalMs": 2,
+    "parallel": {
+      "small": {
+        "rows": 2,
+        "completionMs": 45,
+        "firstScanMs": 13,
+        "successfulRenewals": 2
+      },
+      "redemptionMs": [
+        14,
+        8,
+        9,
+        9,
+        9,
+        10,
+        10,
+        11
+      ],
+      "expiredLeaseToCompletionMs": 100,
+      "large": {
+        "rows": 48,
+        "completionMs": 297,
+        "firstScanMs": 13,
+        "successfulRenewals": 13
+      },
+      "staleWriteRejected": true,
+      "committedBeforeHandoff": 12
+    },
+    "arrivals": {
+      "smallRuns": 5,
+      "index": "ix_reconciliation_claimable",
+      "large": {
+        "rows": 49,
+        "completionMs": 387,
+        "firstScanMs": 29,
+        "successfulRenewals": 14
+      },
+      "order": [
+        "large",
+        "small",
+        "large",
+        "small",
+        "large",
+        "small",
+        "large",
+        "small",
+        "large",
+        "small"
+      ]
+    },
+    "pacedScanner": {
+      "afterSmallSubmission": [
+        "large",
+        "small",
+        "large",
+        "large",
+        "large"
+      ],
+      "large": {
+        "rows": 49,
+        "completionMs": 15256,
+        "firstScanMs": 13,
+        "successfulRenewals": 14
+      },
+      "delayMs": 3000,
+      "batchesAheadOfSmall": 1,
+      "small": {
+        "rows": 2,
+        "completionMs": 6077,
+        "firstScanMs": 6043,
+        "successfulRenewals": 2
+      }
+    },
+    "peakWaitingSample": 0,
+    "singleScanner": {
+      "afterSmallSubmission": [
+        "large",
+        "small",
+        "large",
+        "large",
+        "large"
+      ],
+      "large": {
+        "rows": 49,
+        "completionMs": 195,
+        "firstScanMs": 11,
+        "successfulRenewals": 14
+      },
+      "delayMs": 0,
+      "batchesAheadOfSmall": 1,
+      "small": {
+        "rows": 2,
+        "completionMs": 70,
+        "firstScanMs": 38,
+        "successfulRenewals": 2
+      }
+    },
+    "batchSize": 12,
+    "peakActiveSample": 2
+  },
+  "dualJvm": {
+    "result": "PASS",
+    "jarSha256": "B01190311331BA67BEA2DC555A78703B3FDC73DC2EE216D1B71A2974E42AB04C",
+    "interrupted": "green",
+    "resumed": "blue",
+    "committedBefore": 2,
+    "committedAfter": 3,
+    "distinctDifferences": 3,
+    "supplierQueries": [
+      "blue 1",
+      "blue 2",
+      "green 3",
+      "blue 3"
+    ],
+    "secondPageObservedMs": 1458,
+    "killToJvmExitMs": 763,
+    "killToCompletionObservedMs": 5527,
+    "shortenedLeaseSeconds": 2,
+    "expiryToCommitMs": 178,
+    "totalObservedMs": 6986
+  },
+  "supplier": {
+    "evidence": "mock",
+    "pages": 1,
+    "observations": 3,
+    "singleReads": 3,
+    "rechecks": 1,
+    "releases": 0,
+    "issued": 0,
+    "elapsedUs": 59819
+  },
+  "sourceReplay": {
+    "method": "Additional paired validation using a temporary copy of the pre-edit ReconciliationWorker (only class name and Spring component registration changed). Same JdbcTemplate probes and shared unchanged store.order(id) method. Not pooled with the 3 main pairs.",
+    "rows": [
+      {
+        "size": 401,
+        "round": 1,
+        "arm": "A",
+        "activeNs": 572666000,
+        "pageSql": 3,
+        "pageNs": 5206200,
+        "reviewSql": 401,
+        "reviewNs": 348685400,
+        "dbSql": 401,
+        "dbReviewPs": 43154866000,
+        "sentRows": 401,
+        "examinedRows": 401,
+        "cursor": 401,
+        "upper": 401,
+        "scanned": 401,
+        "diffs": "[]"
+      },
+      {
+        "size": 401,
+        "round": 1,
+        "arm": "B",
+        "activeNs": 204461300,
+        "pageSql": 3,
+        "pageNs": 6330200,
+        "reviewSql": 3,
+        "reviewNs": 5457200,
+        "dbSql": 3,
+        "dbReviewPs": 1094239000,
+        "sentRows": 401,
+        "examinedRows": 803,
+        "cursor": 401,
+        "upper": 401,
+        "scanned": 401,
+        "diffs": "[]"
+      },
+      {
+        "size": 10000,
+        "round": 1,
+        "arm": "A",
+        "activeNs": 13197985900,
+        "pageSql": 50,
+        "pageNs": 110938600,
+        "reviewSql": 10000,
+        "reviewNs": 8836392000,
+        "dbSql": 10000,
+        "dbReviewPs": 1081354299000,
+        "sentRows": 10000,
+        "examinedRows": 10000,
+        "cursor": 10511,
+        "upper": 10511,
+        "scanned": 10000,
+        "diffs": "[10511/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+      },
+      {
+        "size": 10000,
+        "round": 1,
+        "arm": "B",
+        "activeNs": 4093448900,
+        "pageSql": 50,
+        "pageNs": 102415700,
+        "reviewSql": 50,
+        "reviewNs": 117674600,
+        "dbSql": 50,
+        "dbReviewPs": 28665794000,
+        "sentRows": 10000,
+        "examinedRows": 10000,
+        "cursor": 10511,
+        "upper": 10511,
+        "scanned": 10000,
+        "diffs": "[10511/LATE_FULFILLMENT/REVIEW_ONLY/1/0]"
+      }
+    ]
+  },
+  "scheduling": {
+    "stats": {
+      "1": {
+        "firstSmallMs": {
+          "median": 3160.592,
+          "worst": 3231.758
+        },
+        "elapsedMs": {
+          "median": 15682.633,
+          "worst": 16240.961
+        },
+        "activeMs": {
+          "median": 621.75,
+          "worst": 1170.562
+        },
+        "redemptionP95Ms": {
+          "median": 21.263,
+          "worst": 23.639
+        },
+        "ticks": {
+          "median": 6,
+          "worst": 6
+        },
+        "peakActive": {
+          "median": 9,
+          "worst": 9
+        },
+        "peakWaiting": {
+          "median": 0,
+          "worst": 0
+        }
+      },
+      "4": {
+        "firstSmallMs": {
+          "median": 139.476,
+          "worst": 147.514
+        },
+        "elapsedMs": {
+          "median": 3554.919,
+          "worst": 3611.265
+        },
+        "activeMs": {
+          "median": 535.523,
+          "worst": 588.378
+        },
+        "redemptionP95Ms": {
+          "median": 22.574,
+          "worst": 25.542
+        },
+        "ticks": {
+          "median": 2,
+          "worst": 2
+        },
+        "peakActive": {
+          "median": 9,
+          "worst": 9
+        },
+        "peakWaiting": {
+          "median": 0,
+          "worst": 0
+        }
+      }
+    },
+    "rows": [
+      {
+        "round": 1,
+        "limit": 1,
+        "intervalMs": 3000,
+        "ticks": 6,
+        "order": "LSLLLL",
+        "largeRows": 1000,
+        "smallRows": 2,
+        "firstSmallMs": 3231.758,
+        "elapsedMs": 16240.961,
+        "activeMs": 1170.562,
+        "redemptionCount": 48,
+        "redemptionP95Ms": 23.639,
+        "poolMax": 16,
+        "peakActive": 9,
+        "minIdle": 7,
+        "peakWaiting": 0,
+        "sampleMs": 2
+      },
+      {
+        "round": 1,
+        "limit": 4,
+        "intervalMs": 3000,
+        "ticks": 2,
+        "order": "LSLLLL",
+        "largeRows": 1000,
+        "smallRows": 2,
+        "firstSmallMs": 147.514,
+        "elapsedMs": 3611.265,
+        "activeMs": 588.378,
+        "redemptionCount": 48,
+        "redemptionP95Ms": 22.574,
+        "poolMax": 16,
+        "peakActive": 9,
+        "minIdle": 7,
+        "peakWaiting": 0,
+        "sampleMs": 2
+      },
+      {
+        "round": 2,
+        "limit": 4,
+        "intervalMs": 3000,
+        "ticks": 2,
+        "order": "LSLLLL",
+        "largeRows": 1000,
+        "smallRows": 2,
+        "firstSmallMs": 139.476,
+        "elapsedMs": 3554.919,
+        "activeMs": 535.523,
+        "redemptionCount": 48,
+        "redemptionP95Ms": 25.542,
+        "poolMax": 16,
+        "peakActive": 9,
+        "minIdle": 7,
+        "peakWaiting": 0,
+        "sampleMs": 2
+      },
+      {
+        "round": 2,
+        "limit": 1,
+        "intervalMs": 3000,
+        "ticks": 6,
+        "order": "LSLLLL",
+        "largeRows": 1000,
+        "smallRows": 2,
+        "firstSmallMs": 3158.394,
+        "elapsedMs": 15593.889,
+        "activeMs": 536.954,
+        "redemptionCount": 48,
+        "redemptionP95Ms": 17.393,
+        "poolMax": 16,
+        "peakActive": 9,
+        "minIdle": 7,
+        "peakWaiting": 0,
+        "sampleMs": 2
+      },
+      {
+        "round": 3,
+        "limit": 1,
+        "intervalMs": 3000,
+        "ticks": 6,
+        "order": "LSLLLL",
+        "largeRows": 1000,
+        "smallRows": 2,
+        "firstSmallMs": 3160.592,
+        "elapsedMs": 15682.633,
+        "activeMs": 621.75,
+        "redemptionCount": 48,
+        "redemptionP95Ms": 21.263,
+        "poolMax": 16,
+        "peakActive": 9,
+        "minIdle": 7,
+        "peakWaiting": 0,
+        "sampleMs": 2
+      },
+      {
+        "round": 3,
+        "limit": 4,
+        "intervalMs": 3000,
+        "ticks": 2,
+        "order": "LSLLLL",
+        "largeRows": 1000,
+        "smallRows": 2,
+        "firstSmallMs": 134.217,
+        "elapsedMs": 3528.138,
+        "activeMs": 507.253,
+        "redemptionCount": 48,
+        "redemptionP95Ms": 16.712,
+        "poolMax": 16,
+        "peakActive": 9,
+        "minIdle": 7,
+        "peakWaiting": 0,
+        "sampleMs": 2
+      }
+    ]
+  },
+  "tests": {
+    "counts": {
+      "ReconciliationScanCheck": 2,
+      "MigrationIT": 7,
+      "BackgroundRoleTest": 1,
+      "ReconciliationWorkerTest": 4,
+      "ReconciliationSourceCheck": 1,
+      "SupplierWorkflowIT": 6,
+      "ReconciliationRulesTest": 7,
+      "MigrationUpgradeIT": 1,
+      "ReconciliationBatchReadIT": 4,
+      "ReconciliationIT": 10,
+      "ReconciliationContentionIT": 2,
+      "ReconciliationSchedulingCheck": 2
+    },
+    "passed": 47,
+    "skipped": 0,
+    "failures": 0,
+    "errors": 0,
+    "notes": "ReconciliationSourceCheck is the temporary source replay. SupplierWorkflowIT includes six targeted checks. The dual-JVM drill is additional."
+  }
+}

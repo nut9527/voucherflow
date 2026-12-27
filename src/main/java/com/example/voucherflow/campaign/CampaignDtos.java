@@ -112,5 +112,6 @@ public final class CampaignDtos {
             String usageRules,
             ClaimMode claimMode,
             int claimEngineVersion,
-            ClaimDispatch claimDispatch) {}
+            ClaimDispatch claimDispatch,
+            String claimRouteIssue) {}
 }

@@ -57,6 +57,7 @@ import com.example.voucherflow.notification.NotificationService;
 import com.example.voucherflow.queue.ClaimCommand;
 import com.example.voucherflow.queue.ClaimDecisions;
 import com.example.voucherflow.reconciliation.LocalReconciliationService;
+import com.example.voucherflow.reconciliation.LocalStats.Finding;
 import com.example.voucherflow.redemption.RedemptionService;
 import com.example.voucherflow.redemption.VoucherDtos;
 import com.example.voucherflow.redemption.VoucherQueryService;
@@ -66,6 +67,8 @@ import com.example.voucherflow.support.MySqlIntegrationTest;
 
 /** 验证本地领取到核销的事务闭环，覆盖并发库存、幂等回执、回滚与一致性快照。 */
 @org.springframework.test.context.TestPropertySource(properties = { "voucherflow.inventory.local-buckets=8",
+        "voucherflow.messaging.counter-route-enabled=true",
+        "voucherflow.messaging.unit-pool-route-enabled=true",
         "voucherflow.inventory.unit-pool-publication-enabled=true" })
 class LocalFlowIT extends MySqlIntegrationTest {
         @Autowired
@@ -679,6 +682,59 @@ class LocalFlowIT extends MySqlIntegrationTest {
                                 .isEmpty();
                 assertCode(
                                 () -> as(owner, Role.USER, () -> redemptions.redeem(voucher)), ErrorCode.FORBIDDEN);
+        }
+
+        @Test
+        void reconciliationChecksStoreSnapshotsEvenAfterClerkTransfers() {
+                long campaign = campaign(1), owner = user(), clerk = clerk(testStoreId());
+                long other = as(admin(), Role.ADMIN, () -> Long.parseLong(stores.createStore("另一门店")));
+                long voucher = Long.parseLong(as(owner, Role.USER, () -> claims.claim(campaign)).voucherId());
+                String code = as(owner, Role.USER, () -> vouchers.ownedDetail(voucher)).redemptionCode();
+                var receipt = as(clerk, Role.CLERK, () -> redemptions.redeemByCode(code));
+                jdbc.update("UPDATE users SET store_id=? WHERE id=?", other, clerk);
+                assertThat(as(admin(), Role.ADMIN, () -> reconciliation.diagnostics(campaign)).consistent()).isTrue();
+
+                // 只改回执的归属，库存、券、核销数量依旧平衡。
+                jdbc.update("UPDATE redemption_records SET store_id=? WHERE id=?", other, receipt.id());
+                var stats = as(admin(), Role.ADMIN, () -> reconciliation.checkCampaign(campaign));
+                assertThat(stats.differences().values()).allMatch(value -> value == 0);
+                assertThat(stats.brokenLinks()).isOne();
+                assertThat(stats.consistent()).isFalse();
+                var report = as(admin(), Role.ADMIN, () -> reconciliation.diagnostics(campaign));
+                assertThat(report.consistent()).isFalse();
+                assertThat(report.findings()).containsExactly(new Finding("REDEMPTION_STORE", 1, receipt.id()));
+
+                // 券和回执虽然同店，仍与活动门店不符。
+                jdbc.update("UPDATE user_vouchers SET store_id=? WHERE id=?", other, voucher);
+                var wrongStore = as(admin(), Role.ADMIN, () -> reconciliation.diagnostics(campaign));
+                assertThat(wrongStore.stats().brokenLinks()).isOne();
+                assertThat(wrongStore.findings()).containsExactly(new Finding("VOUCHER_STORE", 1, Long.toString(voucher)));
+        }
+
+        @Test
+        void legacyVoucherAllowsNullStoresOnlyWhenTheReceiptMatches() {
+                long campaign = legacyCampaign();
+                long voucher = Long.parseLong(as(user(), Role.USER, () -> claims.claim(campaign)).voucherId());
+                var receipt = as(admin(), Role.ADMIN, () -> redemptions.redeem(voucher));
+                assertThat(as(admin(), Role.ADMIN, () -> reconciliation.diagnostics(campaign)).consistent()).isTrue();
+                jdbc.update("UPDATE redemption_records SET store_id=? WHERE id=?", testStoreId(), receipt.id());
+                assertThat(as(admin(), Role.ADMIN, () -> reconciliation.checkCampaign(campaign)).consistent()).isFalse();
+        }
+
+        @Test
+        void diagnosticsGroupMissingAndMismatchedNoticesWithoutExposingUserDetails() {
+                long campaign = campaign(3), owner = user();
+                var first = as(owner, Role.USER, () -> claims.claim(campaign));
+                var second = as(user(), Role.USER, () -> claims.claim(campaign));
+                var third = as(user(), Role.USER, () -> claims.claim(campaign));
+                assertCode(() -> as(owner, Role.USER, () -> reconciliation.diagnostics(campaign)), ErrorCode.FORBIDDEN);
+                jdbc.update("DELETE FROM notifications WHERE order_id=?", first.orderId());
+                jdbc.update("UPDATE notifications SET user_id=? WHERE order_id=?", owner, second.orderId());
+                jdbc.update("UPDATE notifications SET voucher_id=? WHERE order_id=?", first.voucherId(), third.orderId());
+                var report = as(admin(), Role.ADMIN, () -> reconciliation.diagnostics(campaign));
+                assertThat(report.stats().consistent()).isTrue();
+                assertThat(report.consistent()).isFalse();
+                assertThat(report.findings()).containsExactly(new Finding("NOTIFICATION", 3, first.orderId()));
         }
 
         @Test

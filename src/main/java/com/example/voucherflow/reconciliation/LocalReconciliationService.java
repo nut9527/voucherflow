@@ -43,6 +43,18 @@ public class LocalReconciliationService {
         return snapshot.execute(status -> checkCampaignInternal(campaignId));
     }
 
+    /** 扩展诊断仅按管理员请求执行。统计与样例必须共用同一个快照。 */
+    public LocalStats.Diagnostics diagnostics(long campaignId) {
+        currentUser.requireAdminId();
+        return snapshot.execute(
+                status -> {
+                    var summary = checkCampaignInternal(campaignId);
+                    var findings = stats.diagnostics(campaignId);
+                    return new LocalStats.Diagnostics(
+                            summary, findings, summary.consistent() && findings.isEmpty());
+                });
+    }
+
     private LocalStats checkCampaignInternal(long campaignId) {
         var campaign =
                 campaigns

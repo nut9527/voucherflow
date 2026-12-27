@@ -93,7 +93,8 @@ class SupplierAdmissionTest {
                                 mock(CampaignReadService.class),
                                 mock(CampaignCacheInvalidator.class),
                                 fulfillment,
-                                mock(com.example.voucherflow.inventory.StockUnitPool.class));
+                                mock(com.example.voucherflow.inventory.StockUnitPool.class),
+                                mock(com.example.voucherflow.campaign.CampaignPublicationRoutes.class));
                 assertThatThrownBy(() -> service.publish(1))
                                 .isInstanceOfSatisfying(
                                                 BusinessException.class,

@@ -3,6 +3,7 @@ services:
   app:
     environment:
       VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED: "${VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED:-false}"
+      VF_CLAIM_UNIT_POOL_ROUTE_ENABLED: "${VF_MESSAGING_ENABLED:-true}"
   claim-hot-api:
     extends:
       file: deploy/compose.container.yaml

@@ -32,7 +32,8 @@ class MigrationIT extends MySqlIntegrationTest {
                                 "SELECT version FROM flyway_schema_history WHERE success = 1",
                                 String.class))
                 .contains(
-                        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17");
+                        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17",
+                        "18", "19", "20", "21", "22");
         assertThat(
                         jdbc.queryForObject(
                                 """
@@ -53,14 +54,17 @@ class MigrationIT extends MySqlIntegrationTest {
                     GROUP_CONCAT(column_name ORDER BY seq_in_index))
                 FROM information_schema.statistics
                 WHERE table_schema = DATABASE()
-                  AND index_name IN ('ix_job_ready', 'ix_order_status_created', 'ix_diff_state')
+                  AND index_name IN ('ix_job_ready', 'ix_order_status_created', 'ix_diff_state',
+                                     'ix_reconciliation_claimable','ix_broker_admission_confirmed')
                 GROUP BY table_name, index_name
                 """,
                                 String.class))
                 .containsExactlyInAnyOrder(
                         "fulfillment_orders:ix_job_ready:job_state,next_run_at,id",
                         "fulfillment_orders:ix_order_status_created:status,created_at",
-                        "reconciliation_diffs:ix_diff_state:state");
+                        "reconciliation_diffs:ix_diff_state:state",
+                        "reconciliation_runs:ix_reconciliation_claimable:claimable_at,id",
+                        "broker_claim_admissions:ix_broker_admission_confirmed:confirmed_at,claim_id");
     }
 
     @Test

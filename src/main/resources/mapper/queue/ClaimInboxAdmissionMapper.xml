@@ -35,9 +35,13 @@
 
     <!-- 调用方已取得活动共享锁。售罄提交后，即使关闭加速也不能再扩大该活动的已受理集合。 -->
     <select id="lockFreeSlots" resultType="int">
-        SELECT slot_id FROM claim_inbox_slots WHERE campaign_id = #{campaignId} AND occupied = FALSE
+        SELECT s.slot_id FROM claim_inbox_slots s WHERE s.campaign_id = #{campaignId} AND s.occupied = FALSE
         AND NOT EXISTS (SELECT 1 FROM claim_inbox_sellouts WHERE campaign_id=#{campaignId})
-        ORDER BY slot_id LIMIT #{limit} FOR UPDATE SKIP LOCKED
+        AND NOT EXISTS (SELECT 1 FROM claim_inbox_pauses WHERE campaign_id=#{campaignId} AND retry_at&gt;UTC_TIMESTAMP(3))
+        <!-- 即使槽位错误地显示空闲，也不能覆盖仍在等待的原申请。子查询不反向锁待办。 -->
+        AND NOT EXISTS (SELECT 1 FROM claim_inbox i
+                        WHERE i.campaign_id=s.campaign_id AND i.active_slot_id=s.slot_id)
+        ORDER BY s.slot_id LIMIT #{limit} FOR UPDATE OF s SKIP LOCKED
     </select>
 
     <update id="occupySlots">

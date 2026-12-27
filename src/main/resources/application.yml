@@ -49,6 +49,8 @@ voucherflow:
     enabled: ${VF_CACHE_ENABLED:false}
   rate-limit:
     enabled: ${VF_RATE_LIMIT_ENABLED:false}
+    login-limit: ${VF_LOGIN_LIMIT:30}
+    login-account-limit: ${VF_LOGIN_ACCOUNT_LIMIT:10}
     campaign-limit: ${VF_CLAIM_CAMPAIGN_LIMIT:100}
     queued-rate: ${VF_CLAIM_QUEUED_RATE:100}
     queued-burst: ${VF_CLAIM_QUEUED_BURST:100}
@@ -58,6 +60,10 @@ voucherflow:
     enabled: ${VF_MESSAGING_ENABLED:false}
     producer-enabled: ${VF_CLAIM_PRODUCER_ENABLED:true}
     unit-pool-producer-enabled: ${VF_CLAIM_UNIT_POOL_PRODUCER_ENABLED:false}
+    # 分进程发布时声明部署的完整通道，留空则根据本进程的生产和消费角色判断。
+    counter-route-enabled: ${VF_CLAIM_COUNTER_ROUTE_ENABLED:}
+    unit-pool-route-enabled: ${VF_CLAIM_UNIT_POOL_ROUTE_ENABLED:}
+    inbox-route-enabled: ${VF_CLAIM_INBOX_ROUTE_ENABLED:}
     consumer-enabled: ${VF_CLAIM_CONSUMER_ENABLED:true}
     worker-engine: ${VF_CLAIM_WORKER_ENGINE:COUNTER}
     consumer-threads: ${VF_CLAIM_CONSUMER_THREADS:4}
@@ -92,6 +98,7 @@ voucherflow:
     endpoints: ${VF_MQ_ENDPOINTS:127.0.0.1:8081}
   reconciliation:
     batch-size: ${VF_RECONCILIATION_BATCH_SIZE:200}
+    max-batches-per-tick: ${VF_RECONCILIATION_MAX_BATCHES_PER_TICK:4}
   fulfillment:
     enabled: ${VF_SUPPLIER_ENABLED:false}
     base-url: ${VF_SUPPLIER_URL:http://127.0.0.1:8090}

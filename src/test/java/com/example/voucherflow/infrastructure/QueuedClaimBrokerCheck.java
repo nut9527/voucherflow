@@ -53,7 +53,7 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
 
         @DynamicPropertySource
         static void properties(DynamicPropertyRegistry p) {
-                MQ.start();
+                MQ.startWithTopics(RocketMqRuntime.TOPIC, RocketMqRuntime.UNIT_POOL_TOPIC);
                 p.add("spring.data.redis.host", REDIS::getHost);
                 p.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
                 p.add("voucherflow.session-store", () -> "redis");
@@ -61,6 +61,10 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
                 p.add("voucherflow.messaging.enabled", () -> true);
                 p.add("voucherflow.messaging.status-cache-enabled", () -> true);
                 p.add("voucherflow.inventory.single-ledger", () -> true);
+                p.add("voucherflow.inventory.unit-pool-publication-enabled", () -> true);
+                p.add("voucherflow.messaging.unit-pool-producer-enabled", () -> true);
+                p.add("voucherflow.messaging.counter-route-enabled", () -> true);
+                p.add("voucherflow.messaging.unit-pool-route-enabled", () -> true);
                 p.add("voucherflow.messaging.consumer-enabled", () -> false);
                 p.add("voucherflow.messaging.ticket-secret", () -> SECRET);
                 p.add("voucherflow.messaging.request-timeout", () -> "2s");
@@ -95,6 +99,52 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
         ObjectMapper json;
         @Autowired
         StringRedisTemplate redis;
+
+        @Test
+        @Timeout(120)
+        void dedicatedBrokerWorkerFulfillsPublishedUnitCampaign() throws Exception {
+                String base = "http://127.0.0.1:" + port;
+                var admin = new SessionApi(base, "admin-demo", "test-only-Admin-123");
+                var user = new SessionApi(base, "user-demo", PASSWORD);
+                long store = testStoreId();
+                String clerkName = "clerk-" + UUID.randomUUID();
+                admin.call("POST", "/api/admin/stores/" + store + "/clerks",
+                                Map.of("username", clerkName, "password", PASSWORD), 201);
+                var clerk = new SessionApi(base, clerkName, PASSWORD);
+                long campaign = campaign(admin, store, "QUEUED", false, ClaimCommand.UNIT_POOL);
+                var detail = admin.call("GET", "/api/admin/campaigns/" + campaign, null, 200);
+                assertThat(detail.path("claimDispatch").asString()).isEqualTo("BROKER");
+                assertThat(detail.path("claimEngineVersion").asInt()).isEqualTo(ClaimCommand.UNIT_POOL);
+                assertThat(detail.path("claimRouteIssue").isNull()).isTrue();
+
+                // 专用消费者可晚于发布和受理启动，不能靠当前进程的 consumer-enabled 判定通道。
+                await(sender::ready);
+                var receipt = user.call("POST", "/api/campaigns/" + campaign + "/claim", null, 202);
+                String claim = receipt.path("claimId").asString();
+                assertThat(count("SELECT COUNT(*) FROM broker_claim_admissions WHERE campaign_id=? "
+                                + "AND engine_version=2 AND confirmed_at IS NOT NULL", campaign)).isOne();
+                try (var worker = new RocketMqRuntime(workerConfig(), decisions, budget, json,
+                                1, false, 1, false, false, RocketMqRuntime.WorkerEngine.UNIT_POOL)) {
+                        worker.start();
+                        await(() -> count("SELECT COUNT(*) FROM claim_results WHERE campaign_id=?", campaign) == 1
+                                        && redis.opsForZSet().score("vf:{claim-queue}:accepted", claim) == null);
+                        var found = user.call("GET", "/api/me/claims/by-campaign/" + campaign + "?includeVoucher=true",
+                                        null, 200);
+                        assertThat(found.path("claimId").asString()).isEqualTo(claim);
+                        assertThat(found.path("status").asString()).isEqualTo("FULFILLED");
+                        var redeemed = clerk.call("POST", "/api/clerk/redemptions",
+                                        Map.of("code", found.path("voucher").path("redemptionCode").asString()), 200);
+                        assertThat(redeemed.path("voucherId").asString()).isEqualTo(found.path("voucherId").asString());
+                        var stats = admin.call("GET", "/api/admin/campaigns/" + campaign + "/stats/diagnostics", null, 200);
+                        assertThat(stats.path("consistent").asBoolean()).isTrue();
+                        assertThat(stats.path("stats").path("usedCount").asInt()).isOne();
+                }
+        }
+
+        private ClaimQueueProperties workerConfig() {
+                return new ClaimQueueProperties(true, true, MQ.endpoint(), false, "", "", SECRET,
+                                1, 80, 80, Duration.ofSeconds(40), Duration.ofSeconds(3));
+        }
 
         @Test
         @Timeout(240)
@@ -152,8 +202,10 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
                                         200);
                         assertThat(user.call("GET", statusPath, null, 200, ticket).path("status").asString())
                                         .isEqualTo("QUEUED");
-                        user.call("GET", statusPath, null, 404);
-                        admin.call("GET", "/api/admin/claims/" + claimId, null, 404);
+                        assertThat(user.call("GET", statusPath, null, 200).path("status").asString())
+                                        .isEqualTo("QUEUED");
+                        assertThat(admin.call("GET", "/api/admin/claims/" + claimId, null, 200)
+                                        .path("status").asString()).isEqualTo("QUEUED");
                         user.call("GET", "/api/admin/claims/" + claimId, null, 403);
                         clerk.call("GET", "/api/admin/claims/" + claimId, null, 403);
                         guest.call("GET", statusPath, null, 404, ticket);
@@ -193,19 +245,7 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
                 }
 
                 assertThat(redis.opsForZSet().score("vf:{claim-queue}:accepted", claimId)).isNotNull();
-                var workerConfig = new ClaimQueueProperties(
-                                true,
-                                true,
-                                MQ.endpoint(),
-                                false,
-                                "",
-                                "",
-                                SECRET,
-                                1,
-                                80,
-                                80,
-                                Duration.ofSeconds(40),
-                                Duration.ofSeconds(3));
+                var workerConfig = workerConfig();
                 try (var replacement = new RocketMqRuntime(workerConfig, decisions, budget, json, 1)) {
                         replacement.start();
                         // 接替的消费者处理原消息的重投后，才会释放这笔积压名额。
@@ -253,7 +293,8 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
                         var receipt = guest.call("POST", "/api/campaigns/" + hot + "/claim", null, 202);
                         UUID rejected = UUID.fromString(receipt.path("claimId").asString());
                         long guestId = jdbc.queryForObject("SELECT id FROM users WHERE username=?", Long.class, extra);
-                        await(() -> decisions.find(rejected, guestId).isPresent());
+                        await(() -> decisions.find(rejected, guestId)
+                                        .filter(row -> "REJECTED".equals(row.status())).isPresent());
                         var result = guest.call("GET", "/api/me/claims/" + rejected, null, 200);
                         assertThat(result.path("reason").asString()).isEqualTo("OUT_OF_STOCK");
                         var refused = admin.call("GET", "/api/admin/claims/" + rejected, null, 200);
@@ -275,11 +316,12 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
                 var retry = user.call("POST", "/api/campaigns/" + withdrawn + "/claim", null, 202);
                 assertThat(retry.path("claimId").asString()).isEqualTo(lostReceipt.claimId().toString());
                 Thread.sleep(5000);
-                assertThat(decisions.find(lostReceipt.claimId(), owner)).isEmpty();
+                assertThat(decisions.find(lostReceipt.claimId(), owner).orElseThrow().status()).isEqualTo("QUEUED");
                 admin.call("POST", "/api/admin/campaigns/" + withdrawn + "/disable", null, 200);
                 try (var restarted = new RocketMqRuntime(workerConfig, decisions, budget, json, 1)) {
                         restarted.start();
-                        await(() -> decisions.find(lostReceipt.claimId(), owner).isPresent());
+                        await(() -> decisions.find(lostReceipt.claimId(), owner)
+                                        .filter(row -> "REJECTED".equals(row.status())).isPresent());
                         var terminal = user.call("GET", "/api/me/claims/by-campaign/" + withdrawn, null, 200);
                         assertThat(terminal.path("reason").asString()).isEqualTo("CAMPAIGN_DISABLED");
                         assertThat(
@@ -314,7 +356,8 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
 
                 var second = guest.call("POST", "/api/campaigns/" + campaign + "/claim", null, 202);
                 UUID secondId = UUID.fromString(second.path("claimId").asString());
-                await(() -> decisions.find(secondId, guestId).isPresent());
+                await(() -> decisions.find(secondId, guestId)
+                                .filter(row -> "REJECTED".equals(row.status())).isPresent());
                 assertThat(
                                 guest.call("GET", "/api/me/claims/" + secondId, null, 200)
                                                 .path("reason")
@@ -399,6 +442,11 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
 
         private long campaign(SessionApi admin, long store, String mode, boolean partner)
                         throws Exception {
+                return campaign(admin, store, mode, partner, null);
+        }
+
+        private long campaign(SessionApi admin, long store, String mode, boolean partner, Integer engine)
+                        throws Exception {
                 var now = Instant.now();
                 Map<String, Object> draft = new HashMap<>(
                                 Map.of(
@@ -422,6 +470,7 @@ class QueuedClaimBrokerCheck extends MySqlIntegrationTest {
                                                 now.plusSeconds(1800).toString(),
                                                 "redeemEndAt",
                                                 now.plusSeconds(3600).toString()));
+                if (engine != null) draft.put("claimEngineVersion", engine);
                 if (partner) {
                         draft.put("supplierId", "simulator");
                         draft.put("productCode", "coffee");

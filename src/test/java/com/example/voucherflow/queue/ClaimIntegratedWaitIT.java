@@ -69,7 +69,16 @@ class ClaimIntegratedWaitIT extends MySqlIntegrationTest {
         jdbc.update("INSERT INTO users(username,password_hash,role) SELECT ?,password_hash,role FROM users WHERE id=?",
                 "other-integrated-wait", user);
         var other = new SessionApi(base, "other-integrated-wait", userPassword);
-        verifyClaim(publish(admin), user, owner, other, false);
+        long campaign = publish(admin);
+        verifyClaim(campaign, user, owner, other, false);
+        var found = owner.call("GET", "/api/me/claims/by-campaign/" + campaign + "?includeVoucher=true", null, 200);
+        assertThat(found.path("claimId").asString()).isEqualTo(ClaimCommand.idFor(campaign, user).toString());
+        admin.call("POST", "/api/admin/stores/" + testStoreId() + "/clerks",
+                Map.of("username", "sql-wait-clerk", "password", userPassword), 201);
+        var clerk = new SessionApi(base, "sql-wait-clerk", userPassword);
+        var redeemed = clerk.call("POST", "/api/clerk/redemptions",
+                Map.of("code", found.path("voucher").path("redemptionCode").asString()), 200);
+        assertThat(redeemed.path("voucherId").asString()).isEqualTo(found.path("voucherId").asString());
         await().atMost(Duration.ofSeconds(3)).until(() -> metrics.get("vf.claim.inbox.publish.time").timer().count() == 1);
 
         doThrow(new IllegalStateException("simulated post-commit publication loss"))
@@ -123,6 +132,32 @@ class ClaimIntegratedWaitIT extends MySqlIntegrationTest {
                 campaign)).isOne();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=TRUE",
                 Long.class, campaign)).isZero();
+    }
+
+    @Test
+    void unavailableUnitBrokerStaysDraftUntilReroutedToSql() throws Exception {
+        var admin = new SessionApi("http://127.0.0.1:" + port, "admin-demo", adminPassword);
+        var request = draft().put("claimEngineVersion", 2);
+        String path = "/api/admin/campaigns";
+        String id = admin.call("POST", path, request, 201).path("id").asString();
+        String campaign = path + "/" + id;
+        var response = admin.exchange("POST", campaign + "/publish", null, Map.of(), BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(409);
+        var error = json.readTree(response.body());
+        assertThat(error.path("code").asString()).isEqualTo("INVALID_CAMPAIGN_STATE");
+        var blocked = admin.call("GET", campaign, null, 200);
+        assertThat(blocked.path("status").asString()).isEqualTo("DRAFT");
+        assertThat(blocked.path("claimDispatch").asString()).isEqualTo("BROKER");
+        assertThat(blocked.path("claimRouteIssue").asString()).isNotBlank().isEqualTo(error.path("message").asString());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM campaign_stock_buckets WHERE campaign_id=?",
+                Long.class, id)).isZero();
+        var fixed = admin.call("PUT", campaign, request.put("claimDispatch", "SQL_INBOX"), 200);
+        assertThat(fixed.path("claimRouteIssue").isNull()).isTrue();
+        var active = admin.call("POST", campaign + "/publish", null, 200);
+        assertThat(active.path("claimDispatch").asString()).isEqualTo("SQL_INBOX");
+        assertThat(active.path("status").asString()).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=?",
+                Long.class, id)).isEqualTo(4);
     }
 
     @Test

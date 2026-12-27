@@ -27,10 +27,13 @@ public class NotificationService {
         jdbc.update(
                 """
                 INSERT INTO notifications(user_id,order_id,voucher_id,channel,content)
-                VALUES(?,?,?,'IN_APP',?)
+                VALUES(?,?,?,'IN_APP',
+                    CASE WHEN EXISTS (SELECT 1 FROM user_vouchers WHERE id=? AND issued_at>=expires_at)
+                         THEN '出券时已过核销截止时间，请联系门店复核。' ELSE ? END)
                 """,
                 userId,
                 orderId,
+                voucherId,
                 voucherId,
                 voucherId == null ? "权益发放未完成，预留名额已释放。" : ISSUED_CONTENT);
     }

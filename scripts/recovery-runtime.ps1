@@ -56,7 +56,7 @@ FROM fulfillment_orders WHERE fulfillment_mode='SUPPLIER' ORDER BY id
     return @(Invoke-RecoverySql $ComposeArguments mysql $Database $sql | ForEach-Object { $_ | ConvertFrom-Json })
 }
 
-function Get-RecoveryAcceptedClaims {
+function Get-RecoveryRedisClaims {
     param([string[]]$ComposeArguments)
     $entries = @(docker @ComposeArguments exec -T redis redis-cli -e --raw ZRANGE 'vf:{claim-queue}:accepted' 0 -1 WITHSCORES | Where-Object { $_ })
     if ($LASTEXITCODE -ne 0 -or $entries.Count % 2 -ne 0) { throw 'Cannot read accepted claim IDs from Redis.' }
@@ -82,10 +82,109 @@ function Get-RecoveryAcceptedClaims {
     }
 }
 
+# 停写后只导出尚无最终决定的发送记录。已提交决定优先于发送确认和缓存。
+function Get-RecoveryBrokerLedger {
+    param([string[]]$ComposeArguments, [string]$Database)
+    $query = @'
+SELECT JSON_OBJECT('id',a.claim_id,'campaignId',a.campaign_id,'userId',a.user_id,
+ 'engine',a.engine_version,
+ 'acceptedAtMs',TIMESTAMPDIFF(MICROSECOND,'1970-01-01',a.confirmed_at) DIV 1000,
+ 'conflict',IF(r.claim_id IS NULL AND owner.claim_id IS NULL,0,1))
+FROM broker_claim_admissions a
+LEFT JOIN claim_results r ON r.claim_id=a.claim_id
+LEFT JOIN claim_results owner ON owner.campaign_id=a.campaign_id AND owner.user_id=a.user_id
+LEFT JOIN fulfillment_orders o ON o.id=r.order_id
+WHERE r.claim_id IS NULL OR r.user_id<>a.user_id OR r.campaign_id<>a.campaign_id
+ OR (r.rejection IS NULL AND (o.id IS NULL OR o.user_id<>a.user_id OR o.campaign_id<>a.campaign_id))
+ORDER BY a.claim_id
+'@
+    foreach ($line in (Invoke-RecoverySql $ComposeArguments mysql $Database $query)) {
+        $row = $line | ConvertFrom-Json
+        if ($row.conflict) { throw 'Broker admission conflicts with a decision or order.' }
+        [pscustomobject]@{
+            id=([guid]$row.id).ToString(); campaignId=[long]$row.campaignId; userId=[long]$row.userId
+            engine=[int]$row.engine; acceptedAtMs=$row.acceptedAtMs
+        }
+    }
+}
+
+function Get-RecoveryBrokerManifest {
+    param([string[]]$ComposeArguments, [string[]]$Tables, [switch]$LedgerOnly)
+    $hasLedger = 'broker_claim_admissions' -in $Tables
+    if ($LedgerOnly -and !$hasLedger) { throw 'Ledger-only snapshot requires V21.' }
+    $confirmed = [ordered]@{}
+    $unknown = [ordered]@{}
+    if ($hasLedger) {
+        foreach ($entry in (Get-RecoveryBrokerLedger $ComposeArguments voucherflow)) {
+            if ($entry.engine -ne 1) { throw 'Drain or reconcile Broker unit-pool submissions before paired recovery.' }
+            if ($null -eq $entry.acceptedAtMs) { $unknown[$entry.id] = $entry }
+            else { $confirmed[$entry.id] = $entry }
+        }
+    }
+    $ledgerCount = $confirmed.Count
+    $redisCount = $null
+    $missing = $null
+    if (!$LedgerOnly) {
+        # 滚动升级前的消息没有 V21 行。只为兼容历史积压合并旧索引，不能把发送中推断为已确认。
+        $cached = @(Get-RecoveryRedisClaims $ComposeArguments)
+        $redisCount = $cached.Count
+        $missing = $ledgerCount
+        $decided = @{}
+        foreach ($id in (Get-RecoveryDecidedIds $ComposeArguments voucherflow $cached)) { $decided[$id] = $true }
+        foreach ($old in $cached) {
+            if ($decided.ContainsKey($old.id) -or $unknown.Contains($old.id)) { continue }
+            if ($confirmed.Contains($old.id)) {
+                $row = $confirmed[$old.id]
+                if ($null -ne $old.campaignId -and $old.campaignId -ne $row.campaignId) {
+                    throw 'Broker campaign differs between MySQL and Redis.'
+                }
+                $missing--
+            } else { $confirmed[$old.id] = $old }
+        }
+    }
+    [pscustomobject]@{
+        source = if ($LedgerOnly) { 'MYSQL' } elseif ($hasLedger) { 'MYSQL_AND_LEGACY_REDIS' } else { 'LEGACY_REDIS' }
+        confirmed = @($confirmed.Values)
+        unconfirmed = @($unknown.Values)
+        ledgerPending = $ledgerCount
+        redisEntries = $redisCount
+        missingFromRedis = $missing
+    }
+}
+
+function Assert-RecoveryBrokerLedger {
+    param([string[]]$ComposeArguments, [string]$Database, $Manifest)
+    if ('broker_claim_admissions' -notin $Manifest.main.tables.table) { return }
+    $expected = @{}
+    foreach ($group in 'acceptedClaims','unconfirmedClaims') {
+        foreach ($item in $Manifest.$group) {
+            if (($group -eq 'acceptedClaims') -ne ($null -ne $item.acceptedAtMs)) {
+                throw 'Broker confirmation status differs from the snapshot.'
+            }
+            if (!$item.userId) {
+                if ($group -eq 'unconfirmedClaims') { throw 'Missing owner of unconfirmed submission.' }
+                continue
+            }
+            if ($expected.ContainsKey($item.id)) { throw 'Repeated broker claim in snapshot.' }
+            $expected[$item.id] = $item
+        }
+    }
+    foreach ($row in (Get-RecoveryBrokerLedger $ComposeArguments $Database)) {
+        $item = $expected[$row.id]
+        if (!$item -or $row.campaignId -ne $item.campaignId -or $row.userId -ne $item.userId -or
+            $row.engine -ne $item.engine -or $row.acceptedAtMs -ne $item.acceptedAtMs) {
+            throw 'Restored broker ledger differs from the snapshot.'
+        }
+        $expected.Remove($row.id)
+    }
+    if ($expected.Count) { throw 'Missing rows in restored broker ledger.' }
+}
+
 function Restore-RecoveryAcceptedClaims {
     param([string[]]$ComposeArguments, [object[]]$Claims)
     if (!$Claims.Count) { return }
     $commands = @(foreach ($claim in $Claims) {
+        if ($null -eq $claim.acceptedAtMs) { throw 'Unconfirmed submission cannot consume accepted capacity.' }
         $member = "$([long]$claim.acceptedAtMs) $([guid]$claim.id)"
         "ZADD vf:{claim-queue}:accepted $member"
         if ($claim.PSObject.Properties['campaignId'] -and $null -ne $claim.campaignId) {
@@ -100,15 +199,24 @@ function Restore-RecoveryAcceptedClaims {
     }
 }
 
+function Get-RecoveryDecidedIds {
+    param([string[]]$ComposeArguments, [string]$Database, [object[]]$Claims)
+    if (!$Claims.Count) { return }
+    $values = ($Claims | ForEach-Object {
+        "ROW('{0}',{1},{2})" -f ([guid]$_.id),([long]$_.campaignId),([long]$_.userId)
+    }) -join ','
+    $sql = @"
+SELECT r.claim_id FROM (VALUES $values) AS a(claim_id,campaign_id,user_id)
+JOIN claim_results r ON r.claim_id=a.claim_id LEFT JOIN fulfillment_orders o ON o.id=r.order_id
+WHERE (a.campaign_id=0 OR a.campaign_id=r.campaign_id) AND (a.user_id=0 OR a.user_id=r.user_id)
+AND (r.rejection IS NOT NULL OR (o.user_id=r.user_id AND o.campaign_id=r.campaign_id))
+"@
+    Invoke-RecoverySql $ComposeArguments mysql $Database $sql
+}
+
 function Get-RecoveryDecisionCount {
     param([string[]]$ComposeArguments, [string]$Database, [object[]]$Claims)
-    if (!$Claims.Count) { return 0 }
-    $ids = ($Claims | ForEach-Object { "'{0}'" -f ([guid]$_.id) }) -join ','
-    $sql = @"
-SELECT COUNT(*) FROM claim_results r LEFT JOIN fulfillment_orders o ON o.id=r.order_id
-WHERE r.claim_id IN ($ids) AND (r.rejection IS NOT NULL OR (o.user_id=r.user_id AND o.campaign_id=r.campaign_id))
-"@
-    return [long](Invoke-RecoverySql $ComposeArguments mysql $Database $sql)
+    return @(Get-RecoveryDecidedIds $ComposeArguments $Database $Claims).Count
 }
 
 function Wait-RecoveryHealth {

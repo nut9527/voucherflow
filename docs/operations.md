@@ -99,6 +99,20 @@ Redis 列表 `vf:{sql-admission}:history` 保留最近 300 条全局决策，最
 - 先看 `vf.claim.sql.feedback.recommended.rate`、`commit.rate`、`pending`、`oldest.millis`、`connection.waiters`、`connection.millis` 和 `store.errors`（均使用相同前缀）。再合计两个入口的 `vf.claim.sql.admission`，按 `outcome` 区分放行、预计拒绝和实际拒绝，按 `reason` 区分基础份额、借用、全局不足、活动不足和不可用。
 - 限流回查合并同一申请，读队列每实例最多 256 项，每批最多 64 项。默认跨活动合批，一条主库 SQL 同查本人回执和售罄标记，优先返回本人原领取号。回查无法确定时返回 503，客户端先按活动查询。每实例最多缓存 32 个已封存活动，单活动超过 8,192 份收据时按用户回查主库。观察 `vf.claim.inbox.admission.lookup.depth`、`overloaded` 和 `timeouts`，核对 `vf.claim.inbox.sellout.confirmed`、`rejected` 和 `replayed`。
 
+### 发布前的通道检查
+
+从管理端的 `GET /api/admin/campaigns` 或单个活动详情核对 `claimMode`、`claimEngineVersion`、`claimDispatch` 和 `claimRouteIssue`。首次发布时校验部署是否提供所选通道。缺少通道返回 409，草稿可继续修改。检查只读取配置，Broker 短暂离线或 Worker 正在重启不会改变已发布的路由，服务可用性仍需单独监测。
+
+| 领取通道 | 未声明跨进程能力时的本机要求 | 多进程部署的声明 |
+| --- | --- | --- |
+| 计数桶 Broker | 启用消息服务和生产、消费，消费引擎为 `COUNTER` | `VF_CLAIM_COUNTER_ROUTE_ENABLED`，独立消费者编排已声明 |
+| 库存单元 Broker | 启用消息服务和生产、消费，开启专用生产，消费引擎为 `UNIT_POOL` | `VF_CLAIM_UNIT_POOL_ROUTE_ENABLED`，仅[专用编排](../deploy/compose.claim-unit-pool.yaml)为独立入口声明 |
+| SQL 持久待办 | 启用 SQL 受理和 SQL Worker | `VF_CLAIM_INBOX_ROUTE_ENABLED`，默认和 Legacy 编排均声明 |
+
+自定义分进程部署应在提供管理 API 的进程声明整条通道。显式 `false` 禁止发布该通道的新活动，显式 `true` 前应核对入口、结果查询、消费端及所需的 Broker 主题和消费组。声明本身不会创建资源。引擎 2 还需开启 `VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED`。直领不依赖排队通道，供应商活动仍需满足供应商配置要求。
+
+切换部署前，分页检查已发布活动的 `claimRouteIssue`。发现缺项时先恢复原通道，抽查旧领取号并核对积压。若尚在草稿阶段，默认部署下只填引擎 2 会选中未提供的专用 Broker 通道。需要 SQL 时，将草稿明确改为 `2 + SQL_INBOX` 后再发布。
+
 ### 按活动灰度与回退
 
 | 目标 | 操作 | 生效范围 |
@@ -136,6 +150,8 @@ docker compose @defaultStack logs -f --tail 100 app claim-hot-api claim-inbox-wo
 | --- | --- |
 | `VF_DB_*`、`VF_SUPPLIER_DB_*` | 主库与供应商独立数据库 |
 | `VF_REDIS_HOST/PORT` | 会话、缓存、限流与结果唤醒 |
+| `VF_LOGIN_LIMIT` | 登录来源 IP 每分钟总额度，默认 30。按共用出口的开场规模和重试量设置 |
+| `VF_LOGIN_ACCOUNT_LIMIT` | 同一 IP 内单个账号每分钟额度，默认 10。不同来源独立计数 |
 | `VF_CACHE_ENABLED`、`VF_RATE_LIMIT_ENABLED` | 缓存和入口保护开关 |
 | `VF_CLAIM_CAMPAIGN_LIMIT` | 普通直领（DIRECT）单活动固定窗口额度，默认每秒 100 次 |
 | `VF_CLAIM_QUEUED_RATE`、`VF_CLAIM_QUEUED_BURST` | 每个排队活动使用独立令牌桶。默认每秒补充 1,300 个，容量 1,300 个。两个入口共用该额度 |
@@ -157,6 +173,8 @@ docker compose @defaultStack logs -f --tail 100 app claim-hot-api claim-inbox-wo
 | `VF_SUPPLIER_ENABLED`、`VF_SUPPLIER_URL` | 供应商履约开关与地址 |
 | `VF_SUPPLIER_API_TOKEN`、`VF_SUPPLIER_CALLBACK_SECRET` | 请求凭证与回调签名密钥 |
 | `VF_RECONCILIATION_BATCH_SIZE` | 对账批次大小，默认 200，范围 1–1000 |
+
+容器部署启用 `VF_RATE_LIMIT_ENABLED`。登录在认证前用 Redis 原子检查两项额度，只有同时放行才扣减。认证失败计数，限流拒绝不续期。账号与登录查询使用相同的去空格、转小写规则。两项同时超限时按较晚恢复的窗口返回 `Retry-After`。监测拒绝时区分 `login` 和 `login_account`。Redis 不可用时登录限流返回 503。滚动更新期间旧实例仍可能按原来源上限拒绝，所有处理登录的实例应使用同一配置。
 
 两种领取方式都按固定窗口限制同一用户在同一活动的请求，默认每秒 2 次。Broker 请求通过用户与活动限流后，还要检查全局待处理量、该活动的占用份额和最老已确认申请的等待时间。SQL 待办请求通过相同的用户及活动限流，再用数据库名额约束已受理未完结的申请数。
 
@@ -257,7 +275,7 @@ FROM campaigns c WHERE c.id=123 AND c.claim_dispatch='SQL_INBOX';
 | `vf.claim.queue.broker.ack.time`、`vf.claim.queue.confirm.time` | 发送至 Broker 返回的耗时（含发送失败或超时），以及成功确认后向 Redis 登记的耗时 |
 | `vf.claim.inbox.admission.queue.depth`、`vf.claim.inbox.admission.queue.time`、`vf.claim.inbox.admission.commit.time`、`vf.claim.inbox.admission.batch.rows` | SQL 入口的队列深度、排队耗时、提交耗时及受理批大小。已持久化待办的积压以 MySQL 为准 |
 | `vf.fulfillment.paused`、`vf.fulfillment.oldest.reservation.seconds` | 暂停任务与最老预留年龄 |
-| `vf.reconciliation.open` | 待处理差异 |
+| `vf.reconciliation.open` | 存在 OPEN、NEEDS_RECHECK 或 REVIEW_ONLY 差异的订单数，同一订单多次扫描只计一次 |
 | `vf.metrics.last.refresh.epoch.seconds` | 指标是否仍在刷新；默认每 15 秒更新 |
 
 - Redis 故障时，详情查询可以有界回源。依赖 Redis 的登录会话和领取限流可能不可用。
@@ -280,9 +298,15 @@ Broker 在 `127.0.0.1:5557/metrics` 提供原生消费组指标。按 `topic="vf
 
 ## 对账与修复
 
+先在副本验证 [V20](../src/main/resources/db/migration/V20__reconciliation_run_queue.sql) 的建索引时间，迁移完成后更新所有扫描进程。旧任务和旧版新写入的 READY 行按 `cutoff_at` 入队。新任务和未完成批次使用 `queued_at`，租约到期的任务按 `lease_until` 参与同一排序，同一时刻按任务号排序。多实例跳过已锁定行。混用旧扫描进程时仍可能优先领取小编号任务，回退应用保留新增列和索引。
+
+默认一次调度处理一个批次，结束后等 3 秒。轮转只影响先后顺序，未改变单批规模、续租和差异提交条件。排查等待时核对可处理的活动类型、`claimable_at`、最近已提交游标、租约和供应商请求耗时。禁止通过清空游标或强改租约抢占运行中的任务。
+
 收到排队领取编号时先查 `GET /api/admin/claims/{claimId}`，取得订单编号后用 `GET /api/admin/fulfillments/{id}/timeline` 按订单查看申请、供应商尝试、回执和出券时间。批量查积压用 `GET /api/admin/fulfillments/overdue?ageSeconds=300`，可加 `campaignId` 缩小范围，按 `nextAction` 进入对账、修复预览或人工核查。[运营接口](api.md)
 
-先核对活动本地账本，再创建持久对账任务。扫描冻结订单 ID 上界，按批记录差异；持续业务期间需要复扫，最终核对前停止新增申请并等待在途事务结束。
+先核对活动本地账本，再创建持久对账任务。普通 `stats` 包含门店归属检查。结算或调查时可用管理员身份调用[按活动深度诊断](api.md#活动对账)，核对通知、SQL 待办、决定和名额。优先按返回的定位编号查证，诊断不会修改记录。扫描冻结订单 ID 上界，按批记录差异。持续业务期间需要复扫，最终核对前停止新增申请并等待在途事务结束。
+
+升级后，按活动对存量待复查订单发起新一轮对账。供应商新终态提交时会复核存量差异，后续扫描可补查终态之后才记录的差异。核实 `resolvedAt`、差异证据、订单时间线和当前待办订单数。原命令回执保留执行时的结果。若历史成功观察缺少券号指纹，或存在相反终态、不同券号、已过期才出券等风险，转人工核查。不要因重复扫描或重放命令重复发券、释放库存。
 
 修复先调用 `repair-preview`，再提交 `expectedRevision`、固定 `commandId` 和原因。版本冲突需重新取证；重复命令返回原审计回执。矛盾回执与终态冲突进入 `REVIEW_ONLY`，不覆盖已有事实。
 
@@ -292,7 +316,159 @@ Broker 在 `127.0.0.1:5557/metrics` 提供原生消费组指标。按 `topic="vf
 
 该验证使用隔离测试库，结果写入 `target/repair-demo/result.json`。本地库存按活动分桶扣减，供应商按活动限制预留量。
 
+## 两店营业日和恢复演练
+
+在仓库根目录用 PowerShell 7.2+ 分项运行 [verify.ps1](../scripts/verify.ps1)。需要项目 JDK、可用的本机 Docker 和对应镜像，登录演练还需要宿主 Node。各项在临时环境创建测试数据，报告在主应用 `target` 下。登录和对账专项会先打包当前应用。重新运行同一专项会更新其报告，执行清理构建前保留需要对照的脱敏结果。
+
+| 命令 | 模拟的业务事件 | 结果位置 |
+| --- | --- | --- |
+| `./scripts/verify.ps1 -Suite BusinessDay` | 甲店直领、排队、供应商晚到，乙店核销和跨店拒绝。两店交班、调店与撤权，分别验证停用和领取截止 | `business-day/result.json` |
+| `./scripts/verify.ps1 -Suite Login` | 两个应用进程和 Node 网关，真实店员共用出口登录、两级限流、CSRF、续期、登出和按活动找回 | `login-recovery/result.json` |
+| `./scripts/verify.ps1 -Suite SqlRecovery` | 复制切换、仅快照、快照加多段归档日志，另执行下方三个真实命令并验证截止点 | `sql-inbox-recovery/result.json` 和同目录 `commands.json` |
+| `./scripts/verify.ps1 -Suite BrokerRecovery` | 暂停确认、租约到期接管、真实 Broker 发送、Redis 拒写、重投和死信，另断开 Redis 验证清单合并与重建 | `broker-recovery/clients.json`、`broker-recovery/result.json`、`broker-inventory.json`、`broker-send-contention/` |
+| `./scripts/verify.ps1 -Suite BrokerLoad` | [V21 与门店混流对照](#v21-与门店混流对照)，分别跑正常与过载两档 | `broker-store-load/normal.json`、`broker-store-load/stress.json` |
+| `./scripts/verify.ps1 -Suite SqlArchive` | 时效、留存、三个位点、归档重启与轮转、只读目录发现与独立离线恢复，需要 Node 22+ 与本机缓存的网关镜像 | `sql-archive.json` |
+| `./scripts/verify.ps1 -Suite StoredUpgrade` | V17 至 V21 逐版升级，停写快照还原和接新单后的网关与草稿策略回退，需要宿主 Node | `stored-data-upgrade/result.json` |
+| `./scripts/verify.ps1 -Suite SupplierBacklog` | 慢受理、查单 429、重复回调、恢复后接新单，按原请求号核对两个数据库 | `supplier-backlog/*-clients.json`、`supplier-backlog/result.json` |
+| `./scripts/verify.ps1 -Suite Reconciliation` | 迁移与旧版写入、单进程轮转、持续到达、并行核销、过期租约拒写和独立 Docker 内网 JVM 接管 | `reconciliation-contention/result.json` 和 `reconciliation-takeover.json` |
+
+**开店和交班。** 升级到 V19 后，管理员为两店分别创建店员。按[班次查询](api.md#店员撤权与交班)固定起止时间，按唯一核销回执交班，重扫不能再次计数。比较两店时沿用同一 `asOf`，按门店和活动核对有效未用、已用、过期未用和未决订单。历史账本若有异常，结合活动诊断定位，禁止直接补发。停用账号在下次核销或查班次时被拒，已有登录会话不会被批量删除。滚动升级时先确保所有承接核销的实例都已支持停用判断，再执行撤权。
+
+**找回。** 排队的 202 使用同站回执地址和原会话查询。响应丢失后找回本人原申请，直领供应商券则按活动查订单。查询临时 404、限流或服务繁忙要遵守重试提示，不自动重复领取。用管理端领取追踪的 `includeUnconfirmed=true` 查看待证状态。消费决定尚未出现时，保留客户端回执并复查 Broker 和积压。登录演练只在隔离环境信任回环代理，实际部署要核实代理来源和直连边界，不能信任客户端自填的转发头。
+
+**恢复核账。** 分开记录允许新单、原号全部可查和账实核清三个时刻。以发送清单核对已收到的 202，再从已提交的记录反查丢响应的请求。区分缺少 Redis 索引和缺少消息。恢复供应商业务时优先核对原请求号和已存回调，查单受限不释放预留。对账接管需保持截止范围、已提交游标和原账目快照，旧租约不得写回。
+
+SQL 专项包含预期的负例。快照后的申请不会出现在只恢复快照的数据库，`recoveredAll=false` 和逐笔缺口是正确检测结果。停止受影响活动新受理，保留现场，先核实源库、日志位点和回执，再决定补齐范围。其他活动可以接单不代表旧单已经恢复。此演练不改变日常配对快照的排空条件。
+
 ## 备份与恢复
+
+### 主库快照与日志补齐
+
+[sql-log-recovery.ps1](../scripts/sql-log-recovery.ps1) 适用于项目 MySQL 8.4 主库 `voucherflow`，使用 ROW 日志、关闭 GTID 和默认数据目录。先确保本地已有 Compose 固定版本的 MySQL 镜像。默认从 `voucherflow-local` 项目的唯一运行中 `mysql` 服务导出。使用其他项目名时，在前两步传相同的 `-Project`。每轮使用新编号，旧的普通 SQL 备份没有起始位点，不能用于此流程。
+
+```powershell
+# 1. 源库正常运行时，导出 InnoDB 一致性快照并记录日志起点
+.\scripts\sql-log-recovery.ps1 -Action Snapshot -Run day01
+# 2. 在源库可用、所需日志尚未清理时，封存至当前已提交位点
+.\scripts\sql-log-recovery.ps1 -Action Archive -Run day01
+# 3. 可在源库离线后执行，只创建全新无网络的核账容器
+$result = .\scripts\sql-log-recovery.ps1 -Action Restore -Run day01
+$result
+docker exec $result.container sh -ec 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot -D voucherflow -e "SELECT COUNT(*) FROM claim_inbox"'
+```
+
+从快照至归档期间避免 DDL、重置日志或更换主库。需要严格截止时，归档前暂停所有写入并等在途事务提交。上面的 `Archive` 命令每轮只封存一次。定期封存见[自动归档与异地取回](#自动归档与异地取回)。源库损坏前未归档的写入和归档截止点以后的写入均无法由本轮恢复。保护好 `.local/recovery/<Run>/sql-log/` 下的 SQL、日志和清单，其中包含业务数据，只使用可信来源的完整归档。校验失败应保留现场查找原始文件，不要重算清单跳过检查。
+
+还原时先校验快照和连续日志段的 SHA-256，再用容器内临时 MySQL 读取归档副本，限定主库和结束位点。确认执行位点、移除复制通道并核验迁移历史后返回 `AWAITING_RECONCILIATION`。脚本不开放端口、不启动业务、不切换流量。上面的计数只验证连接。按客户端清单和原用户逐笔核实已受理与丢响应申请，检查决定、占用名额、库存、售罄标记和核销回执。对缺口活动保持停写，外部供应商、Broker 和 Redis 另行核对。
+
+成功后容器仅供临时核账，停止时会自动销毁。确认已保存所需结果且无需保留临时库后，用 `docker stop $result.container` 结束本轮。宿主归档仍保留。配对演练继续使用下方原流程。
+
+### 自动归档与异地取回
+
+先按上节执行一次 `Snapshot`。同一轮选择单次 `Archive` 或 `AutoArchive`，后者按顺序保存多个可独立选择的位点，共用一份快照。以下命令从仓库根目录执行。
+
+```powershell
+# 只在本地封存，先跑两轮检查。常驻运行省略 -Cycles
+.\scripts\sql-log-recovery.ps1 -Action AutoArchive -Run day01 -IntervalSeconds 60 -Cycles 2
+# 按输出选择已封存的位点。示例编号应换成本轮真实值
+$point = '000003-0000000451'
+.\scripts\sql-log-recovery.ps1 -Action Verify -Run day01 -Checkpoint $point
+$result = .\scripts\sql-log-recovery.ps1 -Action Restore -Run day01 -Checkpoint $point
+```
+
+- 定时进程每轮结束后再等 `IntervalSeconds`（默认 60 秒）。`-Cycles 0` 持续运行，同一轮次只允许一个进程持锁。可由已有任务管理器守护，或定时执行 `-Cycles 1`。常驻模式遇错告警并重试，有界模式遇错退出。未安装系统定时任务。
+- 每轮核对主库身份、已归档前缀、连续段、末段长度和摘要，封存后才发布到 `sql-log/checkpoints/<位点>/`。起点之后缺段或发现日志回退时保留最后可用位点，暂停自动切换，查原段和源库身份。未发布的临时目录不能用于恢复。不要以新快照覆盖存在缺口的一轮。
+- 每轮记录 `state`、`checkpoint`、采样前的 `observedAt`、封存时间 `archivedAt` 和轮询结束时间 `checkedAt`。仅异地块和索引回读成功才记录 `verifiedAt`。无新写入时再次观察到相同位点，更新可覆盖的时间，保留原封存时间。移交失败会留下 `DELIVERY_FAILED`，仅有本地成功无法证明异地可用。
+- 每个位点在本地保留完整日志集，重复核验和存储随日志增长。建议每日新建快照轮次，按写入量缩短，保留上一轮至新轮本地和异地均验证成功。按业务留存期规划不可变存储、容量和密钥版本。脚本不自动删除历史备份。每月及版本切换前，从异地独立取回并做一次离线核账。
+
+**异地端配置。** [传输脚本](../scripts/sql-offsite.ps1)需要 PowerShell 7.2+ 和 Node 22+。选用异地独立账户下的 HTTPS 对象服务或代理。要求按对象名支持 GET、带 `If-None-Match: *` 的 PUT、读后写入可见、缺失返回 404，已存在拒绝覆盖。给写端授予读取与新建权限，恢复端只读，禁删和留存锁由存储端实施。部署时通过受控运行环境注入下表参数，勿将凭据写入仓库、脚本、命令行或演练报告。
+
+| 变量 | 用途 |
+| --- | --- |
+| `VF_SQL_BACKUP_URL` | 专属 HTTPS 前缀，无尾斜杠、用户信息、参数或片段 |
+| `VF_SQL_BACKUP_TOKEN` | 该端点的 Bearer 访问令牌 |
+| `VF_SQL_BACKUP_KEY` | 独立随机 32 字节密钥的标准 Base64 值，另库存放并演练取回。换密钥时换轮次，保留旧密钥至对应留存期结束 |
+| `VF_SQL_BACKUP_KEY_VERSION` | 可选，1～64 位字母、数字、点、下划线或短横线。新索引默认 `default`，指定后仅接受同版本的认证索引。轮换时换轮次和存储前缀，保留旧映射 |
+| `VF_SQL_BACKUP_CA_PEM` | 可选，私有 CA 的 PEM 内容。仍校验证书与主机名 |
+
+```powershell
+# 归档成功后移交。先确认上面的本地轮询进程已退出
+$send = {
+    param($runId,$checkpointId)
+    .\scripts\sql-offsite.ps1 -Action Publish -Run $runId -Checkpoint $checkpointId
+}
+.\scripts\sql-log-recovery.ps1 -Action AutoArchive -Run day01 -OnCheckpoint $send -Cycles 1
+# 也可按明确位点补传。取回时用全新目录，源主库可以离线
+.\scripts\sql-offsite.ps1 -Action Publish -Run day01 -Checkpoint $point
+.\scripts\sql-offsite.ps1 -Action Fetch -Run day01 -Checkpoint $point -ToRun recovered01
+$copy = .\scripts\sql-log-recovery.ps1 -Action Restore -Run recovered01 -Checkpoint $point
+```
+
+[传输端](../scripts/sql-offsite.mjs)按最多 4 MiB 分块，使用 AES-256-GCM 加密并绑定对象名。每块回读校验后才发布加密清单。重复发布会读取并复核已有对象，需预留回读带宽。移交失败时本地归档仍可用，下一轮重传当前最新位点。若要求每个位点都留存，按交付回执补传未交付位点。另保存可访问的轮次、位点和密钥版本目录。取回会先验证认证标签、块摘要、快照和位点清单，再移入新目录。加密仅覆盖传输到对象库的内容，本地 SQL 和日志仍需受控保管。
+
+#### 时效和留存检查
+
+```powershell
+# 传入同一主库的轮次，按从旧到新排列。只有一轮时用 -Runs day01
+$check = .\scripts\backup-policy.ps1 -Runs day01,day02 -IntervalSeconds 60 -MaxLagSeconds 180 -KeepHours 24 -DailyDays 7
+$check | ConvertTo-Json -Depth 6
+if ($check.state -ne 'HEALTHY') { throw ($check.alerts -join ',') }
+```
+
+- [检查脚本](../scripts/backup-policy.ps1)对每个位点重新核验快照、日志和回执摘要。默认两倍轮询间隔未见心跳、本地或已移交的采样超过 180 秒、最新回读过期、交付落后、文件异常均告警并冻结回收。参数按业务允许的损失窗口和实际移交成本调整。接入独立监控，并监测主机失联、主库日志到期与剩余空间。检查会读取全部所选归档，先测开销再设频率。
+- 最近 24 小时全留，含今天在内的 7 个 UTC 日每天保留末个已验证点。另保留每轮末点及无回执的点。旧点若已超过回读期限会标为 `RECHECK`，按原轮次和位点重新执行 `Publish` 再检查。`candidates` 仅供审核，脚本不执行删除。人工回收前核对存储端留存锁及独立还原结果，保留仍被引用的快照、块和解密密钥。生产对象过期策略需在存储端配置。
+
+#### 从独立目录恢复
+
+恢复端只需要项目脚本、所需镜像、读凭据和独立保管的密钥。目录接口使用 `GET <前缀>/?indexes=1&cursor=`，返回 `{"indexes":["day01-000003-0000000451.index"],"next":null}`。下一页用非空游标，末页为 `null`。每页只列索引文件名。先验索引再按源观测时间排序，损坏、缺失或版本不符的条目在 `rejected` 中单列。目录无可用项会报错。旧索引缺少时间或版本，需用独立清册核对，未指定版本时仍可按已知位点取回。
+
+```powershell
+$catalog = .\scripts\sql-offsite.ps1 -Action Catalog
+$catalog.rejected
+$catalog.indexes | Format-Table run,checkpoint,observedAt,archivedAt,keyVersion
+# 根据独立清册核实来源、时间和允许的截止点，再明确指定。每次恢复用新目录
+$point = $catalog.indexes | Where-Object { $_.run -ceq 'day01' -and $_.checkpoint -ceq '000003-0000000451' }
+if (!$point) { throw 'Requested checkpoint is unavailable' }
+.\scripts\sql-offsite.ps1 -Action Fetch -Run $point.run -Checkpoint $point.checkpoint -ToRun drill01
+$copy = .\scripts\sql-log-recovery.ps1 -Action Restore -Run drill01 -Checkpoint $point.checkpoint
+```
+
+核对快照源身份、回执、异步任务和截止后缺口，再决定是否切换。目录可读仅证明索引可用，异地服务漏列或隐藏最新备份须由独立监控发现。取回失败时保留错误和目标位点，改选较早位点须重新评估可能损失的区间。没有目录接口时仍可凭离线清册显式取回。
+
+本机 `SqlArchive` 用 Docker HTTPS 回环服务模拟移交，清理本轮源副本后由新进程以只读凭据取回并恢复。报告的 `ageAtStopMs` 从读取截止位点前算到发起停源，`recoveryMs` 包含目录发现、取回、校验、建库、回放和查验，扣除故意注入的错版本测试。真实跨地域网络、中断时长、对象留存锁与密钥托管需在目标环境另验。
+
+### Broker 受理清单与回退
+
+先在副本演练 [V21](../src/main/resources/db/migration/V21__broker_claim_admissions.sql)，再迁移主库并更新所有入口。Broker 计数桶和单元池共享 `broker_claim_admissions`。升级前只在 Redis 或消息存储中的历史申请不会被推断为已经落库。核对旧生产者退出时间、各消费组位点和死信，保留原路由、票据密钥和旧受理索引。
+
+1. 发送前在主库登记同一活动与用户的领取号和发送租约。登记失败不发消息。在事务及事务同步外提交，等待 Broker 应答时释放主库连接。进程内同号在租期内返回结果未知，租约到期或跨进程仍由主库决定是否允许发送。
+2. 收到 Broker 确认后持久化 `confirmed_at`，再维护 Redis 积压。确认写库失败时保留待核查记录，返回 `503 RESULT_UNKNOWN`。发送未确认且没有决定时不得当作已收件，也不得据此批量重发。
+3. 已有决定时以 `claim_results` 和原订单为准。跟踪未决定申请时分别检查确认时间、消费位点、重试、死信和客户端凭据。Redis 仍用于准入、队龄和会话，其计数可能小于真实已确认数。清单没有替代消息存储。
+4. 监控每次新发送的两次主库写入、重复请求回查开销和连接池等待。按下列只读查询与 Redis 索引及客户端回执逐笔比对，尤其关注长时间没有确认、没有决定的记录。确认记录暂不自动清理。
+
+```sql
+SELECT a.claim_id, a.campaign_id, a.engine_version, a.submitted_at, a.confirmed_at
+FROM broker_claim_admissions a
+LEFT JOIN claim_results r ON r.claim_id = a.claim_id
+WHERE r.claim_id IS NULL
+ORDER BY a.submitted_at, a.claim_id;
+```
+
+#### V21 与门店混流对照
+
+[混合回归](../src/test/java/com/example/voucherflow/BrokerStoreLoadCheck.java)在隔离容器内以真实 HTTP、Redis、RocketMQ 和 MySQL 比较。仅测试用 A 组跳过清单登记、确认与主库回查，B 组走完整 V21。无生产开关。每档两组各预热 3 秒，再按 ABBA 各跑 4 秒。每秒 80 次申请配 120 次额度，过载档为 240 次配 60 次额度。每轮同时执行 24 次核销、4 次店员登录、40 次本人查询、32 次 SQL 新申请和 12 笔到期待办。
+
+- 对照 `ledger` 中的写入、借连接次数、绑定连接和回查批数，`pool.peakWaiting` 是共享池 2 毫秒采样峰值，`pool.acquisitions` 是 HTTP 窗口全部 Hikari 池的借用计数。耗时按成功响应及 429 分开，`scheduledP95Us` 还计入发压晚点。另看旧单从到期到决定的时间和 HTTP 后的排空时间。
+- 限流或队满后 Redis 未命中时，按活动批查主库已确认的本人回执。每实例一条回查线程、至多排队 256 项，每批至多 64 项，空队列首项通常等待 6 毫秒收集同批请求。关注 `vf.claim.broker.lookup` 下的 `depth`、`rows`、`joined`、`overloaded` 和 `timeouts`。查库不确定时保留原号重试。
+- 任一确认前成功、受理与最终订单归属不符、门店业务失败、旧单未完成或占位未清均停止放量。对照当前环境同负载和延迟目标判断是否降入口额度，保留 V21 已确认数据并继续消费。短时单机对照不代表长期容量。
+
+#### 存量升级
+
+**带数据升级和回退。** `StoredUpgrade` 专项先在 V17 保留未消费 Broker 消息、已占名额的 SQL 待办、历史通用券和仅允许查单的未决供应商订单，逐版核验至 V21。停写且没有新业务时，另在空库还原 V17 快照，核对旧记录，不启动第二套消费者和回调。该步骤只验证主库副本。
+
+已接收新单后保留 V21 数据和实例兼容能力。先关闭入口分流，让普通入口接管旧地址和 `/hot/` 回执，再将新草稿默认切回 Broker。保持原 SQL Worker、原 Broker 主题与消费组，存量活动按原通道完成。核对旧会话、旧票据、核销回执、供应商请求号、售罄与占用名额，禁止用旧库覆盖新订单。生产切换还须另验外部供应商与消息位点。
+
+### 普通单库备份与配对恢复
 
 ```powershell
 .\scripts\backup-local.ps1
@@ -306,7 +482,9 @@ Broker 在 `127.0.0.1:5557/metrics` 提供原生消费组指标。按 `topic="vf
 
 `snapshot-pair.ps1` 暂停 `app` 和 `supplier`，同时按项目标签记录并停止运行中的 `claim-hot-api`、`claim-inbox-worker`、`claim-worker` 和 `claim-unit-worker`。脚本复核停写后检查主库的 SQL 待办与名额。若仍有待处理申请或被占用的名额，本次演练中止，脚本会尝试恢复原运行实例。先按[排空步骤](#sql-持久待办试运行)处理，再重新演练。
 
-成功时脚本归档双库、Broker 存储和消费位点，记录 Redis 中已确认且尚未清除的 Broker 领取编号与受理时间。清单的 `writersStopped` 记录参与停写的角色，`claimWorkersStopped` 统计独立消费者实例数。含 V17 表的快照另记 `sqlInbox.pending` 和 `sqlInbox.occupied`，两项均应为零。源端根据原实例 ID 重启独立入口与消费者，先前已停止的实例保持原状态。
+成功时脚本归档双库、Broker 存储和消费位点，默认合并主库已确认未决清单和旧 Redis 索引，剔除已有决定的滞留项。`brokerInventory` 中的 `ledgerPending`、`redisEntries`、`missingFromRedis` 分别记录主库未决确认数、缓存条目数和缓存漏记数。`unconfirmedClaims` 单列未确认发送，禁止自动补投。清单的 `writersStopped` 记录参与停写的角色，`claimWorkersStopped` 统计独立消费者实例数。含 V17 表的快照另记 `sqlInbox.pending` 和 `sqlInbox.occupied`，两项均应为零。源端根据原实例 ID 重启独立入口与消费者，先前已停止的实例保持原状态。
+
+确认所有写入口均已升级且 V21 前积压和死信已核清后，可给 `snapshot-pair.ps1` 传 `-BrokerLedgerOnly`，只从主库导出受理清单。此时 Redis 统计为空。该选项仅免除源端清单对 Redis 的依赖，登录会话、配对环境健康检查等依赖保持不变。旧库必须保留 Redis 清单。
 
 ```powershell
 .\scripts\snapshot-pair.ps1 -Run drill-01
@@ -315,11 +493,11 @@ Broker 在 `127.0.0.1:5557/metrics` 提供原生消费组指标。按 `topic="vf
 .\scripts\restore-pair.ps1 -Run drill-01 -Action Verify
 ```
 
-`Prepare` 校验摘要和各表行数、校验值，覆盖已有的 `claim_inbox` 和 `claim_inbox_slots`，并恢复 Broker 等待时间。`Start` 在独立环境启用计数桶消费者。`Verify` 依据 `acceptedClaims` 核对 Broker 领取决定，并核对供应商旧单与一笔新单。`sqlInbox` 仅记录停写时的检查结果，不参与积压重放。完整结果保存在 `.local/recovery/<run>/verification.json`，其中 `undecidedClaimsAtSnapshot` 是停写时已获 Broker 确认、尚待决定的数量。
+`Prepare` 校验摘要和各表行数、校验值，覆盖已有的 `claim_inbox` 和 `claim_inbox_slots`，并按还原库复核 V21 对应的用户、活动和确认时间。只有已确认未决申请会重建全局与已知活动的等待索引。`Start` 在独立环境启用计数桶消费者。`Verify` 分别核对 `acceptedClaims` 和 `unconfirmedClaims` 的最终决定，仍有不确定发送时阻止通过，并核对供应商旧单与一笔新单。`sqlInbox` 仅记录停写时的检查结果，不参与积压重放。完整结果保存在 `.local/recovery/<run>/verification.json`，其中 `undecidedClaimsAtSnapshot` 是停写时已获 Broker 确认、尚待决定的数量。
 
 演练 Broker 积压恢复时，在原分进程部署执行 `docker compose @stack stop claim-worker`，通过 API 受理一笔 Broker 计数桶领取。快照结束后用 `docker compose @stack start claim-worker` 恢复源消费者。可选参数 `-PreparePending` 会额外创建一笔待履约供应商订单。
 
-此前的完整恢复演练使用两个独立的 Compose 项目。恢复后主库 18 张表和供应商库 4 张表的行数与校验值全部吻合。停写时有 1 笔 Broker 已确认、领取决定尚未落库的申请，恢复后持原票据查到了已发放的券。原供应商订单和恢复后新增的订单均与远端券号一致，源端双库未出现恢复环境的新订单。SQL 试点的主库切换与在途待办恢复另待演练，恢复验证须核对 MySQL 待办、占用名额和原领取编号。
+此前的完整恢复演练使用两个独立的 Compose 项目。恢复后主库 18 张表和供应商库 4 张表的行数与校验值全部吻合。停写时有 1 笔 Broker 已确认、领取决定尚未落库的申请，恢复后持原票据查到了已发放的券。原供应商订单和恢复后新增的订单均与远端券号一致，源端双库未出现恢复环境的新订单。SQL 主库切换与在途待办恢复另见 `SqlRecovery` 专项，恢复验证须核对 MySQL 待办、占用名额和原领取编号。
 
 活动积压索引另在两个独立 Redis 实例间做了往返验证。将有活动归属的新记录和缺少归属的旧记录一同导出、恢复，两笔均计入全局积压，新记录同时计入所属活动，两笔的原始确认时间都得到保留。[恢复实测记录](../perf/results/queued-claim-worker-capacity.json)
 

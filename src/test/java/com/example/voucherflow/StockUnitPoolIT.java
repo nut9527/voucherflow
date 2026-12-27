@@ -38,6 +38,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 @TestPropertySource(properties = {
     "voucherflow.inventory.local-buckets=1",
     "voucherflow.inventory.unit-pool-publication-enabled=true",
+    "voucherflow.messaging.counter-route-enabled=true",
+    "voucherflow.messaging.unit-pool-route-enabled=true",
+    "voucherflow.messaging.inbox-route-enabled=true",
     "voucherflow.inventory.unit-pool-low-water=2",
     "voucherflow.inventory.unit-pool-target=4",
     "voucherflow.messaging.inbox-capacity-per-campaign=3"
@@ -85,6 +88,7 @@ class StockUnitPoolIT extends MySqlIntegrationTest {
         authenticateAdmin();
         try {
             long id = Long.parseLong(campaigns.create(queuedDraft(5, null, null)).id());
+            assertThat(campaigns.adminDetail(id).claimRouteIssue()).isNull();
             var published = campaigns.publish(id);
             assertThat(published.claimEngineVersion()).isEqualTo(1);
             assertThat(published.claimDispatch()).isEqualTo(ClaimDispatch.BROKER);
@@ -179,6 +183,7 @@ class StockUnitPoolIT extends MySqlIntegrationTest {
         try {
             long campaignId = Long.parseLong(campaigns.create(queuedDraft(stock, 2, null)).id());
             var published = campaigns.publish(campaignId);
+            assertThat(published.claimRouteIssue()).isNull();
             assertThat(published.claimEngineVersion()).isEqualTo(2);
             assertThat(published.claimDispatch()).isEqualTo(ClaimDispatch.BROKER);
             assertThat(published.availableStock()).isEqualTo(stock);

@@ -50,7 +50,7 @@ public class BusinessMetrics {
             openDifferences.set(
                     count(
                             """
-                                    SELECT COUNT(*) FROM reconciliation_diffs
+                                    SELECT COUNT(DISTINCT order_id) FROM reconciliation_diffs
                                     WHERE state IN ('OPEN','NEEDS_RECHECK','REVIEW_ONLY')
                                     """));
             // 全部查询完成后才更新时间，便于监控判断本轮指标是否刷新成功。

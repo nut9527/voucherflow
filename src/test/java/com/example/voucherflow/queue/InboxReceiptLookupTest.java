@@ -57,6 +57,66 @@ class InboxReceiptLookupTest {
     }
 
     @Test
+    void brokerRetryAfterConfirmationDoesNotJoinAnOlderNegativeRead() throws Exception {
+        var broker = mock(BrokerClaimAdmissions.class);
+        when(broker.confirmedForCampaign(1, List.of(1L))).thenAnswer(call -> {
+            started.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("lookup blocked");
+            return List.of();
+        }).thenReturn(List.of(new Existing(1, ClaimCommand.idFor(1, 1).toString())));
+        try (var clients = Executors.newVirtualThreadPerTaskExecutor();
+                var lookup = new InboxReceiptLookup(broker, metrics, 5_000)) {
+            var old = clients.submit(() -> check(lookup, 1, 1));
+            assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+            // 第一条 SELECT 已取到空快照，之后主库确认提交，第二个调用必须读到新结果。
+            var fresh = clients.submit(() -> check(lookup, 1, 1));
+            await().atMost(Duration.ofSeconds(2)).until(() ->
+                    metrics.get("vf.claim.broker.lookup.depth").gauge().value()
+                    + metrics.get("vf.claim.broker.lookup.joined").counter().count() == 1);
+            release.countDown();
+            assertThat(old.get()).isFalse();
+            assertThat(fresh.get()).isTrue();
+        }
+    }
+
+    @Test
+    void brokerFallbackBatchesByCampaignAndNeverTurnsUncertaintyIntoARejection() throws Exception {
+        var broker = mock(BrokerClaimAdmissions.class);
+        when(broker.confirmedForCampaign(anyLong(), anyList())).thenAnswer(call -> {
+            long campaign = call.getArgument(0);
+            List<Long> users = call.getArgument(1);
+            if (campaign == 2) throw new IllegalStateException("unavailable");
+            if (users.contains(0L)) {
+                started.countDown();
+                if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("lookup blocked");
+                return List.of();
+            }
+            return List.of(new Existing(1, ClaimCommand.idFor(campaign, 1).toString()));
+        });
+        try (var clients = Executors.newVirtualThreadPerTaskExecutor();
+                var lookup = new InboxReceiptLookup(broker, metrics, 5_000)) {
+            var first = clients.submit(() -> check(lookup, 1, 0));
+            assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
+            var accepted = clients.submit(() -> check(lookup, 1, 1));
+            var missing = clients.submit(() -> check(lookup, 1, 2));
+            var retry = clients.submit(() -> check(lookup, 1, 1));
+            await().atMost(Duration.ofSeconds(2)).until(() ->
+                    metrics.get("vf.claim.broker.lookup.depth").gauge().value() == 2
+                    && metrics.get("vf.claim.broker.lookup.joined").counter().count() == 1);
+            release.countDown();
+            assertThat(first.get()).isFalse();
+            assertThat(accepted.get()).isTrue();
+            assertThat(retry.get()).isTrue();
+            assertThat(missing.get()).isFalse();
+            verify(broker, times(2)).confirmedForCampaign(anyLong(), anyList());
+            assertThatThrownBy(() -> lookup.check(1, 1, ClaimCommand.idFor(1, 2)))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+            assertThatThrownBy(() -> check(lookup, 2, 1))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+        }
+    }
+
+    @Test
     void simultaneousRetriesShareOnePrimaryReadEvenAfterTheBatchHasStarted() throws Exception {
         blockFirstQuery();
         try (var clients = Executors.newVirtualThreadPerTaskExecutor();

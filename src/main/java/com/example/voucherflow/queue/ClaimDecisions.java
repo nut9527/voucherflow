@@ -370,8 +370,14 @@ public class ClaimDecisions {
                                 WHERE i.claim_id=? AND i.user_id=? AND i.status='PENDING'
                                   AND NOT EXISTS(SELECT 1 FROM claim_results r WHERE r.claim_id=i.claim_id
                                       AND (r.order_id IS NOT NULL OR r.rejection IS NOT NULL))
+                                UNION ALL
+                                SELECT a.claim_id,a.user_id,NULL,NULL,'QUEUED',NULL
+                                FROM broker_claim_admissions a
+                                WHERE a.claim_id=? AND a.user_id=? AND a.confirmed_at IS NOT NULL
+                                  AND NOT EXISTS(SELECT 1 FROM claim_results r WHERE r.claim_id=a.claim_id
+                                      AND (r.order_id IS NOT NULL OR r.rejection IS NOT NULL))
                                 LIMIT 1
-                                """, (rs, i) -> result(rs), id.toString(), userId, id.toString(), userId)
+                                """, (rs, i) -> result(rs), id.toString(), userId, id.toString(), userId, id.toString(), userId)
                                 .stream().findFirst();
         }
 }

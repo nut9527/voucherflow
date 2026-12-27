@@ -21,23 +21,14 @@ try {
     }
     $id = $campaign.id
     $null = Invoke-VfApi $admin "/api/admin/campaigns/$id/publish" POST
-    $headers = $null
-    $receipt = Invoke-VfApi $user "/api/campaigns/$id/claim" POST -ExpectedStatus 202 -ResponseHeaders ([ref]$headers)
-    $deadline = [DateTimeOffset]::UtcNow.AddSeconds(60)
-    do {
-        Start-Sleep -Seconds ([Math]::Max(1,[int]($headers['Retry-After'] | Select-Object -First 1)))
-        $response = Invoke-WebRequest -Uri "$($user.BaseUrl)/api/me/claims/$($receipt.claimId)" -WebSession $user.Session -TimeoutSec 10 -Headers @{'X-Claim-Ticket'=$receipt.ticket}
-        $result = ($response.Content | ConvertFrom-Json).data
-        if ($result.status -notin @('QUEUED','PROCESSING')) { break }
-        $headers = $response.Headers
-    } while ([DateTimeOffset]::UtcNow -lt $deadline)
+    $result = Request-VfQueuedClaim $user $id
     if ($result.status -ne 'FULFILLED') { throw "领取未完成，状态 $($result.status)，原因 $($result.reason)" }
     $voucher = Invoke-VfApi $user "/api/me/vouchers/$($result.voucherId)"
     $stats = Invoke-VfApi $admin "/api/admin/campaigns/$id/stats"
     if (!$stats.consistent -or $stats.issuedStock -ne 1 -or $stats.availableStock -ne 0 -or $voucher.id -ne $result.voucherId) {
         throw '券包和活动账本不一致。'
     }
-    [pscustomobject]@{CampaignId=$id; ClaimId=$receipt.claimId; OrderId=$result.orderId; VoucherId=$voucher.id; Status=$voucher.status; Consistent=$stats.consistent} | ConvertTo-Json
+    [pscustomobject]@{CampaignId=$id; ClaimId=$result.claimId; OrderId=$result.orderId; VoucherId=$voucher.id; Status=$voucher.status; Consistent=$stats.consistent} | ConvertTo-Json
 } finally {
     if ($user) { Close-VfApiSession $user }
     Close-VfApiSession $admin

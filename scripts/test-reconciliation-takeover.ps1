@@ -162,6 +162,7 @@ exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health/readiness HTTP/1
         })
     }
     if ((Invoke-DrillSql 'SELECT COUNT(*) FROM reconciliation_runs') -ne '0') { throw '临时库已有对账任务' }
+    $scanClock = [Diagnostics.Stopwatch]::StartNew()
     [void](Invoke-DrillSql @'
 START TRANSACTION;
 INSERT INTO users(id,username,password_hash,role) VALUES
@@ -183,9 +184,12 @@ COMMIT;
         $calls = Invoke-DrillDocker @('logs',$containers.supplier)
         if ($calls -match '(?m)^(blue|green) 3\r?$') { $Matches[1] }
     }
+    $secondPageMs = $scanClock.ElapsedMilliseconds
+    $interruption = [Diagnostics.Stopwatch]::StartNew()
     [void](Invoke-DrillDocker @('kill','--signal=KILL',$containers[$owner]))
     $peer = if ($owner -eq 'blue') { 'green' } else { 'blue' }
     if ((Invoke-DrillDocker @('wait',$containers[$owner])) -ne '137') { throw '中断容器未按预期退出' }
+    $jvmExitMs = $interruption.ElapsedMilliseconds
 
     # 存活实例至少再轮询三次。有效租约期间游标、差异数和账目快照必须保持不变。
     $checkpoint = @'
@@ -205,6 +209,10 @@ SELECT UNIX_TIMESTAMP(lease_until) FROM reconciliation_runs WHERE id=1 AND ROW_C
     [void](Wait-DrillStep '接管并完成扫描' 20 {
         (Invoke-DrillSql 'SELECT state FROM reconciliation_runs WHERE id=1') -eq 'COMPLETED'
     })
+    $interruption.Stop()
+    $scanClock.Stop()
+    $afterExpiryMs = Invoke-DrillSql "SELECT ROUND((UNIX_TIMESTAMP(finished_at)-$expires)*1000) FROM reconciliation_runs WHERE id=1"
+    if ($afterExpiryMs -notmatch '^\d+$') { throw '无法确认从租约到期到对账完成的用时' }
     $verified = Invoke-DrillSql @"
 SELECT COUNT(*) FROM reconciliation_runs WHERE id=1 AND last_seen_id=3 AND scanned_count=3
   AND lease_token IS NULL AND lease_until IS NULL AND UNIX_TIMESTAMP(finished_at)>=$expires
@@ -224,6 +232,11 @@ SELECT COUNT(*) FROM reconciliation_runs WHERE id=1 AND last_seen_id=3 AND scann
     [pscustomobject]@{
         result = 'PASS'; jarSha256 = $sha; interrupted = $owner; resumed = $peer
         committedBefore = 2; committedAfter = 3; distinctDifferences = 3; supplierQueries = $history
+        # 宿主机计时包括轮询与 Docker 调用。到期后的时差单独用 MySQL 时钟计算。
+        secondPageObservedMs = $secondPageMs; killToJvmExitMs = $jvmExitMs
+        killToCompletionObservedMs = $interruption.ElapsedMilliseconds
+        shortenedLeaseSeconds = 2; expiryToCommitMs = [long]$afterExpiryMs
+        totalObservedMs = $scanClock.ElapsedMilliseconds
     }
 } finally {
     # 仅按本次 create 返回的完整 ID 清理，不查找、不匹配任何其他项目资源。

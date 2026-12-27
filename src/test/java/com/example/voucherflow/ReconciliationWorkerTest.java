@@ -27,6 +27,7 @@ import com.example.voucherflow.reconciliation.ReconciliationWorker;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.LongStream;
 import org.junit.jupiter.api.Test;
@@ -75,13 +76,15 @@ class ReconciliationWorkerTest {
         when(store.owns(any())).thenReturn(true);
         when(store.page(first)).thenReturn(List.of(order(11, "LOCAL")));
         when(store.page(second)).thenReturn(List.of(order(12, "LOCAL")));
-        when(store.order(anyLong())).thenAnswer(call -> order(call.getArgument(0), "LOCAL"));
+        when(store.localOrders(List.of(order(11, "LOCAL")))).thenReturn(Map.of(11L, order(11, "LOCAL")));
+        when(store.localOrders(List.of(order(12, "LOCAL")))).thenReturn(Map.of(12L, order(12, "LOCAL")));
 
         var worker = worker();
         worker.process(first);
         worker.process(second);
 
         verify(local, times(1)).inspect(2);
+        verify(store, never()).order(anyLong());
         verify(store, times(1)).saveAccounting(first, accounting);
         verify(store).advance(first, 11, 1, false);
         verify(store).advance(second, 12, 1, true);

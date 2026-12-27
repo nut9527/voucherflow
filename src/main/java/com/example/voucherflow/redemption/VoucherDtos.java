@@ -19,7 +19,14 @@ public final class VoucherDtos {
             String storeName,
             String redeemableItem,
             String usageRules,
-            String redemptionCode) {}
+            String redemptionCode) {
+        @com.fasterxml.jackson.annotation.JsonProperty("reviewHint")
+        public String reviewHint() {
+            return "EXPIRED".equals(status) && issuedAt != null && !issuedAt.isBefore(expiresAt)
+                    ? "出券时已过核销截止时间，请联系门店复核。"
+                    : null;
+        }
+    }
 
     public record RedemptionReceipt(
             String id,

@@ -3,6 +3,7 @@ package com.example.voucherflow.issuance;
 import com.example.voucherflow.common.ApiResponse;
 import com.example.voucherflow.common.PageQuery;
 import com.example.voucherflow.common.PageResult;
+import java.time.Instant;
 import java.util.UUID;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -23,9 +24,17 @@ public class AdminFulfillmentController {
         this.operations = operations;
     }
 
+    @GetMapping("/stores/{storeId}/settlement")
+    public ApiResponse<FulfillmentOperationsQuery.Settlement> settlement(
+            @PathVariable long storeId, @RequestParam(required = false) Long campaignId,
+            @RequestParam(required = false) Instant asOf) {
+        return ApiResponse.ok(operations.settlement(storeId, campaignId, asOf));
+    }
+
     @GetMapping("/claims/{claimId}")
-    public ApiResponse<FulfillmentOperationsQuery.ClaimTrace> claim(@PathVariable UUID claimId) {
-        return ApiResponse.ok(operations.claim(claimId));
+    public ApiResponse<FulfillmentOperationsQuery.ClaimTrace> claim(
+            @PathVariable UUID claimId, @RequestParam(defaultValue = "false") boolean includeUnconfirmed) {
+        return ApiResponse.ok(operations.claim(claimId, includeUnconfirmed));
     }
 
     @GetMapping("/fulfillments/overdue")

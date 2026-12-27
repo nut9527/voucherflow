@@ -64,6 +64,7 @@ import vfload.IsolatedSessionRedis;
     "voucherflow.inventory.local-buckets=1",
     "voucherflow.inventory.unit-pool-publication-enabled=true",
     "voucherflow.messaging.inbox-producer-enabled=true",
+    "voucherflow.messaging.inbox-route-enabled=true",
     "voucherflow.messaging.ticket-secret=isolated-receipt-recovery-test-only-32-bytes",
     "voucherflow.messaging.inbox-capacity-per-campaign=2",
     "voucherflow.messaging.status-cache-enabled=true",

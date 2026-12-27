@@ -94,7 +94,7 @@ final class ClaimInboxWorker {
     private void processReady(long campaignId) {
         try {
             // 满批活动放回队尾，可立即取下一批，不越过先到的其他活动。
-            if (processor.process(campaignId, batchSize) == batchSize) wakeup.offer(campaignId);
+            if (processor.processRecovering(campaignId, batchSize) == batchSize) wakeup.offer(campaignId);
         } catch (RuntimeException failure) {
             log.warn("SQL claim inbox batch will retry, campaignId={}", campaignId, failure);
             pauseAfterFailure();
@@ -110,7 +110,7 @@ final class ClaimInboxWorker {
                 for (long campaignId : inbox.dueCampaigns(CAMPAIGNS_PER_SCAN)) {
                     if (Thread.currentThread().isInterrupted()) return;
                     try {
-                        completed += processor.process(campaignId, batchSize);
+                        completed += processor.processRecovering(campaignId, batchSize);
                     } catch (RuntimeException failure) {
                         failed = true;
                         log.warn("SQL claim inbox batch will retry, campaignId={}", campaignId, failure);

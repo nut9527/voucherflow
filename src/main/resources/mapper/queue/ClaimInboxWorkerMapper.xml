@@ -2,10 +2,16 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper">
     <select id="dueCampaigns" resultType="long">
-        SELECT campaign_id FROM claim_inbox FORCE INDEX (ix_claim_inbox_due)
+        SELECT campaign_id FROM claim_inbox i FORCE INDEX (ix_claim_inbox_due)
         WHERE status='PENDING' AND available_at&lt;=UTC_TIMESTAMP(3)
+        AND NOT EXISTS (SELECT 1 FROM claim_inbox_pauses p
+                        WHERE p.campaign_id=i.campaign_id AND p.retry_at&gt;UTC_TIMESTAMP(3))
         GROUP BY campaign_id ORDER BY MIN(available_at),campaign_id LIMIT #{limit}
     </select>
+    <sql id="notPaused">
+        AND NOT EXISTS (SELECT 1 FROM claim_inbox_pauses
+                        WHERE campaign_id=#{campaignId} AND retry_at&gt;UTC_TIMESTAMP(3))
+    </sql>
     <!-- 过期或错误提示在一次查询内结束。待办预检不加锁，后续仍以 lockDue 取到的行办理。 -->
     <select id="shareDueCampaign" resultMap="com.example.voucherflow.campaign.mapper.CampaignMapper.campaign">
         SELECT c.* FROM campaigns c
@@ -19,6 +25,7 @@
         SELECT claim_id,user_id,slot_id,accepted_at
         FROM claim_inbox FORCE INDEX (ix_claim_inbox_campaign_due)
         WHERE campaign_id=#{campaignId} AND status='PENDING' AND available_at&lt;=UTC_TIMESTAMP(3)
+        <include refid="notPaused"/>
         ORDER BY available_at,claim_id LIMIT #{limit} FOR UPDATE SKIP LOCKED
     </select>
     <select id="soldOut" resultType="boolean">
@@ -30,6 +37,46 @@
     <sql id="claimIds">
         <foreach collection="claims" item="claim" open="(" separator="," close=")">#{claim.claimId}</foreach>
     </sql>
+    <!-- 只复查失败批次，跳过回滚后已被接管或延后的申请。 -->
+    <select id="lockOriginal" resultType="com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper$Pending">
+        SELECT claim_id,user_id,slot_id,accepted_at FROM claim_inbox FORCE INDEX (PRIMARY)
+        WHERE campaign_id=#{campaignId} AND status='PENDING' AND available_at&lt;=UTC_TIMESTAMP(3)
+        <include refid="notPaused"/>
+        AND claim_id IN <include refid="claimIds"/>
+        ORDER BY available_at,claim_id FOR UPDATE SKIP LOCKED
+    </select>
+    <select id="lockSlots" resultType="com.example.voucherflow.queue.mapper.ClaimInboxWorkerMapper$Slot">
+        SELECT slot_id,occupied FROM claim_inbox_slots WHERE campaign_id=#{campaignId} AND slot_id IN
+        <foreach collection="claims" item="claim" open="(" separator="," close=")">#{claim.slotId}</foreach>
+        ORDER BY slot_id FOR UPDATE
+    </select>
+    <select id="hasDecision" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM claim_results WHERE campaign_id=#{campaignId} AND user_id IN
+        <foreach collection="claims" item="claim" open="(" separator="," close=")">#{claim.userId}</foreach>)
+    </select>
+    <select id="confirmedCount" resultType="int">
+        SELECT COUNT(*) FROM claim_inbox i JOIN claim_results r
+          ON r.campaign_id=i.campaign_id AND r.user_id=i.user_id AND r.claim_id=i.claim_id
+        WHERE i.campaign_id=#{campaignId} AND i.status='DONE' AND (r.order_id IS NOT NULL OR r.rejection IS NOT NULL)
+        AND i.claim_id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+    </select>
+    <update id="isolate">
+        UPDATE claim_inbox SET available_at=TIMESTAMPADD(SECOND,30,UTC_TIMESTAMP(3))
+        WHERE campaign_id=#{campaignId} AND status='PENDING' AND claim_id IN <include refid="claimIds"/>
+    </update>
+    <insert id="recordIsolation">
+        INSERT INTO claim_inbox_isolations(claim_id,reason,attempts,first_seen_at,last_seen_at) VALUES
+        <foreach collection="claims" item="claim" separator=",">
+            (#{claim.claimId},'SLOT_NOT_OCCUPIED',1,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))
+        </foreach>
+        ON DUPLICATE KEY UPDATE attempts=attempts+1,last_seen_at=UTC_TIMESTAMP(3)
+    </insert>
+    <insert id="pauseCampaign">
+        INSERT INTO claim_inbox_pauses(campaign_id,retry_at)
+        VALUES (#{campaignId},TIMESTAMPADD(SECOND,30,UTC_TIMESTAMP(3)))
+        ON DUPLICATE KEY UPDATE retry_at=TIMESTAMPADD(SECOND,30,UTC_TIMESTAMP(3))
+    </insert>
     <update id="finish">
         UPDATE claim_inbox SET status='DONE' WHERE campaign_id=#{campaignId} AND status='PENDING'
         AND claim_id IN <include refid="claimIds"/>

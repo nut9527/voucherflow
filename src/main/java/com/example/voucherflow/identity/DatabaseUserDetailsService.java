@@ -1,7 +1,6 @@
 package com.example.voucherflow.identity;
 
 import com.example.voucherflow.identity.mapper.UserMapper;
-import java.util.Locale;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
@@ -20,7 +19,8 @@ public class DatabaseUserDetailsService implements UserDetailsService {
     public UserDetails loadUserByUsername(String username) {
         // 统一账号的空白与大小写处理，与数据库保存的规范化用户名一致。
         var user =
-                users.findByUsername(username.trim().toLowerCase(Locale.ROOT))
+                users.findByUsername(LoginPrincipal.normalizeUsername(username))
+                        .filter(row -> row.getClerkDisabledAt() == null)
                         .orElseThrow(() -> new UsernameNotFoundException("Unknown user"));
         return new LoginPrincipal(
                 user.getId(), user.getUsername(), user.getRole(), user.getPasswordHash());

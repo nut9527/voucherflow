@@ -47,6 +47,7 @@ import tools.jackson.databind.ObjectMapper;
     "voucherflow.inventory.local-buckets=1",
     "voucherflow.inventory.unit-pool-publication-enabled=true",
     "voucherflow.messaging.inbox-producer-enabled=true",
+    "voucherflow.messaging.inbox-route-enabled=true",
     "voucherflow.messaging.inbox-batch-lookup=true",
     "voucherflow.messaging.inbox-capacity-per-campaign=4",
     "voucherflow.messaging.ticket-secret=isolated-inbox-timeout-recovery-only-32-bytes",

@@ -24,7 +24,7 @@ class FulfillmentFinalizerTest {
     private final SupplierReceiptStore receipts = mock(SupplierReceiptStore.class);
     private final FulfillmentFinalizer finalizer =
             new FulfillmentFinalizer(
-                    orders, inventory, vouchers, notifications, supplier, receipts);
+                    orders, inventory, vouchers, notifications, supplier, receipts, event -> {});
 
     @Test
     void oppositeTerminalEvidenceConflictsEvenWhenItsVersionIsOlder() {

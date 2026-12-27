@@ -2,22 +2,30 @@ package com.example.voucherflow.reconciliation;
 
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
+import com.example.voucherflow.fulfillment.FulfillmentFinalizer.SupplierTerminal;
 import com.example.voucherflow.fulfillment.FulfillmentProperties;
+import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 import com.example.voucherflow.reconciliation.DifferenceClassifier.Observation;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.DiffDetail;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RepairReceipt;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RepairRequest;
 import com.example.voucherflow.reconciliation.ReconciliationDtos.RunDetail;
+import com.zaxxer.hikari.HikariDataSource;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
@@ -77,7 +85,10 @@ public class ReconciliationStore {
                                     Long.class,
                                     campaignId);
                     jdbc.update(
-                            "INSERT INTO reconciliation_runs(campaign_id,cutoff_at,upper_order_id) VALUES (?,UTC_TIMESTAMP(3),?)",
+                            """
+                            INSERT INTO reconciliation_runs(campaign_id,cutoff_at,upper_order_id,queued_at)
+                            VALUES (?,UTC_TIMESTAMP(3),?,UTC_TIMESTAMP(6))
+                            """,
                             campaignId,
                             upper);
                     return jdbc.queryForObject("SELECT LAST_INSERT_ID()", Long.class);
@@ -105,19 +116,21 @@ public class ReconciliationStore {
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     }
 
+    // 先按可领取时间走索引，再筛选扫描者可处理的活动。相同时按任务号稳定排序。
+    static final String CLAIM_SQL = """
+            SELECT r.* FROM reconciliation_runs r FORCE INDEX (ix_reconciliation_claimable)
+            STRAIGHT_JOIN campaigns c ON c.id=r.campaign_id
+            WHERE r.claimable_at<=UTC_TIMESTAMP(6) AND (c.fulfillment_mode='LOCAL' OR ?)
+            ORDER BY r.claimable_at,r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
+            """;
+
     /** 领取新批次或接管过期任务，保留上次提交的扫描游标和账目检查结果。 */
     public Optional<Lease> claim() {
         return tx.execute(
                 s -> {
                     var rows =
                             jdbc.query(
-                                    """
-                                    SELECT r.* FROM reconciliation_runs r
-                                    JOIN campaigns c ON c.id=r.campaign_id
-                                    WHERE (r.state='READY' OR (r.state='RUNNING' AND r.lease_until<=UTC_TIMESTAMP(3)))
-                                      AND (c.fulfillment_mode='LOCAL' OR ?)
-                                    ORDER BY r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED
-                                    """,
+                                    CLAIM_SQL,
                                     (r, n) ->
                                             new Lease(
                                                     r.getLong("id"),
@@ -153,6 +166,34 @@ public class ReconciliationStore {
                 lease.cursor(),
                 lease.upperOrderId(),
                 properties.getBatchSize());
+    }
+
+    static final String LOCAL_ORDERS_SQL = """
+            SELECT id,campaign_id,revision,status,fulfillment_mode,job_state,
+                   manual_query_granted_total,expires_at,completed_at
+            FROM fulfillment_orders WHERE id IN (:ids)
+            """;
+
+    /** 复查本页的本地订单。按主键关联，不能假定 IN 查询的返回顺序与分页顺序一致。 */
+    public Map<Long, Observation> localOrders(List<Observation> page) {
+        if (page.isEmpty()) return Map.of();
+        var ids = page.stream().map(Observation::id).toList();
+        var orders = new HashMap<Long, Observation>();
+        new NamedParameterJdbcTemplate(jdbc).query(
+                LOCAL_ORDERS_SQL,
+                Map.of("ids", ids),
+                row -> {
+                    var order = observation(row, 0);
+                    orders.put(order.id(), order);
+                });
+        return orders;
+    }
+
+    /** 只用主池的即时余量决定是否追加一批，给在线请求至少留一个空闲连接。 */
+    boolean hasScanHeadroom() {
+        if (!(jdbc.getDataSource() instanceof HikariDataSource pool)) return false;
+        var usage = pool.getHikariPoolMXBean();
+        return usage != null && usage.getThreadsAwaitingConnection() == 0 && usage.getIdleConnections() >= 2;
     }
 
     public boolean renew(Lease lease) {
@@ -235,19 +276,23 @@ public class ReconciliationStore {
                 .isEmpty();
     }
 
-    /** 与本批差异一同提交游标；还有订单时释放租约，交由下一轮继续扫描。 */
+    /** 与本批差异一同提交游标。还有订单时回到队尾，让已等待的任务先行，后到的任务排在本任务之后。 */
     public void advance(Lease lease, long cursor, int count, boolean completed) {
         // 即使 owns 已通过，写差异期间仍可能到期；更新失败抛异常，让同一事务中的差异一并回滚。
+        // 同一时刻入队按 id 排序；再次入队至少推进一微秒，避免低编号连续占用相同的排序位置。
         int changed =
                 jdbc.update(
                         """
-                                                UPDATE reconciliation_runs SET last_seen_id=?,scanned_count=scanned_count+?,state=?,
-                                                lease_token=NULL,lease_until=NULL,finished_at=IF(?,UTC_TIMESTAMP(3),NULL)
-                                                WHERE id=? AND state='RUNNING' AND lease_token=? AND last_seen_id=? AND lease_until>UTC_TIMESTAMP(3)
-                                                """,
+                        UPDATE reconciliation_runs SET last_seen_id=?,scanned_count=scanned_count+?,state=?,
+                            lease_token=NULL,lease_until=NULL,finished_at=IF(?,UTC_TIMESTAMP(3),NULL),
+                            queued_at=IF(?,NULL,GREATEST(UTC_TIMESTAMP(6),
+                                    TIMESTAMPADD(MICROSECOND,1,COALESCE(queued_at,cutoff_at))))
+                        WHERE id=? AND state='RUNNING' AND lease_token=? AND last_seen_id=? AND lease_until>UTC_TIMESTAMP(3)
+                        """,
                         cursor,
                         count,
                         completed ? "COMPLETED" : "READY",
+                        completed,
                         completed,
                         lease.id(),
                         lease.token(),
@@ -275,6 +320,112 @@ public class ReconciliationStore {
                 version,
                 evidence,
                 result.state());
+    }
+
+    // 终态事务还持有订单锁。等到命令回执、流水和通知都已写入，再复核同一订单的旧差异。
+    @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+    public void onTerminal(SupplierTerminal event) {
+        reviewTerminal(event.orderId(), event.revision(), null);
+    }
+
+    // 查单前按页记录现有待办上界。没有待办的已完成订单不需要在提交批次时逐单加锁。
+    Map<Long, Long> reviewBoundary(List<Observation> page) {
+        var ids = page.stream()
+                .filter(order -> order.terminal() && order.mode().equals("SUPPLIER"))
+                .map(Observation::id)
+                .toList();
+        if (ids.isEmpty()) return Map.of();
+        var boundary = new HashMap<Long, Long>();
+        new NamedParameterJdbcTemplate(jdbc).query(
+                """
+                SELECT order_id,MAX(id) FROM reconciliation_diffs
+                WHERE order_id IN (:ids) AND state IN ('OPEN','NEEDS_RECHECK')
+                GROUP BY order_id
+                """,
+                Map.of("ids", ids),
+                row -> {
+                    boundary.put(row.getLong(1), row.getLong(2));
+                });
+        return boundary;
+    }
+
+    // 仅在扫描查单与账目均一致时补漏。与修复一样先锁订单，再读差异，防止旧扫描覆盖新观察。
+    void reviewTerminal(long orderId, long revision, Long boundary) {
+        if (boundary != null && lockOrder(orderId).revision() != revision) return;
+        var pending = jdbc.query(
+                """
+                SELECT id,diff_type,state,observed_revision,supplier_version,
+                       evidence->>'$.supplierStatus' AS remote,evidence->>'$.voucherFingerprint' AS voucher
+                FROM reconciliation_diffs
+                WHERE order_id=? AND state IN ('OPEN','NEEDS_RECHECK','REVIEW_ONLY')
+                """,
+                (r, n) -> new PendingDifference(
+                        r.getLong("id"), r.getString("diff_type"), r.getString("state"),
+                        r.getLong("observed_revision"), r.getLong("supplier_version"),
+                        r.getString("remote"), r.getString("voucher")),
+                orderId);
+        if (pending.isEmpty()) return;
+        for (var diff : pending) {
+            if ("REVIEW_ONLY".equals(diff.state()) || diff.revision() > revision
+                    || (boundary == null ? diff.revision() == revision : diff.id() > boundary)) return;
+        }
+        // 只读当前订单的证据链，不在终态事务内另借连接或全表扫描活动。
+        var facts = jdbc.query(
+                """
+                SELECT r.id,r.status,r.result_version,r.voucher_ref
+                FROM fulfillment_orders o
+                JOIN campaigns c ON c.id=o.campaign_id
+                JOIN supplier_receipts r ON r.order_id=o.id AND r.id=o.last_accepted_receipt_id
+                    AND r.apply_state='APPLIED' AND r.result_version=o.last_result_version
+                    AND r.supplier_id=o.supplier_id AND r.request_no=o.request_no
+                    AND r.product_code=o.product_code AND r.subject_ref=o.subject_ref
+                JOIN stock_ledger l ON l.terminal_order_id=o.id AND l.source_receipt_id=r.id AND l.campaign_id=o.campaign_id
+                JOIN stock_ledger b ON b.order_id=o.id AND b.entry_type='RESERVE' AND b.campaign_id=o.campaign_id
+                LEFT JOIN user_vouchers v ON v.order_id=o.id
+                LEFT JOIN redemption_records used ON used.voucher_id=v.id
+                JOIN notifications n ON n.order_id=o.id AND n.user_id=o.user_id AND n.channel='IN_APP'
+                    AND n.voucher_id <=> v.id
+                WHERE o.id=? AND o.revision=? AND o.fulfillment_mode='SUPPLIER' AND o.job_state='DONE'
+                  AND NOT EXISTS (SELECT 1 FROM supplier_receipts s WHERE s.order_id=o.id AND s.apply_state='CONFLICT')
+                  AND ((o.status='FULFILLED' AND r.status='SUCCEEDED' AND l.entry_type='CONFIRM'
+                        AND NOT o.late_fulfillment AND o.completed_at<o.expires_at
+                        AND v.campaign_id=o.campaign_id AND v.user_id=o.user_id AND v.expires_at=o.expires_at
+                        AND v.store_id <=> c.store_id AND (v.status='USED')=(used.id IS NOT NULL)
+                        AND (used.id IS NULL OR used.store_id <=> v.store_id)
+                        AND CAST(v.supplier_voucher_ref AS BINARY)=CAST(r.voucher_ref AS BINARY))
+                    OR (o.status='FAILED' AND r.status='REJECTED' AND l.entry_type='RELEASE' AND v.id IS NULL))
+                """,
+                (r, n) -> new TerminalFacts(r.getLong("id"), r.getString("status"),
+                        r.getLong("result_version"), SupplierProtocol.fingerprint(r.getString("voucher_ref"))),
+                orderId, revision);
+        boolean matched = facts.size() == 1 && pending.stream().allMatch(diff -> diff.matches(facts.getFirst()));
+        // 保留原观察字段和每条命令的固定回执。证据不符时只升级人工复核，不重做库存操作。
+        jdbc.update(
+                """
+                UPDATE reconciliation_diffs
+                SET state=?,resolved_at=IF(?,UTC_TIMESTAMP(3),NULL),
+                    evidence=JSON_SET(evidence,'$.reviewRevision',?,'$.reviewReceiptId',?)
+                WHERE order_id=? AND state IN ('OPEN','NEEDS_RECHECK') AND target_event_id IS NULL
+                  AND diff_type IN ('AWAITING_CONFIRMATION','REMOTE_SUCCESS_LOCAL_OPEN','REMOTE_REJECT_LOCAL_RESERVED')
+                  AND observed_revision<=? AND id<=?
+                """,
+                matched ? "RESOLVED" : "REVIEW_ONLY", matched, revision,
+                facts.isEmpty() ? null : facts.getFirst().receiptId(), orderId, revision,
+                boundary == null ? Long.MAX_VALUE : boundary);
+    }
+
+    private record TerminalFacts(long receiptId, String status, long version, String voucher) {}
+
+    private record PendingDifference(
+            long id, String type, String state, long revision, long supplierVersion, String remote, String voucher) {
+        boolean matches(TerminalFacts facts) {
+            if (supplierVersion > facts.version() || "CONFLICT".equals(remote)) return false;
+            if ("REMOTE_REJECT_LOCAL_RESERVED".equals(type) || "REJECTED".equals(remote))
+                return "REJECTED".equals(facts.status());
+            if ("REMOTE_SUCCESS_LOCAL_OPEN".equals(type) || "SUCCEEDED".equals(remote))
+                return "SUCCEEDED".equals(facts.status()) && facts.voucher().equals(voucher);
+            return "AWAITING_CONFIRMATION".equals(type);
+        }
     }
 
     public DiffDetail diff(long id, boolean lock) {
@@ -309,7 +460,8 @@ public class ReconciliationStore {
                 r.getString("target_event_id"),
                 r.getString("state"),
                 r.getString("evidence"),
-                instant(r, "created_at"));
+                instant(r, "created_at"),
+                instant(r, "resolved_at"));
     }
 
     public Optional<Command> command(String id) {

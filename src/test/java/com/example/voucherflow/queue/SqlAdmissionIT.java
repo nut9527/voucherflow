@@ -45,6 +45,7 @@ import tools.jackson.databind.JsonNode;
     "voucherflow.inventory.local-buckets=1",
     "voucherflow.inventory.unit-pool-publication-enabled=true",
     "voucherflow.messaging.inbox-producer-enabled=true",
+    "voucherflow.messaging.inbox-route-enabled=true",
     "voucherflow.messaging.inbox-capacity-per-campaign=4",
     "voucherflow.messaging.ticket-secret=sql-admission-test-only-at-least-32-bytes"
 })

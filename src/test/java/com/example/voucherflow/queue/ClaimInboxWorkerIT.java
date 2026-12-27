@@ -24,6 +24,8 @@ import com.example.voucherflow.inventory.StockUnitPool;
 import com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper;
 import com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper.Owner;
 import com.example.voucherflow.queue.mapper.ClaimInboxAdmissionMapper.ReceiptRow;
+import com.example.voucherflow.reconciliation.LocalReconciliationService;
+import com.example.voucherflow.reconciliation.LocalStats.Finding;
 import com.example.voucherflow.support.MySqlIntegrationTest;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.http.HttpServletResponse;
@@ -54,6 +56,7 @@ import org.springframework.web.util.ContentCachingResponseWrapper;
     "voucherflow.inventory.unit-pool-target=2",
     "voucherflow.inventory.unit-pool-publication-enabled=true",
     "voucherflow.messaging.inbox-producer-enabled=true",
+    "voucherflow.messaging.inbox-route-enabled=true",
     "voucherflow.messaging.inbox-sellout-enabled=true",
     "voucherflow.messaging.ticket-secret=inbox-worker-test-secret-at-least-32-bytes",
     "voucherflow.messaging.inbox-capacity-per-campaign=2"
@@ -335,6 +338,54 @@ class ClaimInboxWorkerIT extends MySqlIntegrationTest {
                 .isEqualTo("CAMPAIGN_DISABLED");
         assertThat(count("user_vouchers", "1=1", campaign)).isZero();
         assertThat(count("claim_inbox_slots", "occupied=1", campaign)).isZero();
+    }
+
+    @Test
+    void diagnosticsCheckActiveSlotsAndBothSidesOfDecisions(@Autowired LocalReconciliationService local) {
+        long campaign = publish(2);
+        UUID issued = admission.submit(campaign, user());
+        assertThat(processor.process(campaign, 1)).isOne();
+        UUID pending = admission.submit(campaign, user());
+        // 历史 DONE 与当前 PENDING 复用同一槽位，只有后者占用名额。
+        assertThat(count("claim_inbox", "slot_id=1", campaign)).isEqualTo(2);
+        assertThat(asAdmin(() -> local.diagnostics(campaign)).consistent()).isTrue();
+        asAdmin(() -> campaigns.disable(campaign));
+        assertThat(processor.process(campaign, 1)).isOne();
+        assertThat(asAdmin(() -> local.diagnostics(campaign)).consistent()).isTrue();
+
+        jdbc.update("DELETE FROM claim_results WHERE claim_id=?", pending.toString());
+        jdbc.update("DELETE FROM claim_inbox WHERE claim_id=?", issued.toString());
+        jdbc.update("UPDATE claim_inbox_slots SET occupied=1 WHERE campaign_id=? AND slot_id=1", campaign);
+        var report = asAdmin(() -> local.diagnostics(campaign));
+        assertThat(report.stats().consistent()).isTrue();
+        assertThat(report.consistent()).isFalse();
+        assertThat(report.findings()).containsExactlyInAnyOrder(
+                new Finding("INBOX_DECISION", 1, pending.toString()),
+                new Finding("ORPHAN_DECISION", 1, issued.toString()),
+                new Finding("INBOX_SLOT", 1, "1"));
+    }
+
+    @Test
+    void onlyAdminsCanReadDiagnosticsAndSlotNumbersAreStrings(@Autowired WebApplicationContext web) throws Exception {
+        long campaign = publish(2);
+        admission.submit(campaign, user());
+        jdbc.update("UPDATE claim_inbox_slots SET occupied=0 WHERE campaign_id=?", campaign);
+        var mvc = MockMvcBuilders.webAppContextSetup(web).apply(springSecurity()).build();
+        String path = "/api/admin/campaigns/" + campaign + "/stats/diagnostics";
+        mvc.perform(get(path).with(SecurityMockMvcRequestPostProcessors.anonymous()))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(path).with(SecurityMockMvcRequestPostProcessors.user(
+                new LoginPrincipal(user(), "other", Role.USER, null)))).andExpect(status().isForbidden());
+        long admin = jdbc.queryForObject("SELECT id FROM users WHERE username='admin-demo'", Long.class);
+        mvc.perform(get(path).with(SecurityMockMvcRequestPostProcessors.user(
+                        new LoginPrincipal(admin, "admin-demo", Role.ADMIN, null))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stats.campaignId").value(Long.toString(campaign)))
+                .andExpect(jsonPath("$.data.consistent").value(false))
+                .andExpect(jsonPath("$.data.findings[0].type").value("INBOX_SLOT"))
+                .andExpect(jsonPath("$.data.findings[0].sampleId").value("1"));
+        jdbc.update("UPDATE claim_inbox_slots SET occupied=1 WHERE campaign_id=? AND slot_id=1", campaign);
+        assertThat(processor.process(campaign, 1)).isOne();
     }
 
     private long publish(int stock) {

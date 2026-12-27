@@ -27,8 +27,8 @@ public class DifferenceClassifier {
     /** 返回差异与允许动作；结果为空表示本次观察未发现差异。 */
     public Classification classify(
             Observation before, String remote, Observation after, boolean accountingValid) {
-        // 远程查单期间本地订单可能变化，此时先复查，不依据混合时点的状态执行修复。
-        if (before.revision() != after.revision())
+        // 本地批量复查和远程查单都可能跨过状态推进，不依据混合时点的证据执行修复。
+        if (before.revision() != after.revision() || !before.status().equals(after.status()))
             return result("AWAITING_CONFIRMATION", "NEEDS_RECHECK");
         // 账目不平或终态证据矛盾时标记 REVIEW_ONLY，不授予单笔确认、释放等修复动作。
         if (!accountingValid) return result("LOCAL_ACCOUNTING_BROKEN", "REVIEW_ONLY");

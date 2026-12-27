@@ -22,6 +22,9 @@
     <select id="redemptionCount" resultType="long">
         SELECT COUNT(*) FROM redemption_records r JOIN user_vouchers v ON v.id=r.voucher_id WHERE v.campaign_id=#{campaignId}
     </select>
+    <!-- 历史通用券允许双方门店均为空。仅比较业务发生时的门店，不依赖店员当前归属。 -->
+    <sql id="voucherStoreMismatch">NOT (v.store_id &lt;=> c.store_id)</sql>
+    <sql id="redemptionStoreMismatch">NOT (r.store_id &lt;=> v.store_id)</sql>
     <!-- 除总量守恒外，还检查订单、流水、券和核销回执之间的一对一业务关系。 -->
     <select id="brokenLinks" resultType="long">
         SELECT
@@ -69,10 +72,13 @@
             ))
         )) +
         (SELECT COUNT(*) FROM user_vouchers v JOIN fulfillment_orders o ON o.id=v.order_id
+            JOIN campaigns c ON c.id=v.campaign_id
+            LEFT JOIN redemption_records r ON r.voucher_id=v.id
             WHERE (v.campaign_id=#{campaignId} OR o.campaign_id=#{campaignId}) AND (
                 v.campaign_id != o.campaign_id OR v.user_id != o.user_id OR v.expires_at != o.expires_at OR o.status != 'FULFILLED'
-                OR (v.status='USED' AND (SELECT COUNT(*) FROM redemption_records r WHERE r.voucher_id=v.id) != 1)
-                OR (v.status='UNUSED' AND EXISTS(SELECT 1 FROM redemption_records r WHERE r.voucher_id=v.id))
+                OR <include refid="voucherStoreMismatch"/>
+                OR (v.status='USED') != (r.id IS NOT NULL)
+                OR (r.id IS NOT NULL AND <include refid="redemptionStoreMismatch"/>)
         )) +
         (SELECT COUNT(*) FROM campaign_stock_buckets b JOIN campaigns c ON c.id=b.campaign_id
          LEFT JOIN (
@@ -94,6 +100,49 @@
             OR (SELECT COALESCE(SUM(r.unit_count),0) FROM stock_unit_replenishments r
                 WHERE r.campaign_id=b.campaign_id AND r.bucket_no=b.bucket_no)!=q.next_unit_no-1
          ))
+    </select>
+    <!-- 仅管理员深度核查。各类独立聚合，不将异常明细或券码加载到应用。 -->
+    <select id="diagnostics" resultType="com.example.voucherflow.reconciliation.LocalStats$Finding">
+        SELECT 'VOUCHER_STORE' AS type, COUNT(*) AS count, CAST(MIN(v.id) AS CHAR) AS sampleId
+        FROM user_vouchers v JOIN campaigns c ON c.id=v.campaign_id
+        WHERE v.campaign_id=#{campaignId} AND <include refid="voucherStoreMismatch"/>
+        HAVING COUNT(*) > 0
+        UNION ALL
+        SELECT 'REDEMPTION_STORE', COUNT(*), CAST(MIN(r.id) AS CHAR)
+        FROM user_vouchers v JOIN redemption_records r ON r.voucher_id=v.id
+        WHERE v.campaign_id=#{campaignId} AND <include refid="redemptionStoreMismatch"/>
+        HAVING COUNT(*) > 0
+        UNION ALL
+        SELECT 'NOTIFICATION', COUNT(*), CAST(MIN(o.id) AS CHAR)
+        FROM fulfillment_orders o
+        LEFT JOIN notifications n ON n.order_id=o.id AND n.channel='IN_APP'
+        LEFT JOIN user_vouchers v ON v.order_id=o.id
+        WHERE o.campaign_id=#{campaignId} AND o.status IN ('FULFILLED','FAILED') AND (
+            n.id IS NULL OR n.user_id!=o.user_id OR NOT (n.voucher_id &lt;=> v.id)
+            OR (o.status='FULFILLED') != (v.id IS NOT NULL))
+        HAVING COUNT(*) > 0
+        UNION ALL
+        SELECT 'INBOX_DECISION', COUNT(*), MIN(i.claim_id)
+        FROM claim_inbox i
+        LEFT JOIN claim_results d ON d.campaign_id=i.campaign_id AND d.user_id=i.user_id
+        WHERE i.campaign_id=#{campaignId} AND (
+            (i.status='DONE') != (d.claim_id IS NOT NULL)
+            OR d.claim_id!=i.claim_id
+            OR (d.claim_id IS NOT NULL AND d.order_id IS NULL AND d.rejection IS NULL))
+        HAVING COUNT(*) > 0
+        UNION ALL
+        SELECT 'ORPHAN_DECISION', COUNT(*), MIN(d.claim_id)
+        FROM claim_results d JOIN campaigns c ON c.id=d.campaign_id
+        LEFT JOIN claim_inbox i ON i.campaign_id=d.campaign_id AND i.user_id=d.user_id
+        WHERE d.campaign_id=#{campaignId} AND c.claim_dispatch='SQL_INBOX' AND i.claim_id IS NULL
+        HAVING COUNT(*) > 0
+        UNION ALL
+        <!-- 同一槽位可以被多个历史 DONE 记录引用，只有 PENDING 记录的 active_slot_id 非空。 -->
+        SELECT 'INBOX_SLOT', COUNT(*), CAST(MIN(s.slot_id) AS CHAR)
+        FROM claim_inbox_slots s
+        LEFT JOIN claim_inbox i ON i.campaign_id=s.campaign_id AND i.active_slot_id=s.slot_id
+        WHERE s.campaign_id=#{campaignId} AND s.occupied != (i.claim_id IS NOT NULL)
+        HAVING COUNT(*) > 0
     </select>
     <select id="databaseNow" resultType="java.time.Instant">SELECT UTC_TIMESTAMP(3)</select>
 </mapper>

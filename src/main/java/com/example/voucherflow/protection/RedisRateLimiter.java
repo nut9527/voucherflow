@@ -3,7 +3,10 @@ package com.example.voucherflow.protection;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -22,6 +25,8 @@ import io.micrometer.core.instrument.Timer;
 @Component
 public class RedisRateLimiter {
     private static final DefaultRedisScript<List> FIXED_WINDOW = script("redis/fixed-window.lua");
+    private static final DefaultRedisScript<List> LOGIN = script("redis/login-limit.lua");
+    private static final List<String> LOGIN_SCOPES = List.of("login", "login_account");
     private static final DefaultRedisScript<List> QUEUED_CLAIM = script("redis/queued-claim-limit.lua");
     private static final List<String> CLAIM_SCOPES = List.of("claim_user", "claim_campaign");
     private final StringRedisTemplate redis;
@@ -87,6 +92,26 @@ public class RedisRateLimiter {
                 List.of(scope),
                 Long.toString(window.toMillis()),
                 Integer.toString(limit));
+    }
+
+    void acquireLogin(String address, String account, RateLimitProperties config) {
+        String source = "vf:limit:login:" + address;
+        // 旧来源键不变。账号键的哈希标签为完整来源键，保证 Redis Cluster 中两键同槽。
+        String perAccount = "vf:limit:login:{" + source + "}:" + accountDigest(address, account);
+        check(LOGIN, List.of(source, perAccount), LOGIN_SCOPES,
+                Long.toString(config.loginWindow().toMillis()),
+                Integer.toString(config.loginLimit()), Integer.toString(config.loginAccountLimit()));
+    }
+
+    private static String accountDigest(String address, String account) {
+        try {
+            var digest = MessageDigest.getInstance("SHA-256");
+            digest.update(address.getBytes(StandardCharsets.UTF_8));
+            digest.update((byte) 0);
+            return HexFormat.of().formatHex(digest.digest(account.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException(ex);
+        }
     }
 
     public void acquireClaim(

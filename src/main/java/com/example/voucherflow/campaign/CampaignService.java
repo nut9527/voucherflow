@@ -31,8 +31,6 @@ public class CampaignService {
     private int localBuckets = 8;
     @org.springframework.beans.factory.annotation.Value("${voucherflow.inventory.single-ledger:false}")
     private boolean singleLedger;
-    @org.springframework.beans.factory.annotation.Value("${voucherflow.inventory.unit-pool-publication-enabled:${VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED:false}}")
-    private boolean unitPoolPublicationEnabled;
     @org.springframework.beans.factory.annotation.Value("${voucherflow.messaging.sql-default:${VF_CLAIM_SQL_DEFAULT:false}}")
     private boolean sqlDefault;
     @org.springframework.beans.factory.annotation.Value("${voucherflow.messaging.inbox-capacity-per-campaign:${VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN:512}}")
@@ -47,6 +45,7 @@ public class CampaignService {
     private final CampaignCacheInvalidator invalidator;
     private final FulfillmentProperties fulfillment;
     private final StockUnitPool stockUnits;
+    private final CampaignPublicationRoutes publicationRoutes;
 
     public CampaignService(
             CampaignMapper mapper,
@@ -57,7 +56,8 @@ public class CampaignService {
             CampaignReadService reads,
             CampaignCacheInvalidator invalidator,
             FulfillmentProperties fulfillment,
-            StockUnitPool stockUnits) {
+            StockUnitPool stockUnits,
+            CampaignPublicationRoutes publicationRoutes) {
         this.mapper = mapper;
         this.policy = policy;
         this.currentUser = currentUser;
@@ -67,6 +67,7 @@ public class CampaignService {
         this.invalidator = invalidator;
         this.fulfillment = fulfillment;
         this.stockUnits = stockUnits;
+        this.publicationRoutes = publicationRoutes;
     }
 
     public CampaignDtos.Created create(CampaignDtos.DraftRequest request) {
@@ -159,9 +160,9 @@ public class CampaignService {
                         return toAdminDetail(find(id));
                     }
                     policy.validatePublish(row, fulfillment.isEnabled());
-                    boolean unitPool = row.getClaimEngineVersion() == CampaignRow.UNIT_POOL_ENGINE;
-                    if (unitPool && !unitPoolPublicationEnabled) {
-                        throw new BusinessException(ErrorCode.INVALID_CAMPAIGN_STATE, "库存单元引擎暂停发布新活动");
+                    String routeIssue = publicationRoutes.issue(row);
+                    if (routeIssue != null) {
+                        throw new BusinessException(ErrorCode.INVALID_CAMPAIGN_STATE, routeIssue);
                     }
                     if (row.getFulfillmentMode() == FulfillmentMode.SUPPLIER
                             && (!fulfillment.getSupplierId().equals(row.getSupplierId())
@@ -171,7 +172,7 @@ public class CampaignService {
                         throw new BusinessException(ErrorCode.INVALID_CAMPAIGN_STATE, "供应商协议未配置");
                     }
                     mapper.initializeBuckets(id);
-                    if (unitPool) {
+                    if (row.getClaimEngineVersion() == CampaignRow.UNIT_POOL_ENGINE) {
                         stockUnits.initialize(row);
                     }
                     if (row.getClaimDispatch() == ClaimDispatch.SQL_INBOX) {
@@ -300,6 +301,7 @@ public class CampaignService {
                 row.getUsageRules(),
                 row.getClaimMode(),
                 row.getClaimEngineVersion(),
-                row.getClaimDispatch());
+                row.getClaimDispatch(),
+                publicationRoutes.issue(row));
     }
 }

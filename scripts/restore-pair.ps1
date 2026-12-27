@@ -37,7 +37,8 @@ try {
         throw 'Broker store archive checksum mismatch.'
     }
     $accepted = $manifest.acceptedClaims
-    if ($accepted.Count -and !$manifest.brokerStoreSha256) { throw 'Missing archive for accepted claims.' }
+    $uncertain = $manifest.unconfirmedClaims
+    if (($accepted.Count -or $uncertain.Count) -and !$manifest.brokerStoreSha256) { throw 'Missing archive for broker claims.' }
     if ($Action -eq 'Prepare') {
         # 准备阶段导入两端快照，并逐表核对恢复数据。
         foreach ($service in @('mysql', 'supplier-db')) {
@@ -76,6 +77,7 @@ MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u "$MYSQL_USER" -D "$1" -e "SELECT COUN
                 }
             }
         }
+        Assert-RecoveryBrokerLedger $compose vf_restore_main $manifest
         $brokerStore = Join-Path $directory 'mq-store'
         if (Test-Path -LiteralPath $brokerStore) { throw 'Choose a fresh recovery directory for the broker store.' }
         New-Item -ItemType Directory -Path $brokerStore | Out-Null
@@ -122,9 +124,10 @@ MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u "$MYSQL_USER" -D "$1" -e "SELECT COUN
             $deadline = [datetime]::UtcNow.AddSeconds(120)
             do {
                 $decisions = Get-RecoveryDecisionCount $compose vf_restore_main $accepted
-                if ($decisions -eq $accepted.Count) { break }
+                $resolved = Get-RecoveryDecisionCount $compose vf_restore_main $uncertain
+                if ($decisions -eq $accepted.Count -and $resolved -eq $uncertain.Count) { break }
                 if ([datetime]::UtcNow -ge $deadline) {
-                    throw "Decided $decisions of $($accepted.Count) accepted claims. Inspect the restored consumer and its dead letters."
+                    throw "Decided $decisions of $($accepted.Count) accepted claims and $resolved of $($uncertain.Count) uncertain sends. Inspect the consumer, dead letters and missing acknowledgements before any manual action."
                 }
                 Start-Sleep -Seconds 2
             } while ($true)
@@ -198,6 +201,8 @@ MYSQL_PWD="$MYSQL_PASSWORD" mysql -N -B -u "$MYSQL_USER" -D "$1" -e "SELECT COUN
                 brokerStoreSha256 = $manifest.brokerStoreSha256; sourceContainsNewRequest = $false
                 undecidedClaimsAtSnapshot = $manifest.undecidedClaimCount; recordedAcceptedClaims = $accepted.Count
                 verifiedClaimDecisions = $decisions
+                brokerInventory = $manifest.brokerInventory
+                unconfirmedAtSnapshot = [int]$uncertain.Count; verifiedUnconfirmedDecisions = $resolved
                 artifacts = (Get-Content -LiteralPath (Join-Path $directory 'artifacts.json') -Raw | ConvertFrom-Json)
             } | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $directory 'verification.json') -Encoding utf8NoBOM
             Write-Host "Verified restored supplier business: $directory"

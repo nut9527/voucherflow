@@ -101,6 +101,71 @@ class RedisProtectionIT {
         }
 
         @Test
+        void oneAccountCannotUseUpTheStoreAndDistinctAccountsStillShareAnAtomicCeiling() throws Exception {
+                var limiter = new RedisRateLimiter(redis, new SimpleMeterRegistry());
+                var limits = new RateLimitProperties(true, 2, 5, 8, Duration.ofSeconds(1),
+                                Duration.ofMinutes(1), 5, 5, 3);
+                String address = UUID.randomUUID().toString();
+                String source = "vf:limit:login:" + address;
+                var start = new CountDownLatch(1);
+                try (var pool = Executors.newFixedThreadPool(8)) {
+                        var attempts = java.util.stream.IntStream.range(0, 24).mapToObj(i -> pool.submit(() -> {
+                                start.await();
+                                try {
+                                        limiter.acquireLogin(address, "cashier", limits);
+                                        return 1;
+                                } catch (AdmissionException ex) {
+                                        assertThat(ex.status()).isEqualTo(429);
+                                        assertThat(ex.scope()).isEqualTo("login_account");
+                                        return 0;
+                                }
+                        })).toList();
+                        start.countDown();
+                        int accepted = 0;
+                        for (var attempt : attempts) accepted += attempt.get(10, TimeUnit.SECONDS);
+                        assertThat(accepted).isEqualTo(3);
+                }
+                assertThat(redis.opsForValue().get(source)).isEqualTo("3");
+                for (int i = 0; i < 5; i++) limiter.acquireLogin(address, "other-" + i, limits);
+                assertThatThrownBy(() -> limiter.acquireLogin(address, "next", limits))
+                                .isInstanceOfSatisfying(AdmissionException.class, ex -> {
+                                        assertThat(ex.status()).isEqualTo(429);
+                                        assertThat(ex.scope()).isEqualTo("login");
+                                });
+                assertThat(redis.opsForValue().get(source)).isEqualTo("8");
+                assertThat(redis.keys("vf:limit:login:{" + source + "}:*")).hasSize(6)
+                                .allSatisfy(key -> {
+                                        assertThat(key).doesNotContain("cashier", "other-", "next");
+                                        assertThat(redis.getExpire(key, TimeUnit.MILLISECONDS)).isBetween(1L, 60000L);
+                                });
+                limiter.acquireLogin(address + "-other", "cashier", limits);
+        }
+
+        @Test
+        void loginUsesTheLaterExpiryAndRepairsMissingTtlWithoutExtendingActiveCounters() {
+                var limiter = new RedisRateLimiter(redis, new SimpleMeterRegistry());
+                var limits = new RateLimitProperties(true, 2, 5, 1, Duration.ofSeconds(1),
+                                Duration.ofSeconds(30), 5, 5, 1);
+                String address = UUID.randomUUID().toString();
+                String source = "vf:limit:login:" + address;
+                limiter.acquireLogin(address, "agent", limits);
+                String account = redis.keys("vf:limit:login:{" + source + "}:*").iterator().next();
+                redis.persist(account);
+                redis.expire(source, Duration.ofSeconds(5));
+                assertThatThrownBy(() -> limiter.acquireLogin(address, "agent", limits))
+                                .isInstanceOfSatisfying(AdmissionException.class,
+                                                ex -> assertThat(ex.retryAfterSeconds()).isEqualTo(30));
+                assertThat(redis.getExpire(source, TimeUnit.MILLISECONDS)).isBetween(1L, 5000L);
+                assertThat(redis.getExpire(account, TimeUnit.MILLISECONDS)).isBetween(1L, 30000L);
+                redis.expire(source, Duration.ofMillis(100));
+                redis.expire(account, Duration.ofMillis(100));
+                await().atMost(Duration.ofSeconds(5)).until(() -> !redis.hasKey(source) && !redis.hasKey(account));
+                limiter.acquireLogin(address, "agent", limits);
+                assertThat(redis.opsForValue().get(source)).isEqualTo("1");
+                assertThat(redis.opsForValue().get(account)).isEqualTo("1");
+        }
+
+        @Test
         void lateBrokerReceiptCannotConfirmANewerReservation() {
                 var config = new ClaimQueueProperties(
                                 false,
@@ -480,6 +545,14 @@ class RedisProtectionIT {
                         assertThat(cache.get(42)).isEmpty();
                         assertThatCode(() -> cache.put(42, Optional.empty())).doesNotThrowAnyException();
                         var limiter = new RedisRateLimiter(disconnected, new SimpleMeterRegistry());
+                        var limits = new RateLimitProperties(true, 2, 5, 8, Duration.ofSeconds(1),
+                                        Duration.ofMinutes(1), 5, 5, 3);
+                        assertThatThrownBy(() -> limiter.acquireLogin("127.0.0.1", "clerk", limits))
+                                        .isInstanceOfSatisfying(AdmissionException.class, ex -> {
+                                                assertThat(ex.status()).isEqualTo(503);
+                                                assertThat(ex.retryAfterSeconds()).isOne();
+                                                assertThat(ex.response().code()).isEqualTo("RATE_LIMIT_UNAVAILABLE");
+                                        });
                         assertThatThrownBy(
                                         () -> limiter.acquire(
                                                         "vf:test:offline", 1, Duration.ofSeconds(1), "test"))

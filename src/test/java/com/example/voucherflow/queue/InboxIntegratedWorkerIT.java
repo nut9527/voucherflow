@@ -94,9 +94,19 @@ class InboxIntegratedWorkerIT extends MySqlIntegrationTest {
         assertThat(count("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=1", campaign))
                 .isEqualTo(31);
         assertThat(count("SELECT COUNT(*) FROM user_vouchers WHERE campaign_id=?", campaign)).isZero();
+        assertThat(processor.processRecovering(campaign, 32)).isEqualTo(31);
+        assertThat(issuedOwners(campaign)).hasSize(31);
+        long waiting = jdbc.queryForObject("""
+                SELECT user_id FROM claim_inbox WHERE campaign_id=? AND slot_id=1 AND status='PENDING'
+                """, Long.class, campaign);
+        await().atMost(Duration.ofSeconds(5)).until(() -> customers.stream().filter(id -> id != waiting).allMatch(
+                id -> cache.cachedTerminal(ClaimCommand.idFor(campaign, id), id).isPresent()));
+        assertThat(cache.cachedTerminal(ClaimCommand.idFor(campaign, waiting), waiting)).isEmpty();
         assertThat(jdbc.update("UPDATE claim_inbox_slots SET occupied=1 WHERE campaign_id=? AND slot_id=1",
                 campaign)).isOne();
-        assertThat(processor.process(campaign, 32)).isEqualTo(32);
+        assertThat(jdbc.update("UPDATE claim_inbox SET available_at=UTC_TIMESTAMP(3) WHERE campaign_id=? AND slot_id=1",
+                campaign)).isOne();
+        assertThat(processor.processRecovering(campaign, 32)).isOne();
         assertThat(processor.process(campaign, 32)).isZero();
         assertThat(issuedOwners(campaign)).containsExactlyInAnyOrderElementsOf(customers);
         await().atMost(Duration.ofSeconds(5)).until(() -> customers.stream().allMatch(
@@ -141,7 +151,7 @@ class InboxIntegratedWorkerIT extends MySqlIntegrationTest {
         // 由数据库拒绝中间一人的通知，让实际订单、库存、券和流水写入一起回滚。
         jdbc.execute("ALTER TABLE notifications ADD CONSTRAINT ck_test_notification CHECK (user_id <> " + middle + ")");
         try {
-            assertThatThrownBy(() -> processor.process(campaign, 32))
+            assertThatThrownBy(() -> processor.processRecovering(campaign, 32))
                     .isInstanceOf(DataAccessException.class).hasStackTraceContaining("ck_test_notification");
         } finally {
             jdbc.execute("ALTER TABLE notifications DROP CHECK ck_test_notification");

@@ -179,6 +179,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 p.add("voucherflow.messaging.inbox-producer-enabled", () -> SQL_INBOX && HOT_API_POOL_SIZE == 0);
                 if (HOT_API_POOL_SIZE > 0 || SQL_INBOX) p.add("voucherflow.messaging.producer-enabled", () -> false);
                 if (UNIT_POOL) {
+                        p.add("voucherflow.messaging.unit-pool-route-enabled", () -> !SQL_INBOX);
+                        p.add("voucherflow.messaging.inbox-route-enabled", () -> SQL_INBOX);
                         p.add("voucherflow.messaging.unit-pool-producer-enabled", () -> true);
                         p.add("voucherflow.inventory.unit-pool-publication-enabled", () -> true);
                         if (WORKER_JAR == null) p.add("voucherflow.messaging.worker-engine", () -> "UNIT_POOL");

@@ -1,6 +1,8 @@
 package com.example.voucherflow.reconciliation.mapper;
 
+import com.example.voucherflow.reconciliation.LocalStats;
 import java.time.Instant;
+import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 
 /** 汇总活动账目并查找跨表关联异常，供本地一致性核对使用。 */
@@ -15,6 +17,8 @@ public interface LocalStatsMapper {
     long redemptionCount(long campaignId);
 
     long brokenLinks(long campaignId);
+
+    List<LocalStats.Finding> diagnostics(long campaignId);
 
     Instant databaseNow();
 

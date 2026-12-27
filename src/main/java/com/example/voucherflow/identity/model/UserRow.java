@@ -19,7 +19,18 @@ public class UserRow {
     private Long storeId;
 
     @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private Instant clerkDisabledAt;
+
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
     private Instant createdAt;
+
+    public Instant getClerkDisabledAt() {
+        return clerkDisabledAt;
+    }
+
+    public void setClerkDisabledAt(Instant clerkDisabledAt) {
+        this.clerkDisabledAt = clerkDisabledAt;
+    }
 
     public Long getStoreId() {
         return storeId;

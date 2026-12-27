@@ -72,6 +72,8 @@ public class SecurityConfig {
                                         .hasRole("ADMIN")
                                         .requestMatchers(HttpMethod.POST, "/api/clerk/redemptions")
                                         .hasRole("CLERK")
+                                        .requestMatchers(HttpMethod.GET, "/api/clerk/redemptions")
+                                        .hasRole("CLERK")
                                         .requestMatchers(HttpMethod.POST, "/api/vouchers/*/redeem")
                                         .hasRole("ADMIN")
                                         .requestMatchers(HttpMethod.POST, "/api/campaigns/*/claim")

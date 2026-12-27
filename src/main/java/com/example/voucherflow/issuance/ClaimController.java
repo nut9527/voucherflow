@@ -117,8 +117,8 @@ public class ClaimController {
             if (activity.phase() != CampaignPhase.CLAIMABLE) {
                 var previous = decisions.find(ClaimCommand.idFor(id, userId), userId);
                 if (previous.isPresent()) {
-                    if (sqlInbox && "QUEUED".equals(previous.get().status())) {
-                        return accepted(queue.inboxReceipt(ClaimCommand.idFor(id, userId), userId), true);
+                    if ("QUEUED".equals(previous.get().status())) {
+                        return accepted(queue.inboxReceipt(ClaimCommand.idFor(id, userId), userId), sqlInbox);
                     }
                     return ResponseEntity.ok(ApiResponse.ok(previous.get()));
                 }

@@ -18,4 +18,9 @@ public class CampaignStatsController {
     public ApiResponse<LocalStats> stats(@PathVariable long id) {
         return ApiResponse.ok(service.checkCampaign(id));
     }
+
+    @GetMapping("/api/admin/campaigns/{id}/stats/diagnostics")
+    public ApiResponse<LocalStats.Diagnostics> diagnostics(@PathVariable long id) {
+        return ApiResponse.ok(service.diagnostics(id));
+    }
 }
