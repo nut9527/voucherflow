@@ -63,6 +63,7 @@ class ClaimInboxAdmissionTest {
     private static final UUID CLAIM = ClaimCommand.idFor(CAMPAIGN, USER);
     private final ClaimInboxAdmissionMapper inbox = mock(ClaimInboxAdmissionMapper.class);
     private final CampaignMapper campaigns = mock(CampaignMapper.class);
+    private final CampaignRow campaign = new CampaignRow();
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
     private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
     private ClaimInboxAdmission admission;
@@ -70,7 +71,6 @@ class ClaimInboxAdmissionTest {
     @BeforeEach
     void setup() {
         Instant now = Instant.parse("2026-12-10T00:00:00Z");
-        var campaign = new CampaignRow();
         campaign.setClaimDispatch(ClaimDispatch.SQL_INBOX);
         campaign.setStatus(CampaignStatus.ACTIVE);
         campaign.setStartAt(now.minusSeconds(60));
@@ -153,6 +153,29 @@ class ClaimInboxAdmissionTest {
         }
         verify(inbox).insert(eq(CAMPAIGN), anyList());
         verify(inbox).previouslyAccepted(CAMPAIGN, USER, CLAIM.toString());
+    }
+
+    @Test
+    void integratedFreshBatchSkipsStandaloneReadsAndRechecksAnAmbiguousCommit() {
+        var meters = new SimpleMeterRegistry();
+        var peer = new ClaimInboxAdmission(inbox, campaigns, new CampaignPolicy(), tx,
+                queueProperties("inbox-admission-test-secret-at-least-32-bytes"),
+                Clock.fixed(Instant.parse("2026-12-10T00:00:00Z"), ZoneOffset.UTC), meters, true, 32, 5, false, true);
+        when(campaigns.shareForInbox(CAMPAIGN, List.of(USER)))
+                .thenReturn(Optional.of(new CampaignMapper.InboxLookup(campaign, false)));
+        when(inbox.existing(CAMPAIGN, List.of(USER))).thenReturn(List.of(new Existing(USER, CLAIM.toString())));
+        failAfterCommitAttempt();
+        try {
+            assertThat(peer.submit(CAMPAIGN, USER)).isEqualTo(CLAIM);
+            verify(campaigns, never()).shareById(anyLong());
+            verify(inbox).insert(eq(CAMPAIGN), anyList());
+            // Only the primary read after the ambiguous commit should load the full identity.
+            verify(inbox).existing(CAMPAIGN, List.of(USER));
+            assertThat(meters.get("vf.claim.inbox.admission.combined").counter().count()).isOne();
+            assertThat(meters.get("vf.claim.inbox.admission.fresh").counter().count()).isOne();
+        } finally {
+            peer.stop();
+        }
     }
 
     @Test
@@ -282,10 +305,40 @@ class ClaimInboxAdmissionTest {
         assertRejections(1, 0);
     }
 
+    @Test
+    void integratedMixedBatchReservesOnlyTheMissingUsersSlot() throws Exception {
+        var meters = new SimpleMeterRegistry();
+        var batched = new ClaimInboxAdmission(inbox, campaigns, new CampaignPolicy(), tx,
+                queueProperties("inbox-admission-test-secret-at-least-32-bytes"),
+                Clock.fixed(Instant.parse("2026-12-10T00:00:00Z"), ZoneOffset.UTC), meters, true, 32, 5, false, true);
+        when(campaigns.shareForInbox(eq(CAMPAIGN), anyList()))
+                .thenReturn(Optional.of(new CampaignMapper.InboxLookup(campaign, true)));
+        // Four writers are blocked. The next 256 callers form eight full batches on release.
+        long fresh = USER + 4;
+        var row = new Admission(fresh, ClaimCommand.idFor(CAMPAIGN, fresh).toString(), 1);
+        when(inbox.insert(CAMPAIGN, List.of(row))).thenReturn(1);
+        try {
+            withFullQueue(batched, meters, ignored ->
+                    when(inbox.existing(eq(CAMPAIGN), anyList())).thenAnswer(call -> {
+                        List<Long> users = call.getArgument(1);
+                        return users.stream().filter(user -> user != fresh)
+                                .map(user -> new Existing(user, ClaimCommand.idFor(CAMPAIGN, user).toString())).toList();
+                    }));
+            verify(inbox).existing(eq(CAMPAIGN), argThat(users -> users.size() == 32 && users.contains(fresh)));
+            verify(inbox).lockFreeSlots(CAMPAIGN, 1);
+            verify(inbox).insert(CAMPAIGN, List.of(row));
+            verify(campaigns, never()).shareById(anyLong());
+        } finally {
+            batched.stop();
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = {16, 17, 32})
     void drainsExistingBacklogUpToConfiguredLimit(int size) throws Exception {
         var meters = new SimpleMeterRegistry();
+        when(campaigns.shareForInbox(eq(CAMPAIGN), anyList()))
+                .thenReturn(Optional.of(new CampaignMapper.InboxLookup(campaign, true)));
         var batched = new ClaimInboxAdmission(inbox, campaigns, new CampaignPolicy(), tx,
                 queueProperties("inbox-admission-test-secret-at-least-32-bytes"), Clock.systemUTC(),
                 meters, true, size, 5, false, true);

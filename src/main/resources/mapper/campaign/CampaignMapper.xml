@@ -82,6 +82,21 @@
         ) AS order_exists
         FROM campaigns c WHERE c.id=#{id} FOR SHARE
     </select>
+    <resultMap id="inboxLookup" type="com.example.voucherflow.campaign.mapper.CampaignMapper$InboxLookup">
+        <constructor>
+            <arg javaType="com.example.voucherflow.campaign.model.CampaignRow" resultMap="campaign"/>
+            <arg column="receipt_exists" javaType="_boolean"/>
+        </constructor>
+    </resultMap>
+    <!-- 只锁活动行。待办探测只读活动与用户唯一索引，命中后由受理层逐笔核对领取号。 -->
+    <select id="shareForInbox" resultMap="inboxLookup">
+        SELECT c.*, EXISTS(
+            SELECT 1 FROM claim_inbox FORCE INDEX (uk_claim_inbox_campaign_user)
+            WHERE campaign_id=#{id} AND user_id IN
+            <foreach collection="userIds" item="user" open="(" close=")" separator=",">#{user}</foreach>
+        ) AS receipt_exists
+        FROM campaigns c WHERE c.id=#{id} FOR SHARE OF c
+    </select>
     <select id="localQueueBucketCount" resultType="int">
         SELECT LEAST(stock_bucket_count,total_stock) FROM campaigns
         WHERE id=#{id} AND status!='DRAFT' AND fulfillment_mode='LOCAL' AND claim_mode='QUEUED'

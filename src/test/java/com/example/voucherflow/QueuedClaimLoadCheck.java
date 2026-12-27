@@ -371,7 +371,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
 
         record InboxAdmissionMetrics(MeterTotal batchRows, MeterTotal queueTimeMs, MeterTotal commitTimeMs,
                         Map<String, Long> rejectedByReason, MeterTotal lookupRows, Long lookupOverloaded, Long lookupTimeouts,
-                        Long withdrawn, Long earlyWakeups, MeterTotal writerBorrowMs, MeterTotal writerBorrowFailedMs,
+                        Long withdrawn, Long earlyWakeups, Long combinedLookups, Long freshBatches,
+                        MeterTotal writerBorrowMs, MeterTotal writerBorrowFailedMs,
                         MeterTotal lookupBorrowMs, MeterTotal lookupBorrowFailedMs) {
                 InboxAdmissionMetrics minus(InboxAdmissionMetrics before) {
                         var reasons = new TreeMap<>(rejectedByReason);
@@ -383,6 +384,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         delta(lookupOverloaded, before.lookupOverloaded), delta(lookupTimeouts, before.lookupTimeouts),
                                         delta(withdrawn, before.withdrawn),
                                         delta(earlyWakeups, before.earlyWakeups),
+                                        delta(combinedLookups, before.combinedLookups), delta(freshBatches, before.freshBatches),
                                         delta(writerBorrowMs, before.writerBorrowMs), delta(writerBorrowFailedMs, before.writerBorrowFailedMs),
                                         delta(lookupBorrowMs, before.lookupBorrowMs), delta(lookupBorrowFailedMs, before.lookupBorrowFailedMs));
                 }
@@ -425,11 +427,23 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                 final ContainerClockDiagnostics comparison;
                 final ClockDiagnostics redisClock = new ClockDiagnostics();
                 final ClockDiagnostics hostClock = new ClockDiagnostics();
+                final RedisTimeCoverage coverage = new RedisTimeCoverage();
 
                 RoundCalibration(ClientClock clock, ContainerClockDiagnostics comparison, RedisTimeConnection directTime) {
                         this.clock = clock;
                         this.comparison = comparison;
                         this.directTime = directTime;
+                }
+
+                synchronized void anchor() {
+                        long before = clock.epochNanos(System.nanoTime());
+                        Long us = null;
+                        try {
+                                us = directTime.micros();
+                        } catch (IOException ignored) {
+                                // 保留失败读数，不以之后的样本填补缺口。
+                        }
+                        coverage.add(before, clock.epochNanos(System.nanoTime()), us);
                 }
 
                 synchronized void sample(CommitClockEvidence.Phase phase) {
@@ -443,10 +457,12 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                                 connection -> connection.serverCommands().time(TimeUnit.MICROSECONDS));
                                 after = clock.epochNanos(System.nanoTime());
                                 redisClock.redis(phase, before, after, redisMicros, false);
+                                coverage.add(before, after, redisMicros);
                                 if (comparison != null) comparison.redis(phase, before, after, redisMicros, null);
                         } catch (IOException | org.springframework.dao.DataAccessException ex) {
                                 after = clock.epochNanos(System.nanoTime());
                                 redisClock.redis(phase, before, after, null, true);
+                                coverage.add(before, after, null);
                                 if (comparison != null) comparison.redis(phase, before, after, null, "ERROR");
                         }
                 }
@@ -1689,6 +1705,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 inboxCounter(prefix + "lookup.overloaded"), inboxCounter(prefix + "lookup.timeouts"),
                                 inboxCounter(prefix + "withdrawn"),
                                 INTEGRATED ? inboxCounter("vf.claim.inbox.wakeup.early") : null,
+                                INTEGRATED ? inboxCounter(prefix + "combined") : null,
+                                INTEGRATED ? inboxCounter(prefix + "fresh") : null,
                                 probe ? timerTotal(hotApiPort, prefix + "borrow.writer.ok") : null,
                                 probe ? timerTotal(hotApiPort, prefix + "borrow.writer.error") : null,
                                 probe ? timerTotal(hotApiPort, prefix + "borrow.lookup.ok") : null,
@@ -1979,6 +1997,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                 var diagnostics = QueuedLoadDiagnostics.start(jdbc);
                                 var redisServer = INGRESS_DIAGNOSTICS ? RedisServerDiagnostics.start(redis) : null;
                                 var directTime = VERIFY_FLOW && DOCKER_PEERS ? new RedisTimeConnection(REDIS.getHost(), REDIS.getMappedPort(6379)) : null;
+                                var timeSampler = Executors.newSingleThreadScheduledExecutor();
                                 var monitor = Executors.newSingleThreadScheduledExecutor()) {
                         var comparison = COMPARE_CLOCKS ? new ContainerClockDiagnostics(
                                         workerLogs, reportPath.resolveSibling("queued-hot-api.log")) : null;
@@ -2001,6 +2020,9 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         var clientClock = ClientClock.capture();
                         var calibration = new RoundCalibration(clientClock, comparison, directTime);
                         for (int reading = 0; reading < 3; reading++) calibration.sample(CommitClockEvidence.Phase.BEFORE);
+                        var anchors = directTime != null && INTEGRATED && mixed && INGRESS_DIAGNOSTICS
+                                        ? timeSampler.scheduleWithFixedDelay(calibration::anchor, 20, 20, TimeUnit.MILLISECONDS)
+                                        : null;
                         stageRegistry.beginRound();
                         long storeStartMs = System.currentTimeMillis();
                         long startNs = System.nanoTime(), startMs = clientClock.millis(startNs);
@@ -2021,7 +2043,8 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                                         burstStartNs + TimeUnit.MILLISECONDS.toNanos(25_020) - System.nanoTime(),
                                         TimeUnit.NANOSECONDS) : null;
                         var snapshots = INGRESS_DIAGNOSTICS && SQL_INBOX && mixed && burstSeconds >= 60 && !soldout && !overload
-                                        ? MixedCommitSnapshots.schedule(monitor, jdbc, hot, burstStartNs, burstSeconds, clientClock)
+                                        ? MixedCommitSnapshots.schedule(monitor, jdbc, hot, burstStartNs, burstSeconds, clientClock,
+                                                        users, burstRate)
                                         : null;
                         var calibrationTask = monitor.scheduleAtFixedRate(() -> {
                                 if (System.nanoTime() < burstEndNs) calibration.sample(CommitClockEvidence.Phase.DURING);
@@ -2138,10 +2161,17 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         var perWorker = new LinkedHashMap<String, Integer>();
                         var committed = commitTimes(workerLogs, hot, decisions.size(), perWorker);
                         calibrationTask.cancel(false);
+                        if (anchors != null) {
+                                anchors.cancel(false);
+                                timeSampler.close(); // 等待已发出的 TIME 返回后，再采最后三个锚点。
+                        }
+                        long calibrationEnd = clientClock.epochNanos(System.nanoTime());
                         for (int reading = 0; reading < 3; reading++) calibration.sample(CommitClockEvidence.Phase.AFTER);
                         var redisReadings = calibration.redisClock.report("docker-redis-time", burstStartMs);
                         var hostReadings = calibration.hostClock.report("client-host", burstStartMs);
-                        var databaseClock = redisReadings.bounds();
+                        var coverage = anchors == null ? null : calibration.coverage.report(redisReadings,
+                                        clientClock.epochNanos(startNs), calibrationEnd);
+                        var databaseClock = coverage == null ? redisReadings.bounds() : coverage.effective();
                         var hostClock = hostReadings.bounds();
                         var commitClock = DOCKER_PEERS ? databaseClock : hostClock;
                         var comparisonReport = comparison == null ? null : comparison.report(clientClock, burstStartMs, json);
@@ -2222,6 +2252,7 @@ class QueuedClaimLoadCheck extends MySqlIntegrationTest {
                         report.put("sameHostClock", !DOCKER_PEERS);
                         report.put("commitClock", commitClock);
                         report.put("databaseClock", databaseClock);
+                        if (coverage != null) report.put("redisTimeCoverage", coverage);
                         if (comparisonReport != null) report.put("clockComparison", comparisonReport);
                         if (INGRESS_DIAGNOSTICS)
                                 report.put("clockDiagnostics", Map.of("redis", redisReadings, "host", hostReadings));

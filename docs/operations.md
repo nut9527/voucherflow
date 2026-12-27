@@ -276,6 +276,7 @@ FROM campaigns c WHERE c.id=123 AND c.claim_dispatch='SQL_INBOX';
 | `vf.claim.queue.admission.time`、`vf.claim.queue.reserve.time` | 热门请求执行 Redis 用户与活动限流检查、向 Redis 预约全局积压名额的耗时，分别计量 |
 | `vf.claim.queue.broker.ack.time`、`vf.claim.queue.confirm.time` | 发送至 Broker 返回的耗时（含发送失败或超时），以及成功确认后向 Redis 登记的耗时 |
 | `vf.claim.inbox.admission.queue.depth`、`vf.claim.inbox.admission.queue.time`、`vf.claim.inbox.admission.commit.time`、`vf.claim.inbox.admission.batch.rows` | SQL 入口的队列深度、排队耗时、提交耗时及受理批大小。已持久化待办的积压以 MySQL 为准 |
+| `vf.claim.inbox.admission.combined`、`vf.claim.inbox.admission.fresh` | 集成受理路径中，前者计活动加锁与旧申请探测的合并查询尝试，后者计确认整批均为新申请、跳过单独领取号查询的次数。按相同时间段取增量，含重试，不代表成功提交数。部分回放仍须逐笔核对原领取号。 |
 | `vf.fulfillment.paused`、`vf.fulfillment.oldest.reservation.seconds` | 暂停任务与最老预留年龄 |
 | `vf.reconciliation.open` | 存在 OPEN、NEEDS_RECHECK 或 REVIEW_ONLY 差异的订单数，同一订单多次扫描只计一次 |
 | `vf.metrics.last.refresh.epoch.seconds` | 指标是否仍在刷新；默认每 15 秒更新 |

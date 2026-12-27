@@ -2,12 +2,15 @@ package com.example.voucherflow.reconciliation;
 
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
+import com.example.voucherflow.common.PageQuery;
+import com.example.voucherflow.common.PageResult;
 import com.example.voucherflow.fulfillment.FulfillmentProperties;
 import com.example.voucherflow.fulfillment.supplier.HttpSupplierClient;
 import com.example.voucherflow.fulfillment.supplier.SupplierProtocol;
 import com.example.voucherflow.fulfillment.supplier.SupplierProtocol.IssueRequest;
 import com.example.voucherflow.fulfillment.supplier.SupplierProtocol.Result;
-import com.example.voucherflow.reconciliation.SupplierStatementStore.Batch;
+import com.example.voucherflow.reconciliation.ReconciliationDtos.Batch;
+import com.example.voucherflow.reconciliation.ReconciliationDtos.Finding;
 import com.example.voucherflow.reconciliation.SupplierStatementStore.Local;
 import com.example.voucherflow.reconciliation.SupplierStatementStore.Match;
 import java.time.Duration;
@@ -64,8 +67,18 @@ public class SupplierStatementService {
                                 operator));
     }
 
+    Batch detail(String id) {
+        return store.batch(id, false);
+    }
+
+    PageResult<Finding> diffs(String id, PageQuery query) {
+        detail(id);
+        return PageResult.of(
+                store.diffs(id, query.afterId(), query.size() + 1), query.size(), Finding::id);
+    }
+
     Batch advance(String id, long operator) {
-        Batch batch = store.batch(id, false);
+        Batch batch = detail(id);
         if (batch.state().equals("COMPLETED") || batch.state().equals("INVALID")) return batch;
         if (!route.isEnabled()
                 || !batch.supplierId().equals(route.getSupplierId())

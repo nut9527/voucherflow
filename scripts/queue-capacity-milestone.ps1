@@ -62,6 +62,26 @@ function Get-QueueMilestoneFailures {
     if (-not (Test-QueueClockEvidence $Result.databaseClock 'docker-redis-time')) {
         '缺少数据库时钟的有效误差区间'
     }
+    # 原固定偏移有冲突时，只有整轮连续的前后 TIME 读数能另行提供保守外界。
+    $coverage = $Result.redisTimeCoverage
+    $raw = $Result.clockDiagnostics.redis
+    if ($coverage.model -eq 'bracket' -or ($raw.firstConflict -and $Result.databaseClock.valid)) {
+        if ($coverage.model -ne 'bracket' -or $coverage.error -or $Result.sameHostClock -or
+                !$raw.firstConflict -or $raw.bounds.valid -ne $false -or
+                $raw.bounds.sampleCount -ne $Result.databaseClock.sampleCount -or
+                $coverage.maxSpanNs -le 0 -or $coverage.maxSpanNs -gt 250000000 -or
+                $coverage.readings -lt (1 + 4 * $MixedSeconds) -or
+                $null -eq $coverage.leadNs -or $null -eq $coverage.tailNs -or
+                $coverage.leadNs -lt 0 -or $coverage.tailNs -lt 0 -or
+                $null -eq $coverage.lowerMs -or $null -eq $coverage.upperMs -or
+                ($coverage.upperMs - $coverage.lowerMs) * 1000000 -lt $coverage.maxSpanNs -or
+                $coverage.lowerMs -ne $Result.databaseClock.lowerClientOffsetMs -or
+                $coverage.upperMs -ne $Result.databaseClock.upperClientOffsetMs -or
+                $coverage.lowerMs -ne $Result.commitClock.lowerClientOffsetMs -or
+                $coverage.upperMs -ne $Result.commitClock.upperClientOffsetMs) {
+            '跨时钟采样覆盖不足或外界不一致'
+        }
+    }
     if ($Result.strictHotWindowMet -ne $true -or $Result.sentInHotWindow -ne $expected) {
         "热门窗口内实际发送 $($Result.sentInHotWindow)/$expected"
     }
@@ -109,6 +129,10 @@ function Get-QueueMilestoneFailures {
 
     if ($BurstSeconds -ge 60) {
         $middle = $Result.sustainedInterval
+        if ($Result.mixedCommitSnapshots.verdict -eq 'CONFLICT' -or
+                ($Result.sustainedThroughputMet -and $Result.mixedCommitSnapshots.verdict -eq 'SHORTFALL')) {
+            '持续窗口主库快照与提交证据冲突'
+        }
         $duration = $BurstSeconds - 20
         if ($Result.sustainedThroughputMet -ne $true -or $middle.second -ne 10 -or
                 $middle.durationSeconds -ne $duration -or $middle.committed -lt $duration * $BurstRate -or

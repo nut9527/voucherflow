@@ -4,8 +4,8 @@ import com.example.voucherflow.common.ApiResponse;
 import com.example.voucherflow.common.PageQuery;
 import com.example.voucherflow.common.PageResult;
 import com.example.voucherflow.identity.CurrentUser;
-import com.example.voucherflow.reconciliation.SupplierStatementStore.Batch;
-import com.example.voucherflow.reconciliation.SupplierStatementStore.Finding;
+import com.example.voucherflow.reconciliation.ReconciliationDtos.Batch;
+import com.example.voucherflow.reconciliation.ReconciliationDtos.Finding;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import java.util.UUID;
@@ -19,13 +19,10 @@ public class SupplierStatementController {
 
     private final CurrentUser user;
     private final SupplierStatementService service;
-    private final SupplierStatementStore store;
 
-    public SupplierStatementController(
-            CurrentUser user, SupplierStatementService service, SupplierStatementStore store) {
+    public SupplierStatementController(CurrentUser user, SupplierStatementService service) {
         this.user = user;
         this.service = service;
-        this.store = store;
     }
 
     @PostMapping
@@ -42,7 +39,7 @@ public class SupplierStatementController {
     @GetMapping("/{batchId}")
     public ApiResponse<Batch> detail(@PathVariable UUID batchId) {
         user.requireAdminId();
-        return ApiResponse.ok(store.batch(batchId.toString(), false));
+        return ApiResponse.ok(service.detail(batchId.toString()));
     }
 
     @PostMapping("/{batchId}/advance")
@@ -56,12 +53,6 @@ public class SupplierStatementController {
             @RequestParam(defaultValue = "0") long afterId,
             @RequestParam(defaultValue = "20") int size) {
         user.requireAdminId();
-        var query = new PageQuery(afterId, size);
-        store.batch(batchId.toString(), false);
-        return ApiResponse.ok(
-                PageResult.of(
-                        store.diffs(batchId.toString(), query.afterId(), query.size() + 1),
-                        query.size(),
-                        Finding::id));
+        return ApiResponse.ok(service.diffs(batchId.toString(), new PageQuery(afterId, size)));
     }
 }

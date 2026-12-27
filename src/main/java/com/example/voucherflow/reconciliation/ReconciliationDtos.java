@@ -13,6 +13,32 @@ import java.util.UUID;
 public final class ReconciliationDtos {
     private ReconciliationDtos() {}
 
+    public record Batch(
+            String batchId,
+            String supplierId,
+            String contractVersion,
+            long fromMs,
+            long untilMs,
+            String state,
+            long localCount,
+            Long totalRows,
+            long lastLine,
+            String checksum,
+            String rollingHash,
+            Instant checkAfter,
+            long checkCursor,
+            long checked,
+            long differenceCount) {}
+
+    public record Finding(
+            String id,
+            String requestNo,
+            String orderId,
+            String diffType,
+            String state,
+            String repairDiffId,
+            String evidence) {}
+
     public record RunRequest(@Positive long campaignId) {}
 
     public record RunDetail(

@@ -98,6 +98,36 @@ class ClaimInboxAdmissionIT extends MySqlIntegrationTest {
     }
 
     @Test
+    void integratedProbeScopesReceiptsToTheRequestedUsersAndCampaignAndReplaysAfterDisable() {
+        long campaign = publish(), other = publish();
+        long owner = user(), newcomer = user();
+        var meters = new SimpleMeterRegistry();
+        var peer = new ClaimInboxAdmission(inbox, campaignRows, policy, tx.getTransactionManager(), config, clock,
+                meters, true, 32, 5, true, true);
+        try {
+            var receipt = peer.submit(campaign, owner);
+            assertThat(receipt).isEqualTo(ClaimCommand.idFor(campaign, owner));
+            tx.executeWithoutResult(status -> {
+                assertThat(campaignRows.shareForInbox(campaign, List.of(newcomer, owner))
+                        .orElseThrow().receiptExists()).isTrue();
+                assertThat(campaignRows.shareForInbox(campaign, List.of(newcomer))
+                        .orElseThrow().receiptExists()).isFalse();
+                assertThat(campaignRows.shareForInbox(other, List.of(owner))
+                        .orElseThrow().receiptExists()).isFalse();
+            });
+            jdbc.update("UPDATE campaigns SET status='DISABLED' WHERE id=?", campaign);
+            assertThat(peer.submit(campaign, owner)).isEqualTo(receipt);
+            assertThatThrownBy(() -> peer.submit(campaign, newcomer)).isInstanceOfSatisfying(BusinessException.class,
+                    error -> assertThat(error.code()).isEqualTo(ErrorCode.CAMPAIGN_DISABLED));
+            assertThat(occupied(campaign)).isOne();
+            assertThat(meters.get("vf.claim.inbox.admission.combined").counter().count()).isEqualTo(3);
+            assertThat(meters.get("vf.claim.inbox.admission.fresh").counter().count()).isEqualTo(2);
+        } finally {
+            peer.stop();
+        }
+    }
+
+    @Test
     void batchedRecoverySeesOnlyCommittedReceiptsAndReplaysWithoutTakingAnotherSlot() {
         long campaign = publish();
         long owner = user();
@@ -194,6 +224,55 @@ class ClaimInboxAdmissionIT extends MySqlIntegrationTest {
                 error -> assertThat(error.code()).isEqualTo(ErrorCode.CAMPAIGN_DISABLED));
         assertThat(occupied(campaign)).isEqualTo(2);
         assertThat(rejected.count()).isEqualTo(before + 1);
+    }
+
+    // 默认校验两条路径在同一批数据上的结果。手动对照时只计 Mapper 耗时，不断言时延。
+    @Test
+    void compareInboxLookups() {
+        long campaign = publish();
+        int slot = jdbc.queryForObject(
+                "SELECT MIN(slot_id) FROM claim_inbox_slots WHERE campaign_id=?", Integer.class, campaign);
+        int rows = jdbc.update("""
+                INSERT INTO claim_inbox(claim_id,campaign_id,user_id,slot_id,accepted_at,status,available_at)
+                WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<100)
+                SELECT UUID(), ?, 100*(a.n-1)+b.n, ?, UTC_TIMESTAMP(3),'DONE',UTC_TIMESTAMP(3)
+                FROM seq a CROSS JOIN seq b
+                """, campaign, slot);
+        assertThat(rows).isEqualTo(10_000);
+        boolean benchmark = Boolean.getBoolean("vf.bench.inboxLookups");
+        for (boolean mixed : List.of(false, true)) {
+            for (int i = 0; i < (benchmark ? 100 : 1); i++) {
+                measureLookup(campaign, mixed, false, i);
+                measureLookup(campaign, mixed, true, i);
+            }
+            if (!benchmark) continue;
+            for (char path : "ABBABAAB".toCharArray()) {
+                long[] ns = new long[250];
+                for (int i = 0; i < ns.length; i++) ns[i] = measureLookup(campaign, mixed, path == 'B', i);
+                java.util.Arrays.sort(ns);
+                System.out.printf("VF_LOOKUP mixed=%s path=%s n=%d p50Ns=%d p95Ns=%d%n",
+                        mixed, path, ns.length, ns[124], ns[237]);
+            }
+        }
+    }
+
+    private long measureLookup(long campaign, boolean mixed, boolean combined, int i) {
+        long next = 10_001L + 4L * i;
+        var ids = List.of(mixed ? 1L + i : next, next + 1, next + 2, next + 3);
+        return tx.execute(status -> {
+            long start = System.nanoTime();
+            int matches;
+            if (combined) {
+                var lookup = campaignRows.shareForInbox(campaign, ids).orElseThrow();
+                matches = lookup.receiptExists() ? inbox.existing(campaign, ids).size() : 0;
+            } else {
+                matches = inbox.existing(campaign, ids).size();
+                campaignRows.shareById(campaign).orElseThrow();
+            }
+            long elapsed = System.nanoTime() - start;
+            assertThat(matches).isEqualTo(mixed ? 1 : 0);
+            return elapsed;
+        });
     }
 
     private long publish() {

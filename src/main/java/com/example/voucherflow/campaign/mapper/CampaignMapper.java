@@ -32,6 +32,10 @@ public interface CampaignMapper extends BaseMapper<CampaignRow> {
 
         Optional<DirectClaimLookup> shareForDirectClaim(@Param("id") long id, @Param("userId") long userId);
 
+        record InboxLookup(CampaignRow campaign, boolean receiptExists) {}
+
+        Optional<InboxLookup> shareForInbox(@Param("id") long id, @Param("userIds") List<Long> userIds);
+
         Optional<Integer> localQueueBucketCount(long id);
 
         int initializeBuckets(long id);

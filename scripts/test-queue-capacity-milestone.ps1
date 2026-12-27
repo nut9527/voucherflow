@@ -215,6 +215,25 @@ foreach ($failure in $failures.Values) {
     Assert-Milestone $row $expectedFailure
 }
 
+$drift = New-Result 60
+$drift.clockDiagnostics = @{redis=@{firstConflict=@{gapMs=1};bounds=@{valid=$false;sampleCount=5}}}
+Assert-Milestone $drift '跨时钟采样覆盖不足'
+$drift.redisTimeCoverage = @{model='bracket';readings=100001;maxSpanNs=2000000;leadNs=1;tailNs=1;lowerMs=-2;upperMs=2}
+Assert-Milestone $drift
+$drift.redisTimeCoverage.maxSpanNs = 250000001
+Assert-Milestone $drift '跨时钟采样覆盖不足'
+$drift.redisTimeCoverage.maxSpanNs = 2000000
+$drift.redisTimeCoverage.tailNs = -1
+Assert-Milestone $drift '跨时钟采样覆盖不足'
+$drift.redisTimeCoverage.tailNs = 1
+$drift.redisTimeCoverage.upperMs = 3
+Assert-Milestone $drift '跨时钟采样覆盖不足'
+$conflict = New-Result 60
+$conflict.mixedCommitSnapshots = @{verdict='CONFLICT'}
+Assert-Milestone $conflict '主库快照与提交证据冲突'
+$conflict.mixedCommitSnapshots.verdict = 'SHORTFALL'
+Assert-Milestone $conflict '主库快照与提交证据冲突'
+
 $sustained = New-Result 60
 $sustained.hotArrivalCohorts[0].eligibleWithinTwoSeconds = 5699
 Assert-Milestone $sustained '第 0 秒起的 10 秒到达分段'

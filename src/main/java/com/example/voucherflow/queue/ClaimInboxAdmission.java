@@ -3,6 +3,7 @@ package com.example.voucherflow.queue;
 import com.example.voucherflow.campaign.CampaignPolicy;
 import com.example.voucherflow.campaign.mapper.CampaignMapper;
 import com.example.voucherflow.campaign.model.CampaignPhase;
+import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.CampaignStatus;
 import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.common.BusinessException;
@@ -98,6 +99,9 @@ public final class ClaimInboxAdmission {
     private final boolean withdrawOnTimeout;
     private final Counter withdrawn;
     private final Counter admitted;
+    private final boolean integrated;
+    private final Counter combinedLookups;
+    private final Counter freshBatches;
     private final Counter joinedReplays;
     private final Map<String, Counter> rejections = new HashMap<>();
     private InboxWakeup wakeup;
@@ -177,6 +181,9 @@ public final class ClaimInboxAdmission {
         queueTime = metrics.timer("vf.claim.inbox.admission.queue.time");
         commitTime = metrics.timer("vf.claim.inbox.admission.commit.time");
         admitted = metrics.counter("vf.claim.inbox.admission.committed");
+        this.integrated = integrated;
+        combinedLookups = metrics.counter("vf.claim.inbox.admission.combined");
+        freshBatches = metrics.counter("vf.claim.inbox.admission.fresh");
         joinedReplays = metrics.counter("vf.claim.inbox.admission.replay.joined");
         for (String reason : List.of("queue_full", "stopping", "slots_unavailable")) {
             rejections.put(reason, metrics.counter("vf.claim.inbox.admission.rejected", "reason", reason));
@@ -469,11 +476,32 @@ public final class ClaimInboxAdmission {
 
     private Stored accept(List<Pending> entries, InboxBatchTiming timing) {
         long campaignId = entries.getFirst().key.campaignId;
-        Set<UUID> accepted = existing(entries);
+        CampaignRow campaign = null;
+        Set<UUID> accepted;
+        if (integrated) {
+            var users = entries.stream().map(entry -> entry.key.userId).toList();
+            combinedLookups.increment();
+            var lookup = campaigns.shareForInbox(campaignId, users)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+            campaign = lookup.campaign();
+            if (lookup.receiptExists()) {
+                accepted = existing(entries);
+            } else {
+                freshBatches.increment();
+                accepted = new HashSet<>();
+            }
+        } else {
+            accepted = existing(entries);
+        }
         if (timing != null) timing.checkedExisting();
-        var missing = entries.stream().filter(entry -> !accepted.contains(entry.key.claimId)).toList();
+        var missing = accepted.isEmpty() ? entries
+                : entries.stream().filter(entry -> !accepted.contains(entry.key.claimId)).toList();
+        // 全批回放无须重新验证活动状态。并发新增仍由唯一键和回滚后的原号回查处理。
         if (missing.isEmpty()) return new Stored(accepted, 0);
-        checkCampaign(campaignId);
+        if (campaign == null) {
+            campaign = campaigns.shareById(campaignId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        }
+        checkCampaign(campaign);
         if (timing != null) timing.checkedCampaign();
         List<Integer> slots = inbox.lockFreeSlots(campaignId, missing.size());
         if (timing != null) timing.lockedSlots();
@@ -507,8 +535,7 @@ public final class ClaimInboxAdmission {
         return new Stored(accepted, slots.size());
     }
 
-    private void checkCampaign(long campaignId) {
-        var campaign = campaigns.shareById(campaignId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+    private void checkCampaign(CampaignRow campaign) {
         if (campaign.getClaimDispatch() != ClaimDispatch.SQL_INBOX || campaign.getStatus() == CampaignStatus.DRAFT) {
             throw new BusinessException(ErrorCode.INVALID_CAMPAIGN_STATE);
         }

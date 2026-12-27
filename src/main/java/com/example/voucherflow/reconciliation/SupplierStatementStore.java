@@ -4,6 +4,8 @@ import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.fulfillment.supplier.SupplierProtocol.Result;
 import com.example.voucherflow.fulfillment.supplier.SupplierStatementPage;
+import com.example.voucherflow.reconciliation.ReconciliationDtos.Batch;
+import com.example.voucherflow.reconciliation.ReconciliationDtos.Finding;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -16,32 +18,6 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public class SupplierStatementStore {
-    public record Batch(
-            String batchId,
-            String supplierId,
-            String contractVersion,
-            long fromMs,
-            long untilMs,
-            String state,
-            long localCount,
-            Long totalRows,
-            long lastLine,
-            String checksum,
-            String rollingHash,
-            Instant checkAfter,
-            long checkCursor,
-            long checked,
-            long differenceCount) {}
-
-    public record Finding(
-            String id,
-            String requestNo,
-            String orderId,
-            String diffType,
-            String state,
-            String repairDiffId,
-            String evidence) {}
-
     record Local(
             long orderId,
             long revision,

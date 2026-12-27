@@ -10,7 +10,42 @@
 
 ### 统一网关六轮
 
-[持续提交与突发门店复测](#持续提交与突发门店复测) · [MySQL 提交与连接池复测](#mysql-提交与连接池复测) · [Redis 与门店复测](#redis-与门店复测) · [首轮实测与判定](results/unified-claims-20261227.json) · [运行编排](../scripts/unified-claim.ps1) · [验收门槛](../scripts/queue-capacity-milestone.ps1)
+[批量受理与提交校时复测](#批量受理与提交校时复测) · [持续提交与突发门店复测](#持续提交与突发门店复测) · [MySQL 提交与连接池复测](#mysql-提交与连接池复测) · [Redis 与门店复测](#redis-与门店复测) · [首轮实测与判定](results/unified-claims-20261227.json) · [运行编排](../scripts/unified-claim.ps1) · [验收门槛](../scripts/queue-capacity-milestone.ps1)
+
+#### 批量受理与提交校时复测
+
+2026-12-27，[上轮](results/inbox-window-20261227.json)与[本轮](results/inbox-clock-20261227.json)均看 `measurements.final`。正式成绩 **3/6 → 3/6**，两次的通过轮均为第 1、4、5 轮。三轮持续负载仍未同时满足中段提交与积压要求。六轮 126,000 人全部两秒内见券，门店 29,760 笔全成功。
+
+| 同窗口三轮中位数 | 突发 10 秒，前 → 后 | 持续 60 秒，前 → 后 |
+| --- | ---: | ---: |
+| 计划至回执 P95，ms | 117 → 47 | 91 → 45 |
+| 计划至本人见券 P95，ms | 290 → 138 | 238 → 127 |
+| 受理批次平均事务耗时，ms | 26.71 → 14.45 | 24.43 → 14.69 |
+| 主库待办峰值采样，笔 | 83 → 51 | 118 → 70 |
+| 热门期宿主 CPU 平均值 | 93.45% → 76.38% | 95.54% → 78.82% |
+
+在 `6410c68` 和本轮代码中使用同一命令。顺序为 10、60、60、10、10、60 秒。主库 40 条连接、双 1、反馈准入、每秒 600 次热门申请和 62 笔门店请求保持不变。
+
+```powershell
+./scripts/measure-deployment.ps1 -MavenOffline -Window Unified -GatewayEngine nginx `
+    -SeparateResultApi -SqlFeedbackPolicy balanced -DirectBurstWaitMs 500 `
+    -WorkerTier1 -ApiTier1 -MysqlGroupNoDelayCount 4 -MysqlLogSamples -InboxWakeupRows 16
+```
+
+- **受理 SQL。** 负载前后计数相减，`diagnostics.inbox.combinedLookups` 与 `freshBatches` 合计均为 30,882 次。后者是省掉的独立查询次数，不能当作相对上轮的事务减少量。批次事务耗时按 `commitTimeMs.total / count` 计算，含借连接和事务内处理。批次分段的旧申请探测已包括活动查询，不能只比较活动检查一段。
+- **计时。** 保留固定偏移的阶段、读数交集、单次 50 ms 限制和最宽外界。同一 Redis 连接上额外串行采 TIME。固定偏移冲突时，若来源时钟单调、相邻读数相容且连续覆盖整轮，用上一次请求开始到下一次应答结束包围两个读数之间的事件。向外取整，保留全轮最宽范围。断档超过 250 ms、倒退、异常或缺阶段均不可启用备用估计。原样本摘要和备用结果见 `clockEvidence`。正式校时有效 5/6 → 6/6。全部六轮使用原固定偏移，备用证据在第 3、5、6 轮不可用。未实测到由备用路径恢复的轮次。
+- **中段。** 目标在热门第 10 至 50 秒内确认至少 24,000 笔，且期末积压上界不高于期初下界。第 2、3、6 轮分别为 24,002（19 → 20）、23,993（15 → 20）、23,972（0 → 37）。`window.snapshots` 只用完整落在边界一侧的主库读，按订单与待办共同确认。第 2 轮收窄到 24,031 笔且积压 40 → 12，另两轮为 23,993–24,004 和 23,983–24,016。独立证据不能将失败轮改为通过，证据冲突时验收拒绝。
+
+#### 同库批量受理查询对照
+
+```powershell
+. ./scripts/project-runtime.ps1
+Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dvf.bench.inboxLookups=true','-Dit.test=ClaimInboxAdmissionIT#compareInboxLookups','failsafe:integration-test','failsafe:verify')
+```
+
+独立启动两次。每次在 10,000 行已完成待办上分别测 4 人全新批次和 1 人复领的 4 人混合批次。两路径各预热 100 次，按 ABBABAAB 交替，每块 250 次，每次独立事务。A 先读旧申请再共享锁定活动，B 合并探测、命中后回查。按场景取每路径 8 个块的分位数中位数，见 `lookupComparison`。全新批 P50 从 1.594 降到 0.910 ms，P95 从 3.011 降到 1.824 ms。混合批 P50 从 1.532 升至 1.692 ms，P95 从 3.086 升至 3.159 ms。仅计 Mapper 耗时，不能据此推算整体吞吐。默认测试校验结果等价，不对时延作断言。
+
+`measurements.before` 是本轮六轮后额外导出 `6410c68` 的单次 60 秒对照。仅在临时副本中将 `Get-UnifiedClaimPlan` 的时长清单缩为一个 60。核对 552 个源文件，内容一致或仅行尾不同，重建包摘要与历史归档不同。单轮宿主 CPU 均值 74.41%，回执和见券 P95 为 37 和 106 ms，快于新版持续轮中位数。主库快照中段 23,984–23,998，仍有真实缺口。该轮不计入正式验收。
 
 #### 持续提交与突发门店复测
 

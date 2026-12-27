@@ -1,8 +1,10 @@
 package com.example.voucherflow;
 
+import com.example.voucherflow.QueuedClaimLoadCheck.Account;
 import com.example.voucherflow.QueuedClaimLoadCheck.ClientClock;
 import com.example.voucherflow.QueuedClaimLoadCheck.Sample;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -19,17 +21,37 @@ final class MixedCommitSnapshots {
     private static final String UTC_US = "TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6))";
     private static final String DONE = "SELECT " + UTC_US + ", COUNT(*) FROM claim_inbox "
             + "FORCE INDEX (ix_claim_inbox_campaign_due) WHERE campaign_id=? AND status='DONE'";
-    private static final String PENDING = "SELECT " + UTC_US + ", p.user_id FROM (SELECT 1) t "
+    private static final String PENDING = "SELECT " + UTC_US + ", p.user_id, 0 FROM (SELECT 1) t "
             + "LEFT JOIN claim_inbox p FORCE INDEX (ix_claim_inbox_campaign_due) "
             + "ON p.campaign_id=? AND p.status='PENDING'";
+    // 同一条普通读内取两类事实，订单按活动和用户的唯一索引做覆盖范围扫描。
+    private static final String WITH_ORDERS = PENDING + " UNION ALL SELECT " + UTC_US + ", user_id, 1 "
+            + "FROM fulfillment_orders FORCE INDEX (uk_order_campaign_user) "
+            + "WHERE campaign_id=? AND user_id BETWEEN ? AND ?";
     private final List<ScheduledFuture<Read>> jobs = new ArrayList<>();
     private final long start, end;
     private final ClientClock clock;
 
-    record Read(long before, long after, long dbUs, Long done, Set<Long> pending) {}
-    record Reading(long fromUs, long toUs, long dbUs, Long done, Integer pending) {}
+    record Range(long first, long last) {
+        boolean covers(long user) {
+            return user >= first && user <= last;
+        }
+    }
+    record Read(long before, long after, long dbUs, Long done, Set<Long> pending, Range range, Set<Long> orders) {
+        Read(long before, long after, long dbUs, Long done, Set<Long> pending) {
+            this(before, after, dbUs, done, pending, null, Set.of());
+        }
+    }
+    record Reading(long fromUs, long toUs, long dbUs, Long done, Integer pending, Integer orders) {}
+    record OrderEvidence(long knownDone, long knownNotDone, long originalDoneMin, long originalDoneMax,
+            long originalOutstandingMin, long originalOutstandingMax, boolean consistent) {}
     record Edge(long second, long clientEpochUs, long received, Long doneMin, Long doneMax, Long outstandingMin, Long outstandingMax,
-            List<Reading> reads) {
+            List<Reading> reads, OrderEvidence orderEvidence) {
+        Edge(long second, long clientEpochUs, long received, Long doneMin, Long doneMax, Long outstandingMin,
+                Long outstandingMax, List<Reading> reads) {
+            this(second, clientEpochUs, received, doneMin, doneMax, outstandingMin, outstandingMax, reads, null);
+        }
+
         boolean bounded() {
             return doneMin != null && doneMax != null && doneMin <= doneMax
                     && outstandingMin != null && outstandingMax != null && outstandingMin <= outstandingMax;
@@ -73,44 +95,63 @@ final class MixedCommitSnapshots {
 
     static MixedCommitSnapshots schedule(ScheduledExecutorService monitor, JdbcTemplate jdbc, long campaign,
             long hotStart, int seconds, ClientClock clock) {
+        return schedule(monitor, jdbc, campaign, hotStart, seconds, clock, List.of(), 0);
+    }
+
+    static MixedCommitSnapshots schedule(ScheduledExecutorService monitor, JdbcTemplate jdbc, long campaign,
+            long hotStart, int seconds, ClientClock clock, List<Account> users, int rate) {
         var probe = new MixedCommitSnapshots(hotStart, seconds, clock);
         for (long edge : new long[] {probe.start, probe.end}) {
+            // 计划只用于选取最多 300 个邻近用户。判断是否已派发使用实际 sentNanos。
+            int to = (edge == probe.start ? 10 : seconds - 10) * rate;
+            int from = to - Math.min(300, (rate + 1) / 2);
+            Range range = to > from && to <= users.size()
+                    ? new Range(users.get(from).id(), users.get(to - 1).id()) : null;
             // 先走覆盖索引统计 DONE。边界附近仅查少量待办，避免反复扫描全部已完成行。
             for (int ms : new int[] {-120, -45, -22, -10, -5, -2, 0, 3, 8, 32}) {
                 boolean count = ms == -120 || ms == -45 || ms == 3 || ms == 32;
                 long delay = edge + TimeUnit.MILLISECONDS.toNanos(ms) - System.nanoTime();
-                probe.jobs.add(monitor.schedule(() -> read(jdbc, campaign, count), delay, TimeUnit.NANOSECONDS));
+                probe.jobs.add(monitor.schedule(() -> read(jdbc, campaign, count, count ? null : range),
+                        delay, TimeUnit.NANOSECONDS));
             }
         }
         return probe;
     }
 
-    private static Read read(JdbcTemplate jdbc, long campaign, boolean count) {
+    private static Read read(JdbcTemplate jdbc, long campaign, boolean count, Range range) {
+        String sql = count ? DONE : range == null ? PENDING : WITH_ORDERS;
+        Object[] args = range == null ? new Object[]{campaign} : new Object[]{campaign, campaign, range.first, range.last};
         long before = System.nanoTime();
         var pending = new HashSet<Long>();
-        return jdbc.query(count ? DONE : PENDING, rs -> {
+        var orders = new HashSet<Long>();
+        return jdbc.query(sql, rs -> {
             if (!rs.next()) throw new IllegalStateException("缺少主库时钟");
             long dbUs = rs.getLong(1);
             Long done = count ? rs.getLong(2) : null;
             if (!count) do {
                 long user = rs.getLong(2);
-                if (!rs.wasNull()) pending.add(user);
+                if (!rs.wasNull()) (rs.getBoolean(3) ? orders : pending).add(user);
             } while (rs.next());
             // 到达最后一行时已取得整份只读快照。
-            return new Read(before, System.nanoTime(), dbUs, done, count ? null : pending);
-        }, campaign);
+            return new Read(before, System.nanoTime(), dbUs, done, count ? null : pending, range, orders);
+        }, args);
     }
 
     Report report(List<Sample> sent, boolean audited, long target) throws Exception {
         var reads = new ArrayList<Read>();
         for (var job : jobs) reads.add(job.get());
-        var first = edge(10, start, clock, sent, reads.subList(0, reads.size() / 2));
+        var first = edge(10, start, clock, sent, reads.subList(0, reads.size() / 2), audited);
         var last = edge(10 + TimeUnit.NANOSECONDS.toSeconds(end - start), end, clock, sent,
-                reads.subList(reads.size() / 2, reads.size()));
+                reads.subList(reads.size() / 2, reads.size()), audited);
         return compare(first, last, audited, target);
     }
 
     static Report compare(Edge first, Edge last, boolean audited, long target) {
+        if (audited && ((first.orderEvidence != null && !first.orderEvidence.consistent)
+                || (last.orderEvidence != null && !last.orderEvidence.consistent)
+                || first.received > last.received || first.second >= last.second
+                || (first.doneMin != null && last.doneMax != null && first.doneMin > last.doneMax)))
+            return new Report(first, last, null, null, "CONFLICT");
         if (!audited || !first.bounded() || !last.bounded())
             return new Report(first, last, null, null, audited ? "UNBOUNDED" : "HOT_AUDIT_INCOMPLETE");
         long min = last.doneMin - first.doneMax, max = last.doneMax - first.doneMin;
@@ -120,12 +161,16 @@ final class MixedCommitSnapshots {
     }
 
     static Edge edge(long second, long at, ClientClock clock, List<Sample> sent, List<Read> reads) {
+        return edge(second, at, clock, sent, reads, false);
+    }
+
+    static Edge edge(long second, long at, ClientClock clock, List<Sample> sent, List<Read> reads, boolean audited) {
         var received = sent.stream().filter(s -> s.valid() && s.receivedNanos() < at).toList();
         var observed = new ArrayList<Reading>();
         Long floor = null, ceiling = null, low = null, high = null;
         for (var r : reads) {
             observed.add(new Reading(Math.floorDiv(r.before - at, 1000), Math.ceilDiv(r.after - at, 1000),
-                    r.dbUs, r.done, r.pending == null ? null : r.pending.size()));
+                    r.dbUs, r.done, r.pending == null ? null : r.pending.size(), r.range == null ? null : r.orders.size()));
             if (r.after < at) {
                 if (r.done != null) floor = r.done;
                 else {
@@ -143,6 +188,76 @@ final class MixedCommitSnapshots {
                 }
             }
         }
-        return new Edge(second, clock.epochNanos(at) / 1000, received.size(), floor, ceiling, low, high, observed);
+        var original = new Edge(second, clock.epochNanos(at) / 1000, received.size(), floor, ceiling, low, high, observed);
+        if (!audited || !original.bounded() || reads.stream().noneMatch(r -> r.range != null)) return original;
+        return tighten(original, at, sent, reads);
+    }
+
+    // 只用于逐人审计通过的单活动本地发券。订单与 DONE 同事务写入，且不会倒退。
+    private static Edge tighten(Edge original, long at, List<Sample> sent, List<Read> reads) {
+        var users = new HashSet<Long>();
+        var completed = new HashSet<Long>();
+        var incomplete = new HashSet<Long>();
+        var observedOrders = new HashSet<Long>();
+        boolean consistent = true;
+        for (var s : sent) {
+            if (!s.valid() || s.sentNanos() == 0 || s.sentNanos() > s.receivedNanos() || !users.add(s.user()))
+                consistent = false;
+            if (s.sentNanos() >= at) incomplete.add(s.user());
+        }
+        long lastCount = 0, previousEnd = Long.MIN_VALUE;
+        for (var r : reads) {
+            if (r.before < at && r.after >= at) continue;
+            // 采样器串行执行，重叠或倒序的读不能用于证明订单状态单调。
+            if (r.after < r.before || r.before < previousEnd) consistent = false;
+            previousEnd = r.after;
+            if (r.done != null) {
+                if (r.done < lastCount || r.done < observedOrders.size() || r.done > sent.size()) consistent = false;
+                lastCount = r.done;
+                continue;
+            }
+            if (!users.containsAll(r.pending) || !users.containsAll(r.orders)) consistent = false;
+            observedOrders.addAll(r.orders);
+            if (!Collections.disjoint(observedOrders, r.pending)) consistent = false;
+            if (r.range != null) {
+                if (r.range.first > r.range.last || !r.orders.stream().allMatch(r.range::covers)) consistent = false;
+                for (long user : observedOrders) {
+                    if (r.range.covers(user) && !r.orders.contains(user)) consistent = false;
+                }
+            }
+            for (var s : sent) {
+                if (r.range == null || !r.range.covers(s.user())) continue;
+                boolean present = r.orders.contains(s.user()) || r.pending.contains(s.user());
+                if ((present && s.sentNanos() > r.after) || (!present && s.receivedNanos() < r.before))
+                    consistent = false;
+            }
+            if (r.after < at) {
+                completed.addAll(r.orders);
+                for (var s : sent) {
+                    if (s.receivedNanos() < r.before && !r.pending.contains(s.user())) completed.add(s.user());
+                }
+            } else {
+                incomplete.addAll(r.pending);
+                // 仅在实际查过的范围内才能用“未查到”证明尚未提交。
+                if (r.range != null) for (var s : sent) {
+                    if (r.range.covers(s.user()) && !r.orders.contains(s.user())) incomplete.add(s.user());
+                }
+            }
+        }
+        long beforeDone = Math.max(original.doneMin, completed.size());
+        long atMostDone = Math.min(original.doneMax, sent.size() - incomplete.size());
+        long low = 0, high = 0;
+        for (var s : sent) if (s.receivedNanos() < at) {
+            if (incomplete.contains(s.user())) low++;
+            if (!completed.contains(s.user())) high++;
+        }
+        low = Math.max(original.outstandingMin, low);
+        high = Math.min(original.outstandingMax, high);
+        consistent &= Collections.disjoint(completed, incomplete) && beforeDone <= atMostDone && low <= high;
+        var evidence = new OrderEvidence(completed.size(), incomplete.size(), original.doneMin, original.doneMax,
+                original.outstandingMin, original.outstandingMax, consistent);
+        return new Edge(original.second, original.clientEpochUs, original.received,
+                consistent ? beforeDone : null, consistent ? atMostDone : null,
+                consistent ? low : null, consistent ? high : null, original.reads, evidence);
     }
 }
