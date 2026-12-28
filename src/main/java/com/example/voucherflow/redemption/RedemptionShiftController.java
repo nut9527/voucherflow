@@ -25,7 +25,8 @@ public class RedemptionShiftController {
             @RequestParam Instant until,
             @RequestParam(defaultValue = "0") long afterId,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(shifts.clerkShift(storeId, from, until, new PageQuery(afterId, size)));
+        return ApiResponse.ok(
+                shifts.clerkShift(storeId, from, until, new PageQuery(afterId, size)));
     }
 
     @GetMapping("/api/admin/stores/{storeId}/redemptions")
@@ -35,6 +36,7 @@ public class RedemptionShiftController {
             @RequestParam Instant until,
             @RequestParam(defaultValue = "0") long afterId,
             @RequestParam(defaultValue = "20") int size) {
-        return ApiResponse.ok(shifts.adminShift(storeId, from, until, new PageQuery(afterId, size)));
+        return ApiResponse.ok(
+                shifts.adminShift(storeId, from, until, new PageQuery(afterId, size)));
     }
 }

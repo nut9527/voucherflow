@@ -23,10 +23,11 @@ final class HttpConnectionMetrics implements MeterBinder {
 
     @Override
     public void bindTo(MeterRegistry registry) {
-        sources.forEach(source -> {
-            if (source instanceof HikariDataSource pool) bind(pool, registry);
-            if (source instanceof RedemptionPool store) store.observeRedemptions(registry);
-        });
+        sources.forEach(
+                source -> {
+                    if (source instanceof HikariDataSource pool) bind(pool, registry);
+                    if (source instanceof RedemptionPool store) store.observeRedemptions(registry);
+                });
     }
 
     static void bind(HikariDataSource pool, MeterRegistry registry) {
@@ -43,9 +44,24 @@ final class HttpConnectionMetrics implements MeterBinder {
             delegate.recordConnectionAcquiredNanos(nanos);
         }
 
-        @Override public void recordConnectionCreatedMillis(long millis) { delegate.recordConnectionCreatedMillis(millis); }
-        @Override public void recordConnectionUsageMillis(long millis) { delegate.recordConnectionUsageMillis(millis); }
-        @Override public void recordConnectionTimeout() { delegate.recordConnectionTimeout(); }
-        @Override public void close() { delegate.close(); }
+        @Override
+        public void recordConnectionCreatedMillis(long millis) {
+            delegate.recordConnectionCreatedMillis(millis);
+        }
+
+        @Override
+        public void recordConnectionUsageMillis(long millis) {
+            delegate.recordConnectionUsageMillis(millis);
+        }
+
+        @Override
+        public void recordConnectionTimeout() {
+            delegate.recordConnectionTimeout();
+        }
+
+        @Override
+        public void close() {
+            delegate.close();
+        }
     }
 }

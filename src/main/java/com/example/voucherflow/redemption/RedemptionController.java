@@ -3,11 +3,11 @@ package com.example.voucherflow.redemption;
 import com.example.voucherflow.common.ApiResponse;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
-import java.util.concurrent.TimeUnit;
-import java.util.function.Supplier;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -39,7 +39,8 @@ public class RedemptionController {
         return timed(() -> service.redeemByCode(request.code()));
     }
 
-    private ApiResponse<VoucherDtos.RedemptionReceipt> timed(Supplier<VoucherDtos.RedemptionReceipt> redeem) {
+    private ApiResponse<VoucherDtos.RedemptionReceipt> timed(
+            Supplier<VoucherDtos.RedemptionReceipt> redeem) {
         long started = System.nanoTime();
         try {
             return ApiResponse.ok(redeem.get());

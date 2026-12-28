@@ -1,12 +1,5 @@
 package com.example.voucherflow.fulfillment;
 
-import java.util.Objects;
-
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
-
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.inventory.InventoryService;
@@ -16,6 +9,11 @@ import com.example.voucherflow.issuance.model.OrderRow;
 import com.example.voucherflow.notification.NotificationService;
 import com.example.voucherflow.redemption.mapper.VoucherMapper;
 import com.example.voucherflow.redemption.model.VoucherRow;
+import java.util.Objects;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /** 在同一事务中确认履约终态、库存流水、券和站内通知。 */
 @Service
@@ -95,7 +93,7 @@ public class FulfillmentFinalizer {
             case APPLY -> applyAccepted(order, receipt, commandId);
             case STALE_EXECUTOR -> recordVerdict(order, receipt, "STALE", "STALE_EXECUTOR");
             case IGNORED_OLD_VERSION ->
-                recordVerdict(order, receipt, "IGNORED", "IGNORED_OLD_VERSION");
+                    recordVerdict(order, receipt, "IGNORED", "IGNORED_OLD_VERSION");
             case CONFLICT -> recordVerdict(order, receipt, "CONFLICT", "CONFLICT");
             case REPLAY -> recordVerdict(order, receipt, "APPLIED", "REPLAY");
         };
@@ -139,9 +137,10 @@ public class FulfillmentFinalizer {
         }
         // 已完成订单只接受与本地终态一致的重放，避免再次确认或释放库存。
         if (order.terminal()) {
-            boolean matches = "FULFILLED".equals(order.status()) && "SUCCEEDED".equals(result.status())
-                    || "FAILED".equals(order.status())
-                            && "REJECTED".equals(result.status());
+            boolean matches =
+                    "FULFILLED".equals(order.status()) && "SUCCEEDED".equals(result.status())
+                            || "FAILED".equals(order.status())
+                                    && "REJECTED".equals(result.status());
             return matches ? Verdict.REPLAY : Verdict.CONFLICT;
         }
         return Verdict.APPLY;

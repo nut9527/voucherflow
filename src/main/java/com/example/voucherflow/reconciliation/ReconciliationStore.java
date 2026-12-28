@@ -118,7 +118,8 @@ public class ReconciliationStore {
     }
 
     // 先按可领取时间走索引，再筛选扫描者可处理的活动。相同时按任务号稳定排序。
-    static final String CLAIM_SQL = """
+    static final String CLAIM_SQL =
+            """
             SELECT r.* FROM reconciliation_runs r FORCE INDEX (ix_reconciliation_claimable)
             STRAIGHT_JOIN campaigns c ON c.id=r.campaign_id
             WHERE r.claimable_at<=UTC_TIMESTAMP(6) AND (c.fulfillment_mode='LOCAL' OR ?)
@@ -169,7 +170,8 @@ public class ReconciliationStore {
                 properties.getBatchSize());
     }
 
-    static final String LOCAL_ORDERS_SQL = """
+    static final String LOCAL_ORDERS_SQL =
+            """
             SELECT id,campaign_id,revision,status,fulfillment_mode,job_state,
                    manual_query_granted_total,expires_at,completed_at
             FROM fulfillment_orders WHERE id IN (:ids)
@@ -180,13 +182,14 @@ public class ReconciliationStore {
         if (page.isEmpty()) return Map.of();
         var ids = page.stream().map(Observation::id).toList();
         var orders = new HashMap<Long, Observation>();
-        new NamedParameterJdbcTemplate(jdbc).query(
-                LOCAL_ORDERS_SQL,
-                Map.of("ids", ids),
-                row -> {
-                    var order = observation(row, 0);
-                    orders.put(order.id(), order);
-                });
+        new NamedParameterJdbcTemplate(jdbc)
+                .query(
+                        LOCAL_ORDERS_SQL,
+                        Map.of("ids", ids),
+                        row -> {
+                            var order = observation(row, 0);
+                            orders.put(order.id(), order);
+                        });
         return orders;
     }
 
@@ -194,7 +197,9 @@ public class ReconciliationStore {
     boolean hasScanHeadroom() {
         if (!(jdbc.getDataSource() instanceof HikariDataSource pool)) return false;
         var usage = pool.getHikariPoolMXBean();
-        return usage != null && usage.getThreadsAwaitingConnection() == 0 && usage.getIdleConnections() >= 2;
+        return usage != null
+                && usage.getThreadsAwaitingConnection() == 0
+                && usage.getIdleConnections() >= 2;
     }
 
     public boolean renew(Lease lease) {
@@ -331,48 +336,59 @@ public class ReconciliationStore {
 
     // 查单前按页记录现有待办上界。没有待办的已完成订单不需要在提交批次时逐单加锁。
     Map<Long, Long> reviewBoundary(List<Observation> page) {
-        var ids = page.stream()
-                .filter(order -> order.terminal() && order.mode().equals("SUPPLIER"))
-                .map(Observation::id)
-                .toList();
+        var ids =
+                page.stream()
+                        .filter(order -> order.terminal() && order.mode().equals("SUPPLIER"))
+                        .map(Observation::id)
+                        .toList();
         if (ids.isEmpty()) return Map.of();
         var boundary = new HashMap<Long, Long>();
-        new NamedParameterJdbcTemplate(jdbc).query(
-                """
+        new NamedParameterJdbcTemplate(jdbc)
+                .query(
+                        """
                 SELECT order_id,MAX(id) FROM reconciliation_diffs
                 WHERE order_id IN (:ids) AND state IN ('OPEN','NEEDS_RECHECK')
                 GROUP BY order_id
                 """,
-                Map.of("ids", ids),
-                row -> {
-                    boundary.put(row.getLong(1), row.getLong(2));
-                });
+                        Map.of("ids", ids),
+                        row -> {
+                            boundary.put(row.getLong(1), row.getLong(2));
+                        });
         return boundary;
     }
 
     // 仅在扫描查单与账目均一致时补漏。与修复一样先锁订单，再读差异，防止旧扫描覆盖新观察。
     void reviewTerminal(long orderId, long revision, Long boundary) {
         if (boundary != null && lockOrder(orderId).revision() != revision) return;
-        var pending = jdbc.query(
-                """
+        var pending =
+                jdbc.query(
+                        """
                 SELECT id,diff_type,state,observed_revision,supplier_version,
                        evidence->>'$.supplierStatus' AS remote,evidence->>'$.voucherFingerprint' AS voucher
                 FROM reconciliation_diffs
                 WHERE order_id=? AND state IN ('OPEN','NEEDS_RECHECK','REVIEW_ONLY')
                 """,
-                (r, n) -> new PendingDifference(
-                        r.getLong("id"), r.getString("diff_type"), r.getString("state"),
-                        r.getLong("observed_revision"), r.getLong("supplier_version"),
-                        r.getString("remote"), r.getString("voucher")),
-                orderId);
+                        (r, n) ->
+                                new PendingDifference(
+                                        r.getLong("id"),
+                                        r.getString("diff_type"),
+                                        r.getString("state"),
+                                        r.getLong("observed_revision"),
+                                        r.getLong("supplier_version"),
+                                        r.getString("remote"),
+                                        r.getString("voucher")),
+                        orderId);
         if (pending.isEmpty()) return;
         for (var diff : pending) {
-            if ("REVIEW_ONLY".equals(diff.state()) || diff.revision() > revision
-                    || (boundary == null ? diff.revision() == revision : diff.id() > boundary)) return;
+            if ("REVIEW_ONLY".equals(diff.state())
+                    || diff.revision() > revision
+                    || (boundary == null ? diff.revision() == revision : diff.id() > boundary))
+                return;
         }
         // 只读当前订单的证据链，不在终态事务内另借连接或全表扫描活动。
-        var facts = jdbc.query(
-                """
+        var facts =
+                jdbc.query(
+                        """
                 SELECT r.id,r.status,r.result_version,r.voucher_ref
                 FROM fulfillment_orders o
                 JOIN campaigns c ON c.id=o.campaign_id
@@ -396,10 +412,17 @@ public class ReconciliationStore {
                         AND CAST(v.supplier_voucher_ref AS BINARY)=CAST(r.voucher_ref AS BINARY))
                     OR (o.status='FAILED' AND r.status='REJECTED' AND l.entry_type='RELEASE' AND v.id IS NULL))
                 """,
-                (r, n) -> new TerminalFacts(r.getLong("id"), r.getString("status"),
-                        r.getLong("result_version"), SupplierProtocol.fingerprint(r.getString("voucher_ref"))),
-                orderId, revision);
-        boolean matched = facts.size() == 1 && pending.stream().allMatch(diff -> diff.matches(facts.getFirst()));
+                        (r, n) ->
+                                new TerminalFacts(
+                                        r.getLong("id"),
+                                        r.getString("status"),
+                                        r.getLong("result_version"),
+                                        SupplierProtocol.fingerprint(r.getString("voucher_ref"))),
+                        orderId,
+                        revision);
+        boolean matched =
+                facts.size() == 1
+                        && pending.stream().allMatch(diff -> diff.matches(facts.getFirst()));
         // 保留原观察字段和每条命令的固定回执。证据不符时只升级人工复核，不重做库存操作。
         jdbc.update(
                 """
@@ -410,15 +433,25 @@ public class ReconciliationStore {
                   AND diff_type IN ('AWAITING_CONFIRMATION','REMOTE_SUCCESS_LOCAL_OPEN','REMOTE_REJECT_LOCAL_RESERVED')
                   AND observed_revision<=? AND id<=?
                 """,
-                matched ? "RESOLVED" : "REVIEW_ONLY", matched, revision,
-                facts.isEmpty() ? null : facts.getFirst().receiptId(), orderId, revision,
+                matched ? "RESOLVED" : "REVIEW_ONLY",
+                matched,
+                revision,
+                facts.isEmpty() ? null : facts.getFirst().receiptId(),
+                orderId,
+                revision,
                 boundary == null ? Long.MAX_VALUE : boundary);
     }
 
     private record TerminalFacts(long receiptId, String status, long version, String voucher) {}
 
     private record PendingDifference(
-            long id, String type, String state, long revision, long supplierVersion, String remote, String voucher) {
+            long id,
+            String type,
+            String state,
+            long revision,
+            long supplierVersion,
+            String remote,
+            String voucher) {
         boolean matches(TerminalFacts facts) {
             if (supplierVersion > facts.version() || "CONFLICT".equals(remote)) return false;
             if ("REMOTE_REJECT_LOCAL_RESERVED".equals(type) || "REJECTED".equals(remote))
@@ -469,18 +502,27 @@ public class ReconciliationStore {
     boolean matchesStatement(DiffDetail diff, long revision, ReceiptEvidence fresh) {
         var evidence = json.readTree(diff.evidence());
         if (!evidence.has("batchId")) return true;
-        boolean matches = fresh != null && revision == diff.observedRevision()
-                && Long.valueOf(diff.supplierVersion()).equals(fresh.resultVersion())
-                && fresh.status().equals(evidence.path("supplierStatus").asString())
-                && (fresh.voucherRef() == null || SupplierProtocol.fingerprint(fresh.voucherRef())
-                        .equals(evidence.path("voucherFingerprint").asString()));
+        boolean matches =
+                fresh != null
+                        && revision == diff.observedRevision()
+                        && Long.valueOf(diff.supplierVersion()).equals(fresh.resultVersion())
+                        && fresh.status().equals(evidence.path("supplierStatus").asString())
+                        && (fresh.voucherRef() == null
+                                || SupplierProtocol.fingerprint(fresh.voucherRef())
+                                        .equals(evidence.path("voucherFingerprint").asString()));
         if (!matches) return false;
         // 回调可能已经存证但尚未应用。执行时订单行已加锁，外键约束会阻止新回执越过该锁。
-        return !jdbc.queryForObject("""
+        return !jdbc.queryForObject(
+                """
                 SELECT EXISTS(SELECT 1 FROM supplier_receipts WHERE order_id=?
                     AND (apply_state='CONFLICT' OR (apply_state IN ('PENDING','HELD_FOR_COMMAND') AND status IN ('SUCCEEDED','REJECTED')
                         AND (status<>? OR result_version<>? OR NOT (BINARY voucher_ref <=> BINARY ?)))))
-                """, Boolean.class, Long.parseLong(diff.orderId()), fresh.status(), fresh.resultVersion(), fresh.voucherRef());
+                """,
+                Boolean.class,
+                Long.parseLong(diff.orderId()),
+                fresh.status(),
+                fresh.resultVersion(),
+                fresh.voucherRef());
     }
 
     public Optional<Command> command(String id) {

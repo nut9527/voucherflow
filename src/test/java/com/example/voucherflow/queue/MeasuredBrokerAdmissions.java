@@ -41,11 +41,13 @@ public final class MeasuredBrokerAdmissions extends BrokerClaimAdmissions {
     private final LongAdder nanos = new LongAdder();
     private volatile boolean enabled = true;
 
-    public MeasuredBrokerAdmissions(JdbcTemplate jdbc, ClaimQueueProperties config, MeterRegistry metrics) {
+    public MeasuredBrokerAdmissions(
+            JdbcTemplate jdbc, ClaimQueueProperties config, MeterRegistry metrics) {
         this(new Probe(jdbc), config, metrics);
     }
 
-    private MeasuredBrokerAdmissions(Probe probe, ClaimQueueProperties config, MeterRegistry metrics) {
+    private MeasuredBrokerAdmissions(
+            Probe probe, ClaimQueueProperties config, MeterRegistry metrics) {
         super(new JdbcTemplate(probe), config, metrics);
         this.probe = probe;
     }
@@ -69,7 +71,8 @@ public final class MeasuredBrokerAdmissions extends BrokerClaimAdmissions {
         long start = System.nanoTime();
         try {
             var action = super.begin(command, token);
-            if (action == Action.SEND && TransactionSynchronizationManager.hasResource(probe)) boundAtSend.increment();
+            if (action == Action.SEND && TransactionSynchronizationManager.hasResource(probe))
+                boundAtSend.increment();
             return action;
         } finally {
             nanos.add(System.nanoTime() - start);
@@ -106,8 +109,22 @@ public final class MeasuredBrokerAdmissions extends BrokerClaimAdmissions {
     }
 
     public Map<String, Long> snapshot() {
-        return Map.of("begin", attempts.sum(), "confirm", confirmations.sum(),
-                "confirmedLookups", lookups.sum(), "lookupBatches", batches.sum(), "totalWriteUs", nanos.sum() / 1000,
-                "acquisitions", probe.count.sum(), "acquireUs", probe.nanos.sum() / 1000, "boundAtSend", boundAtSend.sum());
+        return Map.of(
+                "begin",
+                attempts.sum(),
+                "confirm",
+                confirmations.sum(),
+                "confirmedLookups",
+                lookups.sum(),
+                "lookupBatches",
+                batches.sum(),
+                "totalWriteUs",
+                nanos.sum() / 1000,
+                "acquisitions",
+                probe.count.sum(),
+                "acquireUs",
+                probe.nanos.sum() / 1000,
+                "boundAtSend",
+                boundAtSend.sum());
     }
 }

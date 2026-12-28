@@ -25,12 +25,20 @@ public final class BoundedSingleFlight<K, V> {
         this(maxKeys, dbConcurrency, timeout, coalescing, Duration.ZERO);
     }
 
-    public BoundedSingleFlight(int maxKeys, int dbConcurrency, Duration timeout, boolean coalescing,
+    public BoundedSingleFlight(
+            int maxKeys,
+            int dbConcurrency,
+            Duration timeout,
+            boolean coalescing,
             Duration permitWait) {
         this(maxKeys, new Semaphore(dbConcurrency), timeout, coalescing, permitWait);
     }
 
-    public BoundedSingleFlight(int maxKeys, Semaphore database, Duration timeout, boolean coalescing,
+    public BoundedSingleFlight(
+            int maxKeys,
+            Semaphore database,
+            Duration timeout,
+            boolean coalescing,
             Duration permitWait) {
         this.keys = new Semaphore(maxKeys);
         this.database = database;

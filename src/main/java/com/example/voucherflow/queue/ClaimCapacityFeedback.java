@@ -1,10 +1,9 @@
 package com.example.voucherflow.queue;
 
-import java.util.List;
-
 import com.example.voucherflow.campaign.model.ClaimDispatch;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -21,8 +20,8 @@ import org.springframework.stereotype.Component;
 public class ClaimCapacityFeedback {
     static final String SAMPLES = "vf:{claim-queue}:feedback:samples";
     static final String RATE = "vf:{claim-queue}:feedback:rate";
-    private static final RedisScript<List> SAMPLE = RedisScript.of(
-            new ClassPathResource("redis/claim-feedback.lua"), List.class);
+    private static final RedisScript<List> SAMPLE =
+            RedisScript.of(new ClassPathResource("redis/claim-feedback.lua"), List.class);
     private final StringRedisTemplate redis;
     private final ClaimFeedbackProperties feedback;
     private final ClaimQueueProperties queue;
@@ -38,14 +37,21 @@ public class ClaimCapacityFeedback {
     private volatile double oldestMillis = Double.NaN;
     private volatile double slowFraction = Double.NaN;
 
-    public ClaimCapacityFeedback(StringRedisTemplate redis, ClaimFeedbackProperties feedback,
-            ClaimQueueProperties queue, MeterRegistry metrics) {
+    public ClaimCapacityFeedback(
+            StringRedisTemplate redis,
+            ClaimFeedbackProperties feedback,
+            ClaimQueueProperties queue,
+            MeterRegistry metrics) {
         this(redis, feedback, queue, metrics, "app");
     }
 
     @Autowired
-    ClaimCapacityFeedback(StringRedisTemplate redis, ClaimFeedbackProperties feedback,
-            ClaimQueueProperties queue, MeterRegistry metrics, @Value("${voucherflow.runtime.role:app}") String role) {
+    ClaimCapacityFeedback(
+            StringRedisTemplate redis,
+            ClaimFeedbackProperties feedback,
+            ClaimQueueProperties queue,
+            MeterRegistry metrics,
+            @Value("${voucherflow.runtime.role:app}") String role) {
         this.redis = redis;
         this.feedback = feedback;
         this.queue = queue;
@@ -67,13 +73,16 @@ public class ClaimCapacityFeedback {
         long currentSlow = (long) slowRedemptions.count();
         long currentRedemptions = (long) redemptions.count();
         try {
-            List<?> result = redis.execute(SAMPLE,
-                    List.of(SAMPLES, RATE, ClaimQueueBudget.ACCEPTED),
-                    Long.toString(currentCommits - previousCommits),
-                    Long.toString(currentRedemptions - previousRedemptions),
-                    Long.toString(currentSlow - previousSlow),
-                    Integer.toString(feedback.maxRate()), Integer.toString(queue.serviceRate()),
-                    Long.toString(queue.queueBudget().toMillis()));
+            List<?> result =
+                    redis.execute(
+                            SAMPLE,
+                            List.of(SAMPLES, RATE, ClaimQueueBudget.ACCEPTED),
+                            Long.toString(currentCommits - previousCommits),
+                            Long.toString(currentRedemptions - previousRedemptions),
+                            Long.toString(currentSlow - previousSlow),
+                            Integer.toString(feedback.maxRate()),
+                            Integer.toString(queue.serviceRate()),
+                            Long.toString(queue.queueBudget().toMillis()));
             recommendation = ((Number) result.get(0)).doubleValue();
             commitRate = ((Number) result.get(1)).doubleValue() / 3;
             oldestMillis = ((Number) result.get(2)).doubleValue();

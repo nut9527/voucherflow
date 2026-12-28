@@ -17,5 +17,5 @@ trim_trailing_whitespace = false
 [*.{cmd,ps1}]
 end_of_line = crlf
 
-[scripts/{app,compose-context,project-runtime,setup-local,mq-bootstrap}.ps1]
+[scripts/{app,lib/project-runtime,ops/setup-local,ops/mq-bootstrap}.ps1]
 charset = utf-8-bom

@@ -13,6 +13,12 @@ record ClaimResultView(
         String reason,
         @JsonInclude(JsonInclude.Include.NON_NULL) VoucherDtos.Detail voucher) {
     ClaimResultView(Result result, VoucherDtos.Detail voucher) {
-        this(result.claimId(), result.status(), result.orderId(), result.voucherId(), result.reason(), voucher);
+        this(
+                result.claimId(),
+                result.status(),
+                result.orderId(),
+                result.voucherId(),
+                result.reason(),
+                voucher);
     }
 }

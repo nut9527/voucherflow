@@ -20,13 +20,24 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class RedemptionShiftQuery {
     public record Receipt(
-            String id, String voucherId, String operatorId, Instant createdAt, String storeId, String campaignId) {}
+            String id,
+            String voucherId,
+            String operatorId,
+            Instant createdAt,
+            String storeId,
+            String campaignId) {}
 
     public record Shift(
-            String storeId, Instant from, Instant until, long total, List<Receipt> items, String nextCursor) {}
+            String storeId,
+            Instant from,
+            Instant until,
+            long total,
+            List<Receipt> items,
+            String nextCursor) {}
 
     // 门店关联异常的记录交由管理员统计诊断，不能向错误门店泄露另一门店的业务明细。
-    private static final String WINDOW = """
+    private static final String WINDOW =
+            """
             FROM redemption_records r
             JOIN user_vouchers v ON v.id=r.voucher_id AND v.store_id=r.store_id
             JOIN campaigns c ON c.id=v.campaign_id AND c.store_id=r.store_id
@@ -54,8 +65,11 @@ public class RedemptionShiftQuery {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Shift adminShift(long storeId, Instant from, Instant until, PageQuery page) {
         user.requireAdminId();
-        if (!Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM stores WHERE id=?)", Boolean.class, storeId))) {
+        if (!Boolean.TRUE.equals(
+                jdbc.queryForObject(
+                        "SELECT EXISTS(SELECT 1 FROM stores WHERE id=?)",
+                        Boolean.class,
+                        storeId))) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         return read(storeId, from, until, page);
@@ -69,21 +83,32 @@ public class RedemptionShiftQuery {
         }
         var start = boundary(from);
         var end = boundary(until);
-        long total = jdbc.queryForObject("SELECT COUNT(*) " + WINDOW, Long.class, storeId, start, end);
-        var rows = jdbc.query(
-                """
+        long total =
+                jdbc.queryForObject("SELECT COUNT(*) " + WINDOW, Long.class, storeId, start, end);
+        var rows =
+                jdbc.query(
+                        """
                 SELECT r.id,r.voucher_id,r.operator_id,r.created_at,r.store_id,v.campaign_id
-                """ + WINDOW + " AND r.id>? ORDER BY r.id LIMIT ?",
-                (r, n) -> new Receipt(
-                        r.getString("id"),
-                        r.getString("voucher_id"),
-                        r.getString("operator_id"),
-                        r.getObject("created_at", LocalDateTime.class).toInstant(ZoneOffset.UTC),
-                        r.getString("store_id"),
-                        r.getString("campaign_id")),
-                storeId, start, end, page.afterId(), page.size() + 1);
+                """
+                                + WINDOW
+                                + " AND r.id>? ORDER BY r.id LIMIT ?",
+                        (r, n) ->
+                                new Receipt(
+                                        r.getString("id"),
+                                        r.getString("voucher_id"),
+                                        r.getString("operator_id"),
+                                        r.getObject("created_at", LocalDateTime.class)
+                                                .toInstant(ZoneOffset.UTC),
+                                        r.getString("store_id"),
+                                        r.getString("campaign_id")),
+                        storeId,
+                        start,
+                        end,
+                        page.afterId(),
+                        page.size() + 1);
         var result = PageResult.of(rows, page.size(), Receipt::id);
-        return new Shift(Long.toString(storeId), from, until, total, result.items(), result.nextCursor());
+        return new Shift(
+                Long.toString(storeId), from, until, total, result.items(), result.nextCursor());
     }
 
     // DATETIME(3) 只存毫秒。左闭右开区间的两端都向上取整，避免驱动将亚毫秒截断。

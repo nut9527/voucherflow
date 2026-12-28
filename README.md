@@ -32,9 +32,9 @@ VoucherFlow 处理门店优惠券从发放到核销的全过程。顾客可以�
 
 ```powershell
 .\start.cmd -Faults
-.\scripts\demo-flow.ps1       # 两店三名店员。异店拒绝，同店并发核销只生成一张回执
-.\scripts\demo-queued.ps1     # 限量活动排队领取，凭受理回执查券并核对库存
-.\scripts\demo-supplier.ps1   # 供应商已受理但响应丢失，通过查单确认发券
+.\scripts\demo.ps1 -Scenario Flow       # 两店三名店员。异店拒绝，同店并发核销只生成一张回执
+.\scripts\demo.ps1 -Scenario Queued     # 限量活动排队领取，凭受理回执查券并核对库存
+.\scripts\demo.ps1 -Scenario Supplier   # 供应商已受理但响应丢失，通过查单确认发券
 ```
 
 管理员 `admin-demo` 和顾客 `user-demo` 的密码由启动脚本写入本地 `.env`。演示脚本通过管理 API 创建门店和独立店员账号。
@@ -134,8 +134,16 @@ VoucherFlow/
 ├── src/test/                  # 单元、集成、架构与恢复测试
 ├── supplier-simulator/        # 独立供应商服务与协议测试
 ├── scripts/                   # 启动、演示、验证、诊断与备份
+│   ├── lib/                   # 项目路径、环境、Compose 与 API 会话
+│   ├── ops/                   # 本地初始化、诊断与消息运维
+│   ├── recovery/              # 备份、恢复与异地归档
+│   ├── checks/                # 专项验证
+│   ├── bench/                 # 压测执行、判定与报告分析
+│   └── p0/、p1/               # 发压端与网关对照工具
 ├── perf/                      # 领取压测、故障实验与逐轮数据
+│   └── scenarios/             # k6 领取、详情采样与供应商端到端压测
 ├── deploy/                    # 容器与 RocketMQ 配置
+│   └── bench/                 # 专用压测 Compose 覆盖文件
 ├── docs/                      # API、运行手册与供应商协议
 ├── compose.yaml               # 本地依赖编排
 ├── Dockerfile                 # 主应用镜像
@@ -178,9 +186,9 @@ VoucherFlow/
 .\scripts\measure-deployment.ps1       # 600/s 双窗口各三轮，压测端分流
 .\scripts\measure-deployment.ps1 -Window Legacy  # 回退配置下的 Broker 和 SQL 领券验证
 .\scripts\format.ps1 -Check           # 格式检查；不加 -Check 则格式化
-.\scripts\demo-flow.ps1               # 本地领取、核销、库存对账
-.\scripts\demo-queued.ps1             # 排队受理、凭据查询、券包与库存核对
-.\scripts\demo-supplier.ps1           # 供应商故障恢复；启动时需 -Faults
+.\scripts\demo.ps1 -Scenario Flow       # 本地领取、核销、库存对账
+.\scripts\demo.ps1 -Scenario Queued     # 排队受理、凭据查询、券包与库存核对
+.\scripts\demo.ps1 -Scenario Supplier   # 供应商故障恢复；启动时需 -Faults
 ```
 
 库存并发用例覆盖多人争抢末张券、重复领取和同店并发核销。[并发验收](src/test/java/com/example/voucherflow/LocalFlowIT.java)
@@ -200,20 +208,24 @@ VoucherFlow/
 
 ### 单活动与其他独立实验
 
-**单活动每秒 600 人仍未通过整体验收。** 12 月 15 日的双入口[双窗口测试](perf/queued-claim.md#默认部署的双窗口验收与回退检查)首组 0/6 通过，同版本复测 2/6 通过。复测中 126,000 人全部两秒内取到券，门店成功 29,754 / 29,760 笔，持续段提交量和积压仍未满足全部条件。统一入口还需单独完成六轮验收。
+**单活动每秒 600 人仍未通过整体验收。** 12 月 15 日的双入口[双窗口测试](perf/queued-claim.md#默认部署的双窗口验收与回退检查)首组 0/6 通过，同版本复测 2/6 通过。复测中 126,000 人全部两秒内取到券，门店成功 29,754 / 29,760 笔，持续段提交量和积压仍未满足全部条件。
+
+**2026-12-28 统一入口六轮验收已完成，整体未通过。** 每秒 600 人，10 秒突发通过 3/3，60 秒持续通过 0/3，合计 3/6。126,000 人次全部在两秒内见券，29,760 笔门店业务全部成功。三轮持续负载均未同时满足中段提交量与积压要求。[逐轮结果与复跑命令](perf/queued-claim.md#多实例唤醒与批次复测)
 
 | 场景 | 本机压测条件 | 结果 |
 | --- | --- | --- |
-| [直接领取](perf/local-claim.md) | 每秒 70 次，40 秒 × 3 轮 | 共发出 8,400 张券，三轮响应 P95 的中位数为 42 ms |
+| [直接领取](perf/README.md#本地门店抢券压测) | 每秒 70 次，40 秒 × 3 轮 | 共发出 8,400 张券，三轮响应 P95 的中位数为 42 ms |
 | [门店混合负载](perf/queued-claim.md#store-concurrency) | 两次独立启动，每次叠加 2,000 笔抢券 | 两轮均全部出券，核销 P95 分别为 58 ms 和 49 ms |
 | [SQL 待办早期诊断](perf/queued-claim.md#持久受理回执的-600s-分段对照) | 每秒 600 次抢券，持续 60 秒，单轮 | 36,000 人均在 2 秒内取到券，中段吞吐量和积压仍未达标 |
-| [供应商出券](perf/supplier-load.md) | 正常、暂停 Broker、暂停 Worker 各测 18 秒 | 每轮均发出 36 张券，与供应商凭证逐笔一致 |
+| [供应商出券](perf/README.md#供应商端到端领取压测) | 正常、暂停 Broker、暂停 Worker 各测 18 秒 | 每轮均发出 36 张券，与供应商凭证逐笔一致 |
 
 ## 文档
 
 - [API 参考](docs/api.md)：认证、接口、状态与错误码。
 - [供应商协议](docs/supplier-contract.md)：幂等请求、查单、签名回调与故障控制。
 - [运行手册](docs/operations.md)：环境配置、监控、备份恢复、死信重放与性能采样。
+- [压测指南](perf/README.md)：本地直领、供应商履约和混合压测入口。
+- [热门抢券与门店混合压测](perf/queued-claim.md)：统一入口验收、历史对照和复跑命令。
 
 ## 开源协议
 

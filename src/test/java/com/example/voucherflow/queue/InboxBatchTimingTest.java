@@ -80,7 +80,8 @@ class InboxBatchTimingTest {
         when(handle.unwrap(JdbcConnection.class)).thenReturn(mysql);
         when(mysql.getId()).thenReturn(12345L);
         var timing = InboxBatchTiming.start();
-        try (timing; var connection = InboxTimingProbe.observe(handle)) {
+        try (timing;
+                var connection = InboxTimingProbe.observe(handle)) {
             connection.setAutoCommit(false);
             timing.began();
             timing.beforeCommit();
@@ -97,16 +98,20 @@ class InboxBatchTimingTest {
         var message = records.list.getFirst().getFormattedMessage();
         var fields = message.substring(message.indexOf("VF_INBOX_BATCH ")).split(" ");
         assertThat(fields).hasSize(31).containsSequence(CLAIM, "take", "123", "4");
-        assertThat(fields).containsSequence("42", "trace", Thread.currentThread().getName(), "12345", "-1");
+        assertThat(fields)
+                .containsSequence("42", "trace", Thread.currentThread().getName(), "12345", "-1");
         long commit = Long.parseLong(fields[14]);
         long restore = Long.parseLong(fields[15]);
         long close = Long.parseLong(fields[16]);
         assertThat(Math.min(commit, Math.min(restore, close))).isNotNegative();
         assertThat(Long.parseLong(fields[12])).isGreaterThanOrEqualTo(commit + restore + close);
         assertThat(Long.parseLong(fields[23])).isGreaterThanOrEqualTo(Long.parseLong(fields[22]));
-        assertThat(Long.parseLong(fields[24])).isGreaterThanOrEqualTo(Long.parseLong(fields[23]) + commit);
-        assertThat(Long.parseLong(fields[25])).isGreaterThanOrEqualTo(Long.parseLong(fields[24]) + restore);
-        assertThat(Long.parseLong(fields[13])).isGreaterThanOrEqualTo(Long.parseLong(fields[25]) + close);
+        assertThat(Long.parseLong(fields[24]))
+                .isGreaterThanOrEqualTo(Long.parseLong(fields[23]) + commit);
+        assertThat(Long.parseLong(fields[25]))
+                .isGreaterThanOrEqualTo(Long.parseLong(fields[24]) + restore);
+        assertThat(Long.parseLong(fields[13]))
+                .isGreaterThanOrEqualTo(Long.parseLong(fields[25]) + close);
     }
 
     @Test
@@ -117,26 +122,33 @@ class InboxBatchTimingTest {
         log.setLevel(Level.INFO);
         InboxBatchTiming.timeout(id, true);
         assertThat(records.list).hasSize(2);
-        assertThat(records.list.getFirst().getFormattedMessage()).matches("VF_INBOX_TIMEOUT \\d+ " + CLAIM + " true");
-        assertThat(records.list.getLast().getFormattedMessage()).matches("VF_INBOX_TIMEOUT \\d+ " + CLAIM + " false");
+        assertThat(records.list.getFirst().getFormattedMessage())
+                .matches("VF_INBOX_TIMEOUT \\d+ " + CLAIM + " true");
+        assertThat(records.list.getLast().getFormattedMessage())
+                .matches("VF_INBOX_TIMEOUT \\d+ " + CLAIM + " false");
     }
 
     @Test
     void propagatesOriginalSqlFailureAndIsolatesTheNextAttempt() throws SQLException {
         var failure = new SQLException("commit failed", "40001", 1213);
         var handle = mock(Connection.class);
-        when(handle.unwrap(JdbcConnection.class)).thenThrow(new SQLException("no driver connection"));
+        when(handle.unwrap(JdbcConnection.class))
+                .thenThrow(new SQLException("no driver connection"));
         doThrow(failure).when(handle).commit();
-        assertThatThrownBy(() -> {
-            try (var first = InboxBatchTiming.start(); var connection = InboxTimingProbe.observe(handle)) {
-                first.beforeCommit();
-                connection.commit();
-            }
-        }).isSameAs(failure);
+        assertThatThrownBy(
+                        () -> {
+                            try (var first = InboxBatchTiming.start();
+                                    var connection = InboxTimingProbe.observe(handle)) {
+                                first.beforeCommit();
+                                connection.commit();
+                            }
+                        })
+                .isSameAs(failure);
         verify(handle).close();
         assertThat(InboxBatchTiming.current()).isNull();
         var retry = InboxBatchTiming.start();
-        try (retry; var connection = InboxTimingProbe.observe(mock(Connection.class))) {
+        try (retry;
+                var connection = InboxTimingProbe.observe(mock(Connection.class))) {
             connection.setAutoCommit(false);
             connection.rollback();
         }

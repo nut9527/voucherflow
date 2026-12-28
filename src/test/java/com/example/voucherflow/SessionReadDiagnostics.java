@@ -17,13 +17,15 @@ import java.util.regex.Pattern;
 
 /** Log joins are scoped to the benchmark process. No request identifiers enter the report. */
 final class SessionReadDiagnostics {
-    private static final Pattern LINE = Pattern.compile(
-            "(?<!\\S)VF_SESSION_READ ([1-9]\\d{0,8}) (.*)$");
-    private static final Pattern LOOKUP = Pattern.compile(
-            "(\\d+) (\\d+) (NONE|HIT|MISS|TIMEOUT|CONNECTION|INVALIDATED|DATA_ACCESS|OTHER) (.+)");
-    private static final Pattern OPERATION = Pattern.compile(
-            "(READ|RECEIPT_READ|EXISTS|HASH_WRITE|EXPIRE|SCRIPT):(MATCHED|NO_START|MULTIPLE|NO_COMPLETION|UNORDERED|FAILED)"
-                    + ":(\\d+):(\\d+):(\\d+):(\\d+)");
+    private static final Pattern LINE =
+            Pattern.compile("(?<!\\S)VF_SESSION_READ ([1-9]\\d{0,8}) (.*)$");
+    private static final Pattern LOOKUP =
+            Pattern.compile(
+                    "(\\d+) (\\d+) (NONE|HIT|MISS|TIMEOUT|CONNECTION|INVALIDATED|DATA_ACCESS|OTHER) (.+)");
+    private static final Pattern OPERATION =
+            Pattern.compile(
+                    "(READ|RECEIPT_READ|EXISTS|HASH_WRITE|EXPIRE|SCRIPT):(MATCHED|NO_START|MULTIPLE|NO_COMPLETION|UNORDERED|FAILED)"
+                            + ":(\\d+):(\\d+):(\\d+):(\\d+)");
 
     private final AtomicInteger next = new AtomicInteger();
     private final Map<Integer, Attempt> warmup = new ConcurrentHashMap<>();
@@ -43,26 +45,52 @@ final class SessionReadDiagnostics {
         long sent = sample.startedMs();
         if (start != 0 && (sent < start || sent >= start + 10_000)) return;
         // Never retain the response envelope, claim ticket, or arbitrary server error text.
-        String result = switch (sample.code()) {
-            case "403_FORBIDDEN", "403_CSRF_INVALID", "503_RATE_LIMIT_UNAVAILABLE", "429_RATE_LIMITED" -> sample.code();
-            default -> sample.valid() ? "VALID_202" : sample.status() == 0 ? "TRANSPORT" : "HTTP_" + sample.status();
-        };
+        String result =
+                switch (sample.code()) {
+                    case "403_FORBIDDEN",
+                                    "403_CSRF_INVALID",
+                                    "503_RATE_LIMIT_UNAVAILABLE",
+                                    "429_RATE_LIMITED" ->
+                            sample.code();
+                    default ->
+                            sample.valid()
+                                    ? "VALID_202"
+                                    : sample.status() == 0
+                                            ? "TRANSPORT"
+                                            : "HTTP_" + sample.status();
+                };
         (start == 0 ? warmup : opening).put(sequence, new Attempt(sent, result));
     }
 
     private record Attempt(long sentMs, String result) {}
-    private record Call(String name, String pairing, long total, long before, long command, long after) {}
+
+    private record Call(
+            String name, String pairing, long total, long before, long command, long after) {}
+
     private record Trace(int calls, long nanos, String outcome, List<Call> operations) {
         static final Trace MISSING = new Trace(0, 0, "NO_TRACE", List.of());
         static final Trace MALFORMED = new Trace(0, 0, "MALFORMED", List.of());
         static final Trace DUPLICATE = new Trace(0, 0, "DUPLICATE", List.of());
     }
 
-    record Operation(Map<String, Integer> pairing, Timings total, Timings pairedTotal, Timings beforeCommand,
-            Timings commandToCallback, Timings callbackToReturn, Map<String, Integer> longestPart) {}
-    record Summary(int sent, int calls, Map<String, Integer> lookupAndClient, Timings findById,
+    record Operation(
+            Map<String, Integer> pairing,
+            Timings total,
+            Timings pairedTotal,
+            Timings beforeCommand,
+            Timings commandToCallback,
+            Timings callbackToReturn,
+            Map<String, Integer> longestPart) {}
+
+    record Summary(
+            int sent,
+            int calls,
+            Map<String, Integer> lookupAndClient,
+            Timings findById,
             Map<String, Operation> operations) {}
+
     record Window(Summary all, Map<Long, Summary> bySendSecond) {}
+
     record Report(Window warmup, Window opening) {}
 
     Report report(Path log) throws IOException {
@@ -91,7 +119,8 @@ final class SessionReadDiagnostics {
         try {
             int count = Integer.parseInt(lookup.group(1));
             long readNs = Long.parseLong(lookup.group(2));
-            if ((count == 0) != "NONE".equals(lookup.group(3)) || (count == 0 && readNs != 0)) return Trace.MALFORMED;
+            if ((count == 0) != "NONE".equals(lookup.group(3)) || (count == 0 && readNs != 0))
+                return Trace.MALFORMED;
             var calls = new ArrayList<Call>();
             if (!"-".equals(lookup.group(4))) {
                 for (String token : lookup.group(4).split(" ")) {
@@ -110,15 +139,17 @@ final class SessionReadDiagnostics {
         }
     }
 
-    private static Window window(Map<Integer, Attempt> clients, Map<Integer, Trace> traces, long origin) {
+    private static Window window(
+            Map<Integer, Attempt> clients, Map<Integer, Trace> traces, long origin) {
         var all = new Group();
         var seconds = new TreeMap<Long, Group>();
-        clients.forEach((id, attempt) -> {
-            var trace = traces.getOrDefault(id, Trace.MISSING);
-            all.add(attempt, trace);
-            long second = Math.floorDiv(attempt.sentMs - origin, 1000);
-            seconds.computeIfAbsent(second, ignored -> new Group()).add(attempt, trace);
-        });
+        clients.forEach(
+                (id, attempt) -> {
+                    var trace = traces.getOrDefault(id, Trace.MISSING);
+                    all.add(attempt, trace);
+                    long second = Math.floorDiv(attempt.sentMs - origin, 1000);
+                    seconds.computeIfAbsent(second, ignored -> new Group()).add(attempt, trace);
+                });
         var buckets = new TreeMap<Long, Summary>();
         seconds.forEach((second, group) -> buckets.put(second, group.summary()));
         return new Window(all.summary(), buckets);
@@ -135,7 +166,8 @@ final class SessionReadDiagnostics {
             calls += trace.calls;
             outcomes.merge(trace.outcome + "/" + attempt.result, 1, Integer::sum);
             if (trace.calls > 0) reads.add(trace.nanos);
-            for (var call : trace.operations) commands.computeIfAbsent(call.name, ignored -> new Operations()).add(call);
+            for (var call : trace.operations)
+                commands.computeIfAbsent(call.name, ignored -> new Operations()).add(call);
         }
 
         Summary summary() {
@@ -147,8 +179,11 @@ final class SessionReadDiagnostics {
 
     private static final class Operations {
         private final Map<String, Integer> pairing = new TreeMap<>(), longest = new TreeMap<>();
-        private final List<Long> total = new ArrayList<>(), paired = new ArrayList<>(),
-                before = new ArrayList<>(), command = new ArrayList<>(), after = new ArrayList<>();
+        private final List<Long> total = new ArrayList<>(),
+                paired = new ArrayList<>(),
+                before = new ArrayList<>(),
+                command = new ArrayList<>(),
+                after = new ArrayList<>();
 
         void add(Call call) {
             pairing.merge(call.pairing, 1, Integer::sum);
@@ -158,14 +193,22 @@ final class SessionReadDiagnostics {
             before.add(call.before);
             command.add(call.command);
             after.add(call.after);
-            String part = call.before >= Math.max(call.command, call.after) ? "beforeCommand"
-                    : call.command >= call.after ? "commandToCallback" : "callbackToReturn";
+            String part =
+                    call.before >= Math.max(call.command, call.after)
+                            ? "beforeCommand"
+                            : call.command >= call.after ? "commandToCallback" : "callbackToReturn";
             longest.merge(part, 1, Integer::sum);
         }
 
         Operation summary() {
-            return new Operation(pairing, Timings.of(total), Timings.of(paired), Timings.of(before),
-                    Timings.of(command), Timings.of(after), longest);
+            return new Operation(
+                    pairing,
+                    Timings.of(total),
+                    Timings.of(paired),
+                    Timings.of(before),
+                    Timings.of(command),
+                    Timings.of(after),
+                    longest);
         }
     }
 }

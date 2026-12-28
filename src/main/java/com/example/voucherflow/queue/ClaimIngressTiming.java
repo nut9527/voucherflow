@@ -18,9 +18,22 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Order(Ordered.HIGHEST_PRECEDENCE + 1)
 public class ClaimIngressTiming extends OncePerRequestFilter {
     public enum Stage {
-        FILTER, CONTROLLER, MODE_READY, ADMITTED, DETAIL_READY,
-        RESERVE_START, RESERVED, BROKER_ACK, CONFIRMED, RESPONSE, INBOX_START, INBOX_COMMITTED,
-        QUEUE_FULL_CHECK, QUEUE_FULL_CHECKED, QUEUE_FULL_BORROW, QUEUE_FULL_BORROWED
+        FILTER,
+        CONTROLLER,
+        MODE_READY,
+        ADMITTED,
+        DETAIL_READY,
+        RESERVE_START,
+        RESERVED,
+        BROKER_ACK,
+        CONFIRMED,
+        RESPONSE,
+        INBOX_START,
+        INBOX_COMMITTED,
+        QUEUE_FULL_CHECK,
+        QUEUE_FULL_CHECKED,
+        QUEUE_FULL_BORROW,
+        QUEUE_FULL_BORROWED
     }
 
     private static final Logger log = LoggerFactory.getLogger("vf.load.claimIngress");
@@ -71,8 +84,21 @@ public class ClaimIngressTiming extends OncePerRequestFilter {
         if (timing != null) timing.hashWrite(start, sent, callback, end, timeout);
     }
 
-    public enum SessionOperation { ACQUIRE, EXISTS, HASH_WRITE, EXPIRE, SCRIPT }
-    public enum SessionFailure { TIMEOUT, CONNECTION, INVALIDATED, DATA_ACCESS, OTHER }
+    public enum SessionOperation {
+        ACQUIRE,
+        EXISTS,
+        HASH_WRITE,
+        EXPIRE,
+        SCRIPT
+    }
+
+    public enum SessionFailure {
+        TIMEOUT,
+        CONNECTION,
+        INVALIDATED,
+        DATA_ACCESS,
+        OTHER
+    }
 
     public static void sessionOperation(SessionOperation operation, long elapsedNanos) {
         var timing = receipt();
@@ -84,8 +110,8 @@ public class ClaimIngressTiming extends OncePerRequestFilter {
         if (timing != null) timing.sessionSaved(elapsedNanos);
     }
 
-    public static void sessionSaveFailed(SessionOperation operation, SessionFailure cause, long operationNanos,
-            long saveNanos) {
+    public static void sessionSaveFailed(
+            SessionOperation operation, SessionFailure cause, long operationNanos, long saveNanos) {
         var timing = receipt();
         if (timing != null) timing.sessionSaveFailed(operation, cause, operationNanos, saveNanos);
     }
@@ -99,7 +125,8 @@ public class ClaimIngressTiming extends OncePerRequestFilter {
     public static boolean awaitingQueueFullConnection() {
         if (!log.isDebugEnabled()) return false;
         var sample = active.get();
-        return sample != null && sample.times[Stage.QUEUE_FULL_CHECK.ordinal()] != 0
+        return sample != null
+                && sample.times[Stage.QUEUE_FULL_CHECK.ordinal()] != 0
                 && sample.times[Stage.QUEUE_FULL_CHECKED.ordinal()] == 0
                 && sample.times[Stage.QUEUE_FULL_BORROW.ordinal()] == 0;
     }
@@ -121,7 +148,8 @@ public class ClaimIngressTiming extends OncePerRequestFilter {
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+    protected void doFilterInternal(
+            HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         var sample = new Sample(response);
         active.set(sample);
@@ -137,8 +165,14 @@ public class ClaimIngressTiming extends OncePerRequestFilter {
             if (sample.user != 0) {
                 int status = response.getStatus();
                 String prefix = sample.response.prefix(end, completed, status);
-                log.debug("{}{}VF_CLAIM_ROUTE {} {} {} {}", sample.response.timeline(), prefix, sample.campaign, sample.user,
-                        status, Arrays.toString(sample.times));
+                log.debug(
+                        "{}{}VF_CLAIM_ROUTE {} {} {} {}",
+                        sample.response.timeline(),
+                        prefix,
+                        sample.campaign,
+                        sample.user,
+                        status,
+                        Arrays.toString(sample.times));
             }
         }
     }

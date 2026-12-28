@@ -51,8 +51,16 @@ public class FulfillmentOperationsQuery {
     public record Redemption(String id, String storeId, String operatorId, Instant createdAt) {}
 
     public record Settlement(
-            String storeId, String campaignId, Instant asOf, long issued, long available,
-            long used, long expiredUnused, long pending, long receipts, boolean consistent) {}
+            String storeId,
+            String campaignId,
+            Instant asOf,
+            long issued,
+            long available,
+            long used,
+            long expiredUnused,
+            long pending,
+            long receipts,
+            boolean consistent) {}
 
     /** 按业务时间还原同一截止点。未建单的排队申请不属于已预留订单。 */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -61,12 +69,16 @@ public class FulfillmentOperationsQuery {
         if (storeId <= 0 || (campaignId != null && campaignId <= 0))
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         var now = jdbc.sql("SELECT UTC_TIMESTAMP(3)").query(LocalDateTime.class).single();
-        var cutoff = asOf == null ? now : LocalDateTime.ofInstant(asOf, ZoneOffset.UTC)
-                .truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        var cutoff =
+                asOf == null
+                        ? now
+                        : LocalDateTime.ofInstant(asOf, ZoneOffset.UTC)
+                                .truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         if (cutoff.isAfter(now) || cutoff.getYear() < 1000)
             throw new BusinessException(ErrorCode.VALIDATION_ERROR);
         // 发放数从成功订单独立计算。漏券时不能让分母和券包分类一起减少而误报平账。
-        var sql = """
+        var sql =
+                """
                 SELECT COUNT(CASE WHEN o.status='FULFILLED' AND o.completed_at<=:cut THEN 1 END) issued,
                     COUNT(CASE WHEN (v.used_at IS NULL OR v.used_at>:cut) AND v.expires_at>:cut THEN 1 END) available,
                     COUNT(CASE WHEN v.used_at<=:cut THEN 1 END) used,
@@ -83,18 +95,32 @@ public class FulfillmentOperationsQuery {
                 LEFT JOIN user_vouchers v ON v.order_id=o.id AND v.issued_at<=:cut
                 LEFT JOIN redemption_records r ON r.voucher_id=v.id AND r.created_at<=:cut
                 WHERE s.id=:store
-                """ + (campaignId == null ? "" : " AND c.id=:campaign") + " GROUP BY s.id";
+                """
+                        + (campaignId == null ? "" : " AND c.id=:campaign")
+                        + " GROUP BY s.id";
         var query = jdbc.sql(sql).param("store", storeId).param("cut", cutoff);
         if (campaignId != null) query = query.param("campaign", campaignId);
-        return query.query((r, n) -> {
-                    long issued = r.getLong("issued");
-                    long available = r.getLong("available");
-                    long used = r.getLong("used");
-                    long expired = r.getLong("expired");
-                    return new Settlement(Long.toString(storeId), campaignId == null ? null : campaignId.toString(),
-                            cutoff.toInstant(ZoneOffset.UTC), issued, available, used, expired, r.getLong("pending"),
-                            r.getLong("receipts"), issued == available + used + expired && r.getLong("mismatches") == 0);
-                }).optional().orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        return query.query(
+                        (r, n) -> {
+                            long issued = r.getLong("issued");
+                            long available = r.getLong("available");
+                            long used = r.getLong("used");
+                            long expired = r.getLong("expired");
+                            return new Settlement(
+                                    Long.toString(storeId),
+                                    campaignId == null ? null : campaignId.toString(),
+                                    cutoff.toInstant(ZoneOffset.UTC),
+                                    issued,
+                                    available,
+                                    used,
+                                    expired,
+                                    r.getLong("pending"),
+                                    r.getLong("receipts"),
+                                    issued == available + used + expired
+                                            && r.getLong("mismatches") == 0);
+                        })
+                .optional()
+                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     }
 
     private static final String SUMMARY =
@@ -210,13 +236,20 @@ public class FulfillmentOperationsQuery {
                                     receipt);
                         })
                 .optional()
-                .orElseGet(() -> {
-                    // 本地没有决定时，不能由编号推断 Broker 已确认或已拒绝。
-                    if (includeUnconfirmed)
-                        return new ClaimTrace(id.toString(), null, null, "UNCONFIRMED",
-                                "NO_LOCAL_EVIDENCE", null, null);
-                    throw new BusinessException(ErrorCode.NOT_FOUND);
-                });
+                .orElseGet(
+                        () -> {
+                            // 本地没有决定时，不能由编号推断 Broker 已确认或已拒绝。
+                            if (includeUnconfirmed)
+                                return new ClaimTrace(
+                                        id.toString(),
+                                        null,
+                                        null,
+                                        "UNCONFIRMED",
+                                        "NO_LOCAL_EVIDENCE",
+                                        null,
+                                        null);
+                            throw new BusinessException(ErrorCode.NOT_FOUND);
+                        });
     }
 
     public PageResult<Summary> overdue(Long campaignId, long ageSeconds, PageQuery page) {
@@ -289,6 +322,7 @@ public class FulfillmentOperationsQuery {
                 r.getString("missing_evidence"),
                 r.getObject("next_check_at", LocalDateTime.class) == null
                         ? null
-                        : r.getObject("next_check_at", LocalDateTime.class).toInstant(ZoneOffset.UTC));
+                        : r.getObject("next_check_at", LocalDateTime.class)
+                                .toInstant(ZoneOffset.UTC));
     }
 }

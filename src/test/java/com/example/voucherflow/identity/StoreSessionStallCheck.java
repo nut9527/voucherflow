@@ -32,13 +32,21 @@ class StoreSessionStallCheck {
 
     @Test
     void compareSessionLookupDuringRedisPause() throws Exception {
-        try (var redis = new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379)
-                .withCommand("redis-server", "--appendonly", "yes", "--hz", "100")) {
+        try (var redis =
+                new GenericContainer<>("redis:7.4.2-alpine")
+                        .withExposedPorts(6379)
+                        .withCommand("redis-server", "--appendonly", "yes", "--hz", "100")) {
             redis.start();
-            var client = LettuceClientConfiguration.builder().commandTimeout(Duration.ofMillis(300))
-                    .shutdownTimeout(Duration.ZERO).build();
-            var connections = new LettuceConnectionFactory(
-                    new RedisStandaloneConfiguration(redis.getHost(), redis.getMappedPort(6379)), client);
+            var client =
+                    LettuceClientConfiguration.builder()
+                            .commandTimeout(Duration.ofMillis(300))
+                            .shutdownTimeout(Duration.ZERO)
+                            .build();
+            var connections =
+                    new LettuceConnectionFactory(
+                            new RedisStandaloneConfiguration(
+                                    redis.getHost(), redis.getMappedPort(6379)),
+                            client);
             connections.afterPropertiesSet();
             connections.start();
             var clientFactory = (RedisClient) connections.getRequiredNativeClient();
@@ -70,25 +78,47 @@ class StoreSessionStallCheck {
                             var jobs = new ArrayList<Future<?>>();
                             for (int i = 0; i < READERS; i++) {
                                 int owner = i;
-                                jobs.add(pool.submit(() -> {
-                                    var req = new MockHttpServletRequest("GET", "/api/me/vouchers/7");
-                                    filter.doFilter(req, new MockHttpServletResponse(), (request, response) -> {
-                                        // 两组都先读取一次，预热客户端并确认前一次暂停已结束。
-                                        assertThat(repository.findById(ids.get(owner))).isNotNull();
-                                    });
-                                    ready.countDown();
-                                    assertThat(start.await(5, TimeUnit.SECONDS)).isTrue();
-                                    try {
-                                        filter.doFilter(req, new MockHttpServletResponse(), (request, response) -> {
-                                            var session = repository.findById(ids.get(owner));
-                                            assertThat(session.<Integer>getAttribute("owner")).isEqualTo(owner);
-                                            verified.incrementAndGet();
-                                        });
-                                    } catch (QueryTimeoutException expected) {
-                                        // 不在测试层补发，按原计划人数汇总。
-                                    }
-                                    return null;
-                                }));
+                                jobs.add(
+                                        pool.submit(
+                                                () -> {
+                                                    var req =
+                                                            new MockHttpServletRequest(
+                                                                    "GET", "/api/me/vouchers/7");
+                                                    filter.doFilter(
+                                                            req,
+                                                            new MockHttpServletResponse(),
+                                                            (request, response) -> {
+                                                                // 两组都先读取一次，预热客户端并确认前一次暂停已结束。
+                                                                assertThat(
+                                                                                repository.findById(
+                                                                                        ids.get(
+                                                                                                owner)))
+                                                                        .isNotNull();
+                                                            });
+                                                    ready.countDown();
+                                                    assertThat(start.await(5, TimeUnit.SECONDS))
+                                                            .isTrue();
+                                                    try {
+                                                        filter.doFilter(
+                                                                req,
+                                                                new MockHttpServletResponse(),
+                                                                (request, response) -> {
+                                                                    var session =
+                                                                            repository.findById(
+                                                                                    ids.get(owner));
+                                                                    assertThat(
+                                                                                    session
+                                                                                            .<Integer>
+                                                                                                    getAttribute(
+                                                                                                            "owner"))
+                                                                            .isEqualTo(owner);
+                                                                    verified.incrementAndGet();
+                                                                });
+                                                    } catch (QueryTimeoutException expected) {
+                                                        // 不在测试层补发，按原计划人数汇总。
+                                                    }
+                                                    return null;
+                                                }));
                             }
                             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
                             clearInvocations(delegate);
@@ -96,9 +126,11 @@ class StoreSessionStallCheck {
                             start.countDown();
                             assertThat(pause).isEqualTo("OK");
                             for (var job : jobs) job.get(5, TimeUnit.SECONDS);
-                            for (var id : ids) verify(delegate, times(recovery ? 2 : 1)).findById(id);
+                            for (var id : ids)
+                                verify(delegate, times(recovery ? 2 : 1)).findById(id);
                         }
-                        System.out.printf("STORE_SESSION_STALL round=%d recovery=%s verified=%d planned=%d%n",
+                        System.out.printf(
+                                "STORE_SESSION_STALL round=%d recovery=%s verified=%d planned=%d%n",
                                 round, recovery, verified.get(), READERS);
                         assertThat(verified.get()).isEqualTo(recovery ? READERS : 0);
                     }

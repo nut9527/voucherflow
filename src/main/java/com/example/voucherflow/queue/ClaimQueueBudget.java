@@ -1,5 +1,7 @@
 package com.example.voucherflow.queue;
 
+import com.example.voucherflow.protection.AdmissionException;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -8,23 +10,20 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
-import com.example.voucherflow.protection.AdmissionException;
-
-import io.micrometer.core.instrument.MeterRegistry;
-
 @Component
 public class ClaimQueueBudget {
     static final String ACCEPTED = "vf:{claim-queue}:accepted";
     private static final String SENDING = "vf:{claim-queue}:sending";
-    private static final DefaultRedisScript<Long> COMPLETE = new DefaultRedisScript<>("""
+    private static final DefaultRedisScript<Long> COMPLETE =
+            new DefaultRedisScript<>(
+                    """
             for i = 1, #ARGV do
                 local reservation = 5 + 2 * (i - 1)
                 redis.call('SET', KEYS[reservation + 1], '1', 'EX', 300)
@@ -32,9 +31,15 @@ public class ClaimQueueBudget {
             end
             for i = 1, 4 do redis.call('ZREM', KEYS[i], unpack(ARGV)) end
             return #ARGV
-            """, Long.class);
-    private static final Set<String> THROTTLE_REASONS = Set.of(
-            "global-full", "campaign-share", "campaign-age", "feedback-global", "feedback-share");
+            """,
+                    Long.class);
+    private static final Set<String> THROTTLE_REASONS =
+            Set.of(
+                    "global-full",
+                    "campaign-share",
+                    "campaign-age",
+                    "feedback-global",
+                    "feedback-share");
     private final StringRedisTemplate redis;
     private final ClaimQueueProperties config;
     private final ClaimFeedbackProperties feedback;
@@ -43,11 +48,18 @@ public class ClaimQueueBudget {
 
     public ClaimQueueBudget(
             StringRedisTemplate redis, ClaimQueueProperties config, MeterRegistry metrics) {
-        this(redis, config, metrics, new ClaimFeedbackProperties(ClaimFeedbackProperties.Mode.FIXED, Set.of(), 320));
+        this(
+                redis,
+                config,
+                metrics,
+                new ClaimFeedbackProperties(ClaimFeedbackProperties.Mode.FIXED, Set.of(), 320));
     }
 
     @Autowired
-    public ClaimQueueBudget(StringRedisTemplate redis, ClaimQueueProperties config, MeterRegistry metrics,
+    public ClaimQueueBudget(
+            StringRedisTemplate redis,
+            ClaimQueueProperties config,
+            MeterRegistry metrics,
             ClaimFeedbackProperties feedback) {
         this.redis = redis;
         this.config = config;
@@ -101,7 +113,8 @@ public class ClaimQueueBudget {
 
     /** 仅首次确认可返回全局受理排位；未请求或无法确认排位时返回 -1。 */
     public long confirmed(long campaignId, UUID id, String token, boolean includeRank) {
-        String reply = execute(includeRank ? "confirmed-ranked" : "confirmed", campaignId, id, token);
+        String reply =
+                execute(includeRank ? "confirmed-ranked" : "confirmed", campaignId, id, token);
         if (!includeRank || reply == null) return -1;
         try {
             return Long.parseLong(reply);
@@ -136,9 +149,16 @@ public class ClaimQueueBudget {
         String campaign = "vf:{claim-queue}:campaign:" + campaignId;
         return redis.execute(
                 script,
-                List.of(SENDING, ACCEPTED, "vf:{claim-queue}:reservation:" + id,
-                        campaign + ":sending", campaign + ":accepted", campaign + ":repair-offset",
-                        ClaimCapacityFeedback.RATE, "vf:{claim-queue}:feedback:admitted", campaign + ":admitted",
+                List.of(
+                        SENDING,
+                        ACCEPTED,
+                        "vf:{claim-queue}:reservation:" + id,
+                        campaign + ":sending",
+                        campaign + ":accepted",
+                        campaign + ":repair-offset",
+                        ClaimCapacityFeedback.RATE,
+                        "vf:{claim-queue}:feedback:admitted",
+                        campaign + ":admitted",
                         "vf:{claim-queue}:receipt:" + id),
                 operation,
                 id.toString(),
@@ -146,6 +166,8 @@ public class ClaimQueueBudget {
                         Math.max(1, config.serviceRate() * config.queueBudget().toMillis() / 1000)),
                 Long.toString(config.queueBudget().toMillis()),
                 Long.toString(config.requestTimeout().multipliedBy(3).toMillis()),
-                token, feedback.enforces(campaignId) ? "1" : "0", Integer.toString(feedback.maxRate()));
+                token,
+                feedback.enforces(campaignId) ? "1" : "0",
+                Integer.toString(feedback.maxRate()));
     }
 }

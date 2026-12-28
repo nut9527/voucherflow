@@ -7,8 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'project-runtime.ps1')
-. (Join-Path $PSScriptRoot 'compose-context.ps1')
+. (Join-Path $PSScriptRoot 'lib/project-runtime.ps1')
 $files = @('compose.yaml', 'deploy/compose.container.yaml', 'deploy/compose.claim-default.yaml')
 if ($Legacy) { $files += 'deploy/compose.claim-legacy.yaml' }
 if ($DirectEntry -and $Action -eq 'start') { $files += 'deploy/compose.claim-direct.yaml' }
@@ -24,7 +23,7 @@ $dockerOs = docker info --format '{{.OSType}}'
 if ($LASTEXITCODE -ne 0 -or $dockerOs -ne 'linux') {
     throw 'Start Docker Desktop with Linux containers.'
 }
-& (Join-Path $PSScriptRoot 'setup-local.ps1')
+& (Join-Path $PSScriptRoot 'ops/setup-local.ps1')
 $rendered = docker @compose config --format json app
 if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the application deployment settings.' }
 $settings = ($rendered -join "`n" | ConvertFrom-Json).services.app.environment
@@ -48,7 +47,7 @@ try {
     docker @compose up -d namesrv broker
     try {
         if ($LASTEXITCODE -ne 0) { throw 'Broker startup failed.' }
-        & (Join-Path $PSScriptRoot 'mq-bootstrap.ps1') -ComposeFiles $files
+        & (Join-Path $PSScriptRoot 'ops/mq-bootstrap.ps1') -ComposeFiles $files
     } catch {
         if ($brokerDefault) { throw }
         $env:VF_MESSAGING_ENABLED = 'false'

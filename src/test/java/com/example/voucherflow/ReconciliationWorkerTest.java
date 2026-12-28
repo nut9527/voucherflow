@@ -76,8 +76,10 @@ class ReconciliationWorkerTest {
         when(store.owns(any())).thenReturn(true);
         when(store.page(first)).thenReturn(List.of(order(11, "LOCAL")));
         when(store.page(second)).thenReturn(List.of(order(12, "LOCAL")));
-        when(store.localOrders(List.of(order(11, "LOCAL")))).thenReturn(Map.of(11L, order(11, "LOCAL")));
-        when(store.localOrders(List.of(order(12, "LOCAL")))).thenReturn(Map.of(12L, order(12, "LOCAL")));
+        when(store.localOrders(List.of(order(11, "LOCAL"))))
+                .thenReturn(Map.of(11L, order(11, "LOCAL")));
+        when(store.localOrders(List.of(order(12, "LOCAL"))))
+                .thenReturn(Map.of(12L, order(12, "LOCAL")));
 
         var worker = worker();
         worker.process(first);

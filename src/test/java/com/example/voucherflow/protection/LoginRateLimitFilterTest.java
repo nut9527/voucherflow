@@ -21,8 +21,16 @@ class LoginRateLimitFilterTest {
     private final LoginRateLimitFilter filter = new LoginRateLimitFilter(limits, limiter, json);
 
     private static RateLimitProperties config(boolean enabled, int accountLimit) {
-        return new RateLimitProperties(enabled, 2, 5, 30, Duration.ofSeconds(1),
-                Duration.ofMinutes(1), 5, 5, accountLimit);
+        return new RateLimitProperties(
+                enabled,
+                2,
+                5,
+                30,
+                Duration.ofSeconds(1),
+                Duration.ofMinutes(1),
+                5,
+                5,
+                accountLimit);
     }
 
     private static MockHttpServletRequest login() {
@@ -49,7 +57,9 @@ class LoginRateLimitFilterTest {
         request.removeParameter("username");
         var chain = new MockFilterChain();
         var response = new MockHttpServletResponse();
-        doThrow(AdmissionException.unavailable()).when(limiter).acquireLogin("192.0.2.3", "", limits);
+        doThrow(AdmissionException.unavailable())
+                .when(limiter)
+                .acquireLogin("192.0.2.3", "", limits);
         filter.doFilter(request, response, chain);
         assertThat(chain.getRequest()).isNull();
         assertThat(response.getStatus()).isEqualTo(503);

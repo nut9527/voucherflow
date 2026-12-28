@@ -21,13 +21,20 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 final class QueuedIngressDiagnostics {
-    static final Pattern ROUTE = Pattern.compile("VF_CLAIM_ROUTE (\\d+) (\\d+) (\\d+) \\[([0-9, ]+)\\]$");
+    static final Pattern ROUTE =
+            Pattern.compile("VF_CLAIM_ROUTE (\\d+) (\\d+) (\\d+) \\[([0-9, ]+)\\]$");
 
-    private static final Pattern FAILURE = Pattern.compile(
-            "VF_RECEIPT_FAILURE (SESSION_BEFORE_FLUSH|SESSION_AFTER_FLUSH|WRITE|FLUSH|CHAIN|STATUS|NO_WRITE) $");
+    private static final Pattern FAILURE =
+            Pattern.compile(
+                    "VF_RECEIPT_FAILURE (SESSION_BEFORE_FLUSH|SESSION_AFTER_FLUSH|WRITE|FLUSH|CHAIN|STATUS|NO_WRITE) $");
 
-    static Map<String, Object> report(Path log, long campaign, List<QueuedClaimLoadCheck.Sample> requests,
-            CommitClockEvidence.Bounds clock, long windowStartMs, Map<Long, QueuedClaimLoadCheck.Decision> decisions)
+    static Map<String, Object> report(
+            Path log,
+            long campaign,
+            List<QueuedClaimLoadCheck.Sample> requests,
+            CommitClockEvidence.Bounds clock,
+            long windowStartMs,
+            Map<Long, QueuedClaimLoadCheck.Decision> decisions)
             throws IOException {
         try (var lines = Files.lines(log, StandardCharsets.ISO_8859_1)) {
             return report(lines::iterator, campaign, requests, clock, windowStartMs, decisions);
@@ -37,15 +44,26 @@ final class QueuedIngressDiagnostics {
     // Keep raw source timestamps. Resource gauges are diagnostic samples, never commit evidence.
     record ResourceSample(long sourceEpochMs, long relativeMs, JsonNode metrics) {}
 
-    record ResourceCoverage(boolean clockValid, int count, Long firstMs, Long lastMs, Long maxGapMs,
-            int gapsOver1500Ms, int backwards) {}
+    record ResourceCoverage(
+            boolean clockValid,
+            int count,
+            Long firstMs,
+            Long lastMs,
+            Long maxGapMs,
+            int gapsOver1500Ms,
+            int backwards) {}
 
-    record ResourceWindow(long throughRelativeMs, Map<String, List<ResourceSample>> samples,
+    record ResourceWindow(
+            long throughRelativeMs,
+            Map<String, List<ResourceSample>> samples,
             Map<String, ResourceCoverage> coverage) {
         Map<String, List<ResourceSample>> opening() {
             var opening = new LinkedHashMap<String, List<ResourceSample>>();
-            samples.forEach((name, values) -> opening.put(name,
-                    values.stream().filter(s -> s.relativeMs <= 12_000).toList()));
+            samples.forEach(
+                    (name, values) ->
+                            opening.put(
+                                    name,
+                                    values.stream().filter(s -> s.relativeMs <= 12_000).toList()));
             return opening;
         }
     }
@@ -63,12 +81,24 @@ final class QueuedIngressDiagnostics {
         }
         long tail = throughMs - previous;
         if (tail > 1_500) gaps++;
-        return new ResourceCoverage(true, samples.size(), samples.isEmpty() ? null : samples.getFirst().relativeMs,
-                samples.isEmpty() ? null : previous, Math.max(maxGap, tail), gaps, backwards);
+        return new ResourceCoverage(
+                true,
+                samples.size(),
+                samples.isEmpty() ? null : samples.getFirst().relativeMs,
+                samples.isEmpty() ? null : previous,
+                Math.max(maxGap, tail),
+                gaps,
+                backwards);
     }
 
-    static ResourceWindow resources(List<Path> logs, long windowStartMs, long drainEndMs,
-            CommitClockEvidence.Bounds peerClock, CommitClockEvidence.Bounds hostClock, ObjectMapper json) throws IOException {
+    static ResourceWindow resources(
+            List<Path> logs,
+            long windowStartMs,
+            long drainEndMs,
+            CommitClockEvidence.Bounds peerClock,
+            CommitClockEvidence.Bounds hostClock,
+            ObjectMapper json)
+            throws IOException {
         var result = new LinkedHashMap<String, List<ResourceSample>>();
         var coverage = new LinkedHashMap<String, ResourceCoverage>();
         long throughMs = drainEndMs - windowStartMs;
@@ -85,13 +115,15 @@ final class QueuedIngressDiagnostics {
             long offset = (clock.lowerClientOffsetMs() + clock.upperClientOffsetMs()) / 2;
             var samples = new ArrayList<ResourceSample>();
             try (var reader = Files.newBufferedReader(file, StandardCharsets.ISO_8859_1)) {
-                for (String line; (line = reader.readLine()) != null;) {
+                for (String line; (line = reader.readLine()) != null; ) {
                     var marker = pattern.matcher(line);
                     if (!marker.find()) continue;
                     long epochMs = Long.parseLong(marker.group(1));
                     long relativeMs = epochMs + offset - windowStartMs;
                     if (relativeMs < -2_000 || relativeMs > throughMs) continue;
-                    samples.add(new ResourceSample(epochMs, relativeMs, json.readTree(marker.group(2))));
+                    samples.add(
+                            new ResourceSample(
+                                    epochMs, relativeMs, json.readTree(marker.group(2))));
                 }
             }
             result.put(name, samples);
@@ -100,15 +132,24 @@ final class QueuedIngressDiagnostics {
         return new ResourceWindow(throughMs, result, coverage);
     }
 
-    static Map<String, Object> report(Iterable<String> lines, long campaign, List<QueuedClaimLoadCheck.Sample> requests,
-            CommitClockEvidence.Bounds clock, long windowStartMs) {
+    static Map<String, Object> report(
+            Iterable<String> lines,
+            long campaign,
+            List<QueuedClaimLoadCheck.Sample> requests,
+            CommitClockEvidence.Bounds clock,
+            long windowStartMs) {
         return report(lines, campaign, requests, clock, windowStartMs, Map.of());
     }
 
     record ReceiptException(String stage, int routeStatus, String clientOutcome, String ledger) {}
 
-    static Map<String, Object> report(Iterable<String> lines, long campaign, List<QueuedClaimLoadCheck.Sample> requests,
-            CommitClockEvidence.Bounds clock, long windowStartMs, Map<Long, QueuedClaimLoadCheck.Decision> decisions) {
+    static Map<String, Object> report(
+            Iterable<String> lines,
+            long campaign,
+            List<QueuedClaimLoadCheck.Sample> requests,
+            CommitClockEvidence.Bounds clock,
+            long windowStartMs,
+            Map<Long, QueuedClaimLoadCheck.Decision> decisions) {
         var byUser = new HashMap<Long, QueuedClaimLoadCheck.Sample>();
         var exceptions = new LinkedHashMap<ReceiptException, Integer>();
         var accepted = new Group();
@@ -117,11 +158,22 @@ final class QueuedIngressDiagnostics {
         var receipts = new ReceiptDiagnostics();
         var sessions = new SessionOpeningDiagnostics(windowStartMs);
         var opening = new TreeMap<Long, Group>();
-        var tail = requests.stream().filter(QueuedClaimLoadCheck.Sample::valid)
-                .sorted(Comparator.comparingLong((QueuedClaimLoadCheck.Sample r) ->
-                        r.responseMs() - r.startedMs()).reversed())
-                .limit((requests.stream().filter(QueuedClaimLoadCheck.Sample::valid).count() + 19) / 20)
-                .map(QueuedClaimLoadCheck.Sample::user).collect(java.util.stream.Collectors.toSet());
+        var tail =
+                requests.stream()
+                        .filter(QueuedClaimLoadCheck.Sample::valid)
+                        .sorted(
+                                Comparator.comparingLong(
+                                                (QueuedClaimLoadCheck.Sample r) ->
+                                                        r.responseMs() - r.startedMs())
+                                        .reversed())
+                        .limit(
+                                (requests.stream()
+                                                        .filter(QueuedClaimLoadCheck.Sample::valid)
+                                                        .count()
+                                                + 19)
+                                        / 20)
+                        .map(QueuedClaimLoadCheck.Sample::user)
+                        .collect(java.util.stream.Collectors.toSet());
         slowest.requests = tail.size();
         for (var request : requests) {
             if (request.startedMs() == 0) continue;
@@ -136,9 +188,13 @@ final class QueuedIngressDiagnostics {
         String connection = "UNVERIFIED";
         int duplicates = 0;
         for (String line : lines) {
-            if (line.endsWith("VF_SESSION_REDIS ISOLATED") || line.endsWith("VF_SESSION_REDIS SHARED")) {
+            if (line.endsWith("VF_SESSION_REDIS ISOLATED")
+                    || line.endsWith("VF_SESSION_REDIS SHARED")) {
                 String observed = line.substring(line.lastIndexOf(' ') + 1);
-                connection = "UNVERIFIED".equals(connection) || observed.equals(connection) ? observed : "CONFLICT";
+                connection =
+                        "UNVERIFIED".equals(connection) || observed.equals(connection)
+                                ? observed
+                                : "CONFLICT";
                 continue;
             }
             var m = ROUTE.matcher(line);
@@ -155,52 +211,105 @@ final class QueuedIngressDiagnostics {
             if (request.valid() && bucket != null) groups.add(bucket);
             if (tail.contains(request.user())) groups.add(slowest);
             long[] t = Arrays.stream(m.group(4).split(", ")).mapToLong(Long::parseLong).toArray();
-            if (t.length != Stage.values().length && t.length != INBOX_COMMITTED.ordinal() + 1
+            if (t.length != Stage.values().length
+                    && t.length != INBOX_COMMITTED.ordinal() + 1
                     && t.length != RESPONSE.ordinal() + 1) {
                 for (var group : groups) group.mismatches++;
                 continue;
             }
             int serverStatus = Integer.parseInt(m.group(3));
             var times = Arrays.copyOf(t, Stage.values().length);
-            if (times[INBOX_COMMITTED.ordinal()] != 0 && (!request.valid() || line.contains("VF_RECEIPT_FAILURE "))) {
+            if (times[INBOX_COMMITTED.ordinal()] != 0
+                    && (!request.valid() || line.contains("VF_RECEIPT_FAILURE "))) {
                 var marker = FAILURE.matcher(line).region(0, m.start());
                 String stage = marker.find() ? marker.group(1) : "UNOBSERVED";
-                if (!"UNOBSERVED".equals(stage)) sessions.failure(request, line, marker.start(), stage);
+                if (!"UNOBSERVED".equals(stage))
+                    sessions.failure(request, line, marker.start(), stage);
                 var decision = decisions.get(request.user());
-                String ledger = decision == null ? "NO_DECISION" : decision.voucher() == null ? "NO_VOUCHER"
-                        : decision.usableAndOwned() ? "OWNED_VOUCHER" : "VOUCHER_MISMATCH";
-                String outcome = request.valid() ? "VALID_RECEIPT" : request.status() == 0 ? request.code()
-                        : request.status() == 202 ? "INVALID_202" : "HTTP_" + request.status();
-                exceptions.merge(new ReceiptException(stage, serverStatus, outcome, ledger), 1, Integer::sum);
+                String ledger =
+                        decision == null
+                                ? "NO_DECISION"
+                                : decision.voucher() == null
+                                        ? "NO_VOUCHER"
+                                        : decision.usableAndOwned()
+                                                ? "OWNED_VOUCHER"
+                                                : "VOUCHER_MISMATCH";
+                String outcome =
+                        request.valid()
+                                ? "VALID_RECEIPT"
+                                : request.status() == 0
+                                        ? request.code()
+                                        : request.status() == 202
+                                                ? "INVALID_202"
+                                                : "HTTP_" + request.status();
+                exceptions.merge(
+                        new ReceiptException(stage, serverStatus, outcome, ledger),
+                        1,
+                        Integer::sum);
             }
-            if (request.valid() && request.status() == 202 && serverStatus == 202 && times[INBOX_COMMITTED.ordinal()] != 0)
-                sessions.success(request, receipts.add(line, m.start(), request.plannedMs() - windowStartMs,
-                        tail.contains(request.user())));
+            if (request.valid()
+                    && request.status() == 202
+                    && serverStatus == 202
+                    && times[INBOX_COMMITTED.ordinal()] != 0)
+                sessions.success(
+                        request,
+                        receipts.add(
+                                line,
+                                m.start(),
+                                request.plannedMs() - windowStartMs,
+                                tail.contains(request.user())));
             for (var group : groups) {
                 if (serverStatus != request.status())
-                    group.statusDifferences.merge(serverStatus + "/" + request.code(), 1, Integer::sum);
+                    group.statusDifferences.merge(
+                            serverStatus + "/" + request.code(), 1, Integer::sum);
                 group.traces++;
                 addStages(group, request, times, clock);
             }
         }
         var seconds = new TreeMap<Long, Object>();
         opening.forEach((second, group) -> seconds.put(second, group.summary()));
-        return Map.of("accepted", accepted.summary(), "notAccepted", rejected.summary(), "openingAcceptedBySecond", seconds,
-                "slowestFivePercentAccepted", slowest.summary(), "duplicateTraces", duplicates,
-                "receiptExceptions", exceptions.entrySet().stream()
-                        .map(e -> Map.of("outcome", e.getKey(), "count", e.getValue())).toList(),
-                "receiptTimings", receipts.summary(accepted.requests, duplicates),
-                "sessionDiagnostics", sessions.report(),
-                "sessionRedisConnection", connection,
-                "clock", clock);
+        return Map.of(
+                "accepted",
+                accepted.summary(),
+                "notAccepted",
+                rejected.summary(),
+                "openingAcceptedBySecond",
+                seconds,
+                "slowestFivePercentAccepted",
+                slowest.summary(),
+                "duplicateTraces",
+                duplicates,
+                "receiptExceptions",
+                exceptions.entrySet().stream()
+                        .map(e -> Map.of("outcome", e.getKey(), "count", e.getValue()))
+                        .toList(),
+                "receiptTimings",
+                receipts.summary(accepted.requests, duplicates),
+                "sessionDiagnostics",
+                sessions.report(),
+                "sessionRedisConnection",
+                connection,
+                "clock",
+                clock);
     }
 
-    private static void addStages(Group group, QueuedClaimLoadCheck.Sample request, long[] t,
+    private static void addStages(
+            Group group,
+            QueuedClaimLoadCheck.Sample request,
+            long[] t,
             CommitClockEvidence.Bounds clock) {
-        if (clock.valid() && t[FILTER.ordinal()] != 0 && t[RESPONSE.ordinal()] != 0 && request.responseMs() != 0) {
-            group.add("clientSendToServletFilterUpperBound", request.startedMs(), clock.latest(t[FILTER.ordinal()]));
-            group.add("servletCompletionToClientReceiptUpperBound",
-                    clock.earliest(t[RESPONSE.ordinal()]), request.responseMs());
+        if (clock.valid()
+                && t[FILTER.ordinal()] != 0
+                && t[RESPONSE.ordinal()] != 0
+                && request.responseMs() != 0) {
+            group.add(
+                    "clientSendToServletFilterUpperBound",
+                    request.startedMs(),
+                    clock.latest(t[FILTER.ordinal()]));
+            group.add(
+                    "servletCompletionToClientReceiptUpperBound",
+                    clock.earliest(t[RESPONSE.ordinal()]),
+                    request.responseMs());
         }
         group.add("servletFilterToController", t[FILTER.ordinal()], t[CONTROLLER.ordinal()]);
         group.add("identityAndCampaignMode", t[CONTROLLER.ordinal()], t[MODE_READY.ordinal()]);
@@ -212,9 +321,16 @@ final class QueuedIngressDiagnostics {
         group.add("confirm", t[BROKER_ACK.ordinal()], t[CONFIRMED.ordinal()]);
         group.add("confirmedToServletCompletion", t[CONFIRMED.ordinal()], t[RESPONSE.ordinal()]);
         group.add("durableInboxAdmission", t[INBOX_START.ordinal()], t[INBOX_COMMITTED.ordinal()]);
-        group.add("inboxCommittedToServletCompletion", t[INBOX_COMMITTED.ordinal()], t[RESPONSE.ordinal()]);
-        group.add("queueFullLookup", t[QUEUE_FULL_CHECK.ordinal()], t[QUEUE_FULL_CHECKED.ordinal()]);
-        group.add("queueFullBorrow", t[QUEUE_FULL_BORROW.ordinal()], t[QUEUE_FULL_BORROWED.ordinal()]);
+        group.add(
+                "inboxCommittedToServletCompletion",
+                t[INBOX_COMMITTED.ordinal()],
+                t[RESPONSE.ordinal()]);
+        group.add(
+                "queueFullLookup", t[QUEUE_FULL_CHECK.ordinal()], t[QUEUE_FULL_CHECKED.ordinal()]);
+        group.add(
+                "queueFullBorrow",
+                t[QUEUE_FULL_BORROW.ordinal()],
+                t[QUEUE_FULL_BORROWED.ordinal()]);
         group.add("servletFilterToCompletion", t[FILTER.ordinal()], t[RESPONSE.ordinal()]);
         group.add("clientSendToReceipt", request.startedMs(), request.responseMs());
     }
@@ -235,15 +351,33 @@ final class QueuedIngressDiagnostics {
 
         Map<String, Object> summary() {
             var stages = new LinkedHashMap<String, Object>();
-            durations.forEach((name, values) -> {
-                values.sort(Long::compare);
-                int n = values.size();
-                stages.put(name, Map.of("count", n, "p95Ms", values.get((int) Math.ceil(.95 * n) - 1),
-                        "p99Ms", values.get((int) Math.ceil(.99 * n) - 1)));
-            });
-            return Map.of("sent", requests, "matchedTraces", traces, "schemaMismatch", mismatches,
-                    "serverStatusVsClientOutcome", statusDifferences,
-                    "negativeDurations", clockReversals, "stageTimingsMs", stages);
+            durations.forEach(
+                    (name, values) -> {
+                        values.sort(Long::compare);
+                        int n = values.size();
+                        stages.put(
+                                name,
+                                Map.of(
+                                        "count",
+                                        n,
+                                        "p95Ms",
+                                        values.get((int) Math.ceil(.95 * n) - 1),
+                                        "p99Ms",
+                                        values.get((int) Math.ceil(.99 * n) - 1)));
+                    });
+            return Map.of(
+                    "sent",
+                    requests,
+                    "matchedTraces",
+                    traces,
+                    "schemaMismatch",
+                    mismatches,
+                    "serverStatusVsClientOutcome",
+                    statusDifferences,
+                    "negativeDurations",
+                    clockReversals,
+                    "stageTimingsMs",
+                    stages);
         }
     }
 }

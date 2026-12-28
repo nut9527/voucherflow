@@ -32,17 +32,21 @@ final class HttpObservationFilter extends OncePerRequestFilter {
     private final MeterRegistry registry;
     private final String role;
     private final Counter storeCapacityErrors;
+
     @Value("${voucherflow.load.verify-flow:false}")
     private boolean diagnosticTimings;
+
     private final ConcurrentHashMap<Key, Meters> meters = new ConcurrentHashMap<>();
 
-    HttpObservationFilter(MeterRegistry registry, @Value("${voucherflow.runtime.role:store}") String role) {
+    HttpObservationFilter(
+            MeterRegistry registry, @Value("${voucherflow.runtime.role:store}") String role) {
         this.registry = registry;
         storeCapacityErrors = registry.counter("vf.store.capacity.errors");
-        this.role = switch (role) {
-            case "store", "hot", "result", "worker" -> role;
-            default -> "unknown";
-        };
+        this.role =
+                switch (role) {
+                    case "store", "hot", "result", "worker" -> role;
+                    default -> "unknown";
+                };
     }
 
     @Override
@@ -51,12 +55,19 @@ final class HttpObservationFilter extends OncePerRequestFilter {
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+    protected void doFilterInternal(
+            HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         var sample = new Sample(request, response);
-        var output = sample.route.equals("direct") && !diagnosticTimings ? response : new OnCommittedResponseWrapper(response) {
-            @Override protected void onResponseCommitted() { sample.setTimings(); }
-        };
+        var output =
+                sample.route.equals("direct") && !diagnosticTimings
+                        ? response
+                        : new OnCommittedResponseWrapper(response) {
+                            @Override
+                            protected void onResponseCommitted() {
+                                sample.setTimings();
+                            }
+                        };
         HttpObservation.enter(sample.trace);
         try {
             chain.doFilter(request, output);
@@ -87,9 +98,23 @@ final class HttpObservationFilter extends OncePerRequestFilter {
         final AtomicLong lastWarning = new AtomicLong();
 
         Meters(Key key) {
-            Tags tags = Tags.of("entry", key.route.equals("direct") ? "direct" : "gateway",
-                    "route", key.route, "role", role, "channel", key.channel, "operation", key.operation);
-            requests = Timer.builder("vf.http.requests").tags(tags).publishPercentiles(.95, .99).register(registry);
+            Tags tags =
+                    Tags.of(
+                            "entry",
+                            key.route.equals("direct") ? "direct" : "gateway",
+                            "route",
+                            key.route,
+                            "role",
+                            role,
+                            "channel",
+                            key.channel,
+                            "operation",
+                            key.operation);
+            requests =
+                    Timer.builder("vf.http.requests")
+                            .tags(tags)
+                            .publishPercentiles(.95, .99)
+                            .register(registry);
             failures = registry.counter("vf.http.failures", tags);
         }
     }
@@ -110,33 +135,53 @@ final class HttpObservationFilter extends OncePerRequestFilter {
             operation = operation(path);
             UUID incoming = requestId(request.getHeader("X-VF-Request-Id"));
             String hint = request.getHeader("X-VF-Route");
-            route = incoming != null && ("hot".equals(hint) || "normal".equals(hint) || "recovery".equals(hint))
-                    ? hint : "direct";
+            route =
+                    incoming != null
+                                    && ("hot".equals(hint)
+                                            || "normal".equals(hint)
+                                            || "recovery".equals(hint))
+                            ? hint
+                            : "direct";
             boolean direct = route.equals("direct");
             id = direct ? UUID.randomUUID() : incoming;
             gatewayAt = direct ? -1 : timestamp(request.getHeader("X-VF-Gateway-At"));
-            trace.channel = switch (direct ? null : request.getHeader("X-VF-Channel")) {
-                case "sql" -> "sql";
-                case "broker" -> "broker";
-                case "direct" -> "direct";
-                case "other" -> "other";
-                case null, default -> switch (operation) {
-                    case "claim", "status", "wait" -> "unknown";
-                    default -> "other";
-                };
-            };
+            trace.channel =
+                    switch (direct ? null : request.getHeader("X-VF-Channel")) {
+                        case "sql" -> "sql";
+                        case "broker" -> "broker";
+                        case "direct" -> "direct";
+                        case "other" -> "other";
+                        case null, default ->
+                                switch (operation) {
+                                    case "claim", "status", "wait" -> "unknown";
+                                    default -> "other";
+                                };
+                    };
             response.setHeader("X-VF-Request-Id", id.toString());
             if (diagnosticTimings) response.setHeader("X-VF-App-Role", role);
-            if (!direct || diagnosticTimings) response.setHeader("X-VF-App-At", Long.toString(receivedAt));
+            if (!direct || diagnosticTimings)
+                response.setHeader("X-VF-App-At", Long.toString(receivedAt));
         }
 
         void setTimings() {
             if (diagnosticTimings && trace.admitted != 0) {
-                response.setHeader("X-VF-Admission-Us", micros(trace.modeReady - start) + ","
-                        + micros(trace.admitted - trace.modeReady) + "," + micros(System.nanoTime() - trace.admitted));
+                response.setHeader(
+                        "X-VF-Admission-Us",
+                        micros(trace.modeReady - start)
+                                + ","
+                                + micros(trace.admitted - trace.modeReady)
+                                + ","
+                                + micros(System.nanoTime() - trace.admitted));
             }
-            response.setHeader("X-VF-App-Timing", micros(trace.session) + "," + micros(trace.permit)
-                    + "," + micros(trace.borrow) + "," + micros(trace.commit));
+            response.setHeader(
+                    "X-VF-App-Timing",
+                    micros(trace.session)
+                            + ","
+                            + micros(trace.permit)
+                            + ","
+                            + micros(trace.borrow)
+                            + ","
+                            + micros(trace.commit));
         }
 
         void finish() {
@@ -147,27 +192,58 @@ final class HttpObservationFilter extends OncePerRequestFilter {
             m.requests.record(elapsed, TimeUnit.NANOSECONDS);
             if (status >= 400 || failed) m.failures.increment();
             if ((status == 429 || status >= 500 || failed)
-                    && (operation.equals("redeem") || operation.equals("read")
-                        || (operation.equals("claim") && "direct".equals(trace.channel)))) {
+                    && (operation.equals("redeem")
+                            || operation.equals("read")
+                            || (operation.equals("claim") && "direct".equals(trace.channel)))) {
                 storeCapacityErrors.increment();
             }
-            boolean slow = elapsed > TimeUnit.MILLISECONDS.toNanos(operation.equals("wait") ? 2000 : 500);
+            boolean slow =
+                    elapsed > TimeUnit.MILLISECONDS.toNanos(operation.equals("wait") ? 2000 : 500);
             if (!log.isDebugEnabled()) {
                 if (!slow && status < 400 && !failed) return;
                 long previous = m.lastWarning.get();
-                if (receivedAt - previous < 1000 || !m.lastWarning.compareAndSet(previous, receivedAt)) return;
+                if (receivedAt - previous < 1000
+                        || !m.lastWarning.compareAndSet(previous, receivedAt)) return;
             }
-            (log.isDebugEnabled() ? log.atDebug() : log.atWarn()).log(
-                    "VF_HTTP id={} role={} route={} channel={} operation={} status={} failed={} gatewayAt={} appAt={}"
-                            + " durationUs={} sessionUs={} permitUs={} borrowUs={} commitUs={}",
-                    id, role, route, trace.channel, operation, status, failed || status >= 400, gatewayAt, receivedAt,
-                    micros(elapsed), micros(trace.session), micros(trace.permit), micros(trace.borrow), micros(trace.commit));
+            (log.isDebugEnabled() ? log.atDebug() : log.atWarn())
+                    .log(
+                            "VF_HTTP id={} role={} route={} channel={} operation={} status={} failed={} gatewayAt={} appAt={}"
+                                    + " durationUs={} sessionUs={} permitUs={} borrowUs={} commitUs={}",
+                            id,
+                            role,
+                            route,
+                            trace.channel,
+                            operation,
+                            status,
+                            failed || status >= 400,
+                            gatewayAt,
+                            receivedAt,
+                            micros(elapsed),
+                            micros(trace.session),
+                            micros(trace.permit),
+                            micros(trace.borrow),
+                            micros(trace.commit));
         }
 
-        @Override public void onComplete(AsyncEvent event) { finish(); }
-        @Override public void onError(AsyncEvent event) { failed = true; }
-        @Override public void onTimeout(AsyncEvent event) { failed = true; }
-        @Override public void onStartAsync(AsyncEvent event) { event.getAsyncContext().addListener(this); }
+        @Override
+        public void onComplete(AsyncEvent event) {
+            finish();
+        }
+
+        @Override
+        public void onError(AsyncEvent event) {
+            failed = true;
+        }
+
+        @Override
+        public void onTimeout(AsyncEvent event) {
+            failed = true;
+        }
+
+        @Override
+        public void onStartAsync(AsyncEvent event) {
+            event.getAsyncContext().addListener(this);
+        }
     }
 
     private static String operation(String path) {

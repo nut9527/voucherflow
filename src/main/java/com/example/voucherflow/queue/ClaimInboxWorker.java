@@ -31,11 +31,15 @@ final class ClaimInboxWorker {
     private final InboxWakeup wakeup;
     private final StockUnitPool stock;
 
-    ClaimInboxWorker(ClaimInboxWorkerMapper inbox, ClaimInboxProcessor processor,
-            Optional<InboxWakeup> wakeup, StockUnitPool stock,
+    ClaimInboxWorker(
+            ClaimInboxWorkerMapper inbox,
+            ClaimInboxProcessor processor,
+            Optional<InboxWakeup> wakeup,
+            StockUnitPool stock,
             @Value("${voucherflow.messaging.inbox-worker-parallelism:2}") int parallelism,
             @Value("${voucherflow.messaging.inbox-worker-batch-size:24}") int batchSize) {
-        if (parallelism < 1 || parallelism > 32) throw new IllegalArgumentException("SQL inbox parallelism must be 1..32");
+        if (parallelism < 1 || parallelism > 32)
+            throw new IllegalArgumentException("SQL inbox parallelism must be 1..32");
         if (batchSize < 1 || batchSize > ClaimDecisions.MAX_UNIT_POOL_BATCH) {
             throw new IllegalArgumentException("SQL inbox batch size must be 1..32");
         }
@@ -45,8 +49,10 @@ final class ClaimInboxWorker {
         this.stock = stock;
         this.parallelism = parallelism;
         this.batchSize = batchSize;
-        this.executor = Executors.newFixedThreadPool(parallelism,
-                Thread.ofPlatform().daemon().name("claim-inbox-worker-", 0).factory());
+        this.executor =
+                Executors.newFixedThreadPool(
+                        parallelism,
+                        Thread.ofPlatform().daemon().name("claim-inbox-worker-", 0).factory());
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -62,8 +68,11 @@ final class ClaimInboxWorker {
                 executor.submit(() -> consumeHints(scanner));
             }
         }
-        log.info("SQL claim inbox worker ready, threads={}, batchSize={}, integrated={}",
-                parallelism, batchSize, wakeup != null);
+        log.info(
+                "SQL claim inbox worker ready, threads={}, batchSize={}, integrated={}",
+                parallelism,
+                batchSize,
+                wakeup != null);
     }
 
     // 每实例只让一个工作线程做定期兜底。持续收到提示也按时扫描，避免遗漏安静活动。
@@ -71,7 +80,8 @@ final class ClaimInboxWorker {
         long nextScan = System.nanoTime() + SCAN_NANOS;
         while (!Thread.currentThread().isInterrupted()) {
             try {
-                long remaining = scanner ? nextScan - System.nanoTime() : TimeUnit.SECONDS.toNanos(1);
+                long remaining =
+                        scanner ? nextScan - System.nanoTime() : TimeUnit.SECONDS.toNanos(1);
                 if (remaining <= 0) {
                     // 直接办理扫描结果，即使提示队列已满也可以恢复。
                     var due = inbox.scanCampaigns(CAMPAIGNS_PER_SCAN, SCAN_GRACE_MS);
@@ -120,7 +130,10 @@ final class ClaimInboxWorker {
                         completed += processor.processRecovering(campaignId, batchSize);
                     } catch (RuntimeException failure) {
                         failed = true;
-                        log.warn("SQL claim inbox batch will retry, campaignId={}", campaignId, failure);
+                        log.warn(
+                                "SQL claim inbox batch will retry, campaignId={}",
+                                campaignId,
+                                failure);
                     }
                 }
                 if (failed) {

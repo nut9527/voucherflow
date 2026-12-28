@@ -25,7 +25,8 @@ class WorkerTimingProbeTest {
             assertThat(probe.intercept(statement("finishAndRelease", 4))).isEqualTo(4);
             pool.beforeCommit(null);
             pool.afterCommit(null, null);
-            assertThat(MDC.get("vfWorkerTiming")).containsPattern("VF_COMMIT_US \\d+ \\d+ VF_INBOX_US \\d+ \\d+ \\d+$");
+            assertThat(MDC.get("vfWorkerTiming"))
+                    .containsPattern("VF_COMMIT_US \\d+ \\d+ VF_INBOX_US \\d+ \\d+ \\d+$");
 
             pool.beforeBegin(null);
             pool.afterBegin(null, null);

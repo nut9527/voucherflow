@@ -75,8 +75,8 @@ services:
     environment:
       MYSQL_DATABASE: voucherflow
       MYSQL_USER: vf_app
-      MYSQL_PASSWORD: ${VF_DB_PASSWORD:?Run scripts/setup-local.ps1}
-      MYSQL_ROOT_PASSWORD: ${VF_MYSQL_ROOT_PASSWORD:?Run scripts/setup-local.ps1}
+      MYSQL_PASSWORD: ${VF_DB_PASSWORD:?Run scripts/ops/setup-local.ps1}
+      MYSQL_ROOT_PASSWORD: ${VF_MYSQL_ROOT_PASSWORD:?Run scripts/ops/setup-local.ps1}
       TZ: UTC
     volumes:
       - ./.local/mysql:/var/lib/mysql

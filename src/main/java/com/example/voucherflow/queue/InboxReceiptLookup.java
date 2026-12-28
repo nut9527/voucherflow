@@ -25,8 +25,15 @@ import org.springframework.dao.DataAccessException;
 /** 主库回查只读已提交的领取号。开启合批时每个实例至多一个回查正在借用连接。 */
 final class InboxReceiptLookup implements AutoCloseable {
     private static final int MAX_BATCH = 64;
-    enum Receipt { ACCEPTED, MISSING, SOLD_OUT }
+
+    enum Receipt {
+        ACCEPTED,
+        MISSING,
+        SOLD_OUT
+    }
+
     private record Key(long campaign, long user, UUID claim) {}
+
     private static final class Request {
         final Key key;
         final CompletableFuture<Receipt> result = new CompletableFuture<>();
@@ -37,7 +44,8 @@ final class InboxReceiptLookup implements AutoCloseable {
         }
 
         void finish(boolean accepted, boolean sealed) {
-            result.complete(accepted ? Receipt.ACCEPTED : sealed ? Receipt.SOLD_OUT : Receipt.MISSING);
+            result.complete(
+                    accepted ? Receipt.ACCEPTED : sealed ? Receipt.SOLD_OUT : Receipt.MISSING);
         }
     }
 
@@ -56,12 +64,20 @@ final class InboxReceiptLookup implements AutoCloseable {
     private final Thread worker;
     private volatile boolean closed;
 
-    InboxReceiptLookup(ClaimInboxAdmissionMapper inbox, MeterRegistry metrics, long waitMillis, boolean batched) {
+    InboxReceiptLookup(
+            ClaimInboxAdmissionMapper inbox,
+            MeterRegistry metrics,
+            long waitMillis,
+            boolean batched) {
         this(inbox, metrics, waitMillis, batched, null);
     }
 
-    InboxReceiptLookup(ClaimInboxAdmissionMapper inbox, MeterRegistry metrics, long waitMillis,
-            boolean batched, InboxSellouts sellouts) {
+    InboxReceiptLookup(
+            ClaimInboxAdmissionMapper inbox,
+            MeterRegistry metrics,
+            long waitMillis,
+            boolean batched,
+            InboxSellouts sellouts) {
         this(inbox, metrics, waitMillis, batched, sellouts, null);
     }
 
@@ -69,22 +85,35 @@ final class InboxReceiptLookup implements AutoCloseable {
         this(null, metrics, waitMillis, true, null, broker);
     }
 
-    private InboxReceiptLookup(ClaimInboxAdmissionMapper inbox, MeterRegistry metrics, long waitMillis,
-            boolean batched, InboxSellouts sellouts, BrokerClaimAdmissions broker) {
+    private InboxReceiptLookup(
+            ClaimInboxAdmissionMapper inbox,
+            MeterRegistry metrics,
+            long waitMillis,
+            boolean batched,
+            InboxSellouts sellouts,
+            BrokerClaimAdmissions broker) {
         this.inbox = inbox;
         this.broker = broker;
         this.sellouts = sellouts;
         this.waitMillis = waitMillis;
         borrow = broker == null ? new InboxBorrowTiming(metrics, "lookup") : null;
-        var prefix = broker == null ? "vf.claim.inbox.admission.lookup." : "vf.claim.broker.lookup.";
+        var prefix =
+                broker == null ? "vf.claim.inbox.admission.lookup." : "vf.claim.broker.lookup.";
         rows = metrics.summary(prefix + "rows");
         overloaded = metrics.counter(prefix + "overloaded");
         timeouts = metrics.counter(prefix + "timeouts");
         joined = metrics.counter(prefix + "joined");
         metrics.gauge(prefix + "depth", queue, ArrayBlockingQueue::size);
-        worker = batched || sellouts != null
-                ? Thread.ofPlatform().daemon().name(broker == null
-                        ? "vf-inbox-receipt-lookup" : "vf-broker-receipt-lookup").start(this::run) : null;
+        worker =
+                batched || sellouts != null
+                        ? Thread.ofPlatform()
+                                .daemon()
+                                .name(
+                                        broker == null
+                                                ? "vf-inbox-receipt-lookup"
+                                                : "vf-broker-receipt-lookup")
+                                .start(this::run)
+                        : null;
     }
 
     boolean check(long campaign, long user, UUID claim) {
@@ -102,8 +131,10 @@ final class InboxReceiptLookup implements AutoCloseable {
         if (worker == null) {
             rows.record(1);
             try {
-                return borrow.measure(() -> inbox.previouslyAccepted(campaign, user, claim.toString()))
-                        ? Receipt.ACCEPTED : Receipt.MISSING;
+                return borrow.measure(
+                                () -> inbox.previouslyAccepted(campaign, user, claim.toString()))
+                        ? Receipt.ACCEPTED
+                        : Receipt.MISSING;
             } catch (DataAccessException unavailable) {
                 throw new BusinessException(ErrorCode.SYSTEM_BUSY);
             }
@@ -161,7 +192,9 @@ final class InboxReceiptLookup implements AutoCloseable {
                 var campaigns = new LinkedHashMap<Long, List<Request>>();
                 for (var request : batch) {
                     if (!request.result.isDone())
-                        campaigns.computeIfAbsent(request.key.campaign, ignored -> new ArrayList<>()).add(request);
+                        campaigns
+                                .computeIfAbsent(request.key.campaign, ignored -> new ArrayList<>())
+                                .add(request);
                 }
                 campaigns.forEach(this::resolve);
             }
@@ -197,14 +230,20 @@ final class InboxReceiptLookup implements AutoCloseable {
             rows.record(owners.size());
             var sealed = new HashSet<Long>();
             var found = new HashMap<Owner, String>();
-            for (var row : borrow.measure(() ->
-                    inbox.receiptsAndSellouts(List.copyOf(owners.keySet()), List.copyOf(campaigns)))) {
+            for (var row :
+                    borrow.measure(
+                            () ->
+                                    inbox.receiptsAndSellouts(
+                                            List.copyOf(owners.keySet()),
+                                            List.copyOf(campaigns)))) {
                 if (row.userId() == null && row.claimId() == null) {
-                    if (!campaigns.contains(row.campaignId()) || !sealed.add(row.campaignId())) throw unknown();
+                    if (!campaigns.contains(row.campaignId()) || !sealed.add(row.campaignId()))
+                        throw unknown();
                 } else {
                     if (row.userId() == null || row.claimId() == null) throw unknown();
                     var owner = new Owner(row.campaignId(), row.userId());
-                    if (!owners.containsKey(owner) || found.put(owner, row.claimId()) != null) throw unknown();
+                    if (!owners.containsKey(owner) || found.put(owner, row.claimId()) != null)
+                        throw unknown();
                 }
             }
             // 仅对已封存活动装载快照。超大活动直接使用同一条 SQL 查出的本人记录，不用截断集合判否。
@@ -217,18 +256,21 @@ final class InboxReceiptLookup implements AutoCloseable {
                     snapshots.put(campaign, null);
                 }
             }
-            owners.forEach((owner, request) -> {
-                var stored = found.get(owner);
-                var snapshot = snapshots.get(owner.campaignId());
-                boolean marked = sealed.contains(owner.campaignId());
-                if ((stored != null && !request.key.claim.toString().equals(stored))
-                        || (marked && snapshot == null)
-                        || (snapshot != null && snapshot.complete() && snapshot.accepted(owner.userId()) != (stored != null))) {
-                    request.result.completeExceptionally(unknown());
-                } else {
-                    request.finish(stored != null, marked);
-                }
-            });
+            owners.forEach(
+                    (owner, request) -> {
+                        var stored = found.get(owner);
+                        var snapshot = snapshots.get(owner.campaignId());
+                        boolean marked = sealed.contains(owner.campaignId());
+                        if ((stored != null && !request.key.claim.toString().equals(stored))
+                                || (marked && snapshot == null)
+                                || (snapshot != null
+                                        && snapshot.complete()
+                                        && snapshot.accepted(owner.userId()) != (stored != null))) {
+                            request.result.completeExceptionally(unknown());
+                        } else {
+                            request.finish(stored != null, marked);
+                        }
+                    });
         } catch (RuntimeException unavailable) {
             for (var request : requests) request.result.completeExceptionally(unavailable);
         }
@@ -246,14 +288,23 @@ final class InboxReceiptLookup implements AutoCloseable {
                     for (var request : requests) waiting.remove(request.key, request);
                 }
             }
-            var users = requests.stream().filter(r -> !r.result.isDone()).map(r -> r.key.user).distinct().toList();
+            var users =
+                    requests.stream()
+                            .filter(r -> !r.result.isDone())
+                            .map(r -> r.key.user)
+                            .distinct()
+                            .toList();
             if (users.isEmpty()) return;
             rows.record(users.size());
             var found = new HashMap<Long, String>();
-            var matches = broker == null ? borrow.measure(() -> inbox.existing(campaign, users))
-                    : broker.confirmedForCampaign(campaign, users);
+            var matches =
+                    broker == null
+                            ? borrow.measure(() -> inbox.existing(campaign, users))
+                            : broker.confirmedForCampaign(campaign, users);
             for (var row : matches) {
-                if (row.claimId() == null || !users.contains(row.userId()) || found.put(row.userId(), row.claimId()) != null)
+                if (row.claimId() == null
+                        || !users.contains(row.userId())
+                        || found.put(row.userId(), row.claimId()) != null)
                     throw new IllegalStateException("Invalid inbox receipt");
             }
             for (var request : requests) {

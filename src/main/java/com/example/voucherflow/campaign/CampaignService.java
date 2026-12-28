@@ -1,14 +1,5 @@
 package com.example.voucherflow.campaign;
 
-import java.time.Clock;
-import java.time.Instant;
-import java.time.temporal.ChronoUnit;
-import java.util.Objects;
-import java.util.stream.IntStream;
-
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
-
 import com.example.voucherflow.campaign.cache.CampaignCacheInvalidator;
 import com.example.voucherflow.campaign.mapper.CampaignMapper;
 import com.example.voucherflow.campaign.model.CampaignRow;
@@ -23,17 +14,30 @@ import com.example.voucherflow.common.PageResult;
 import com.example.voucherflow.fulfillment.FulfillmentProperties;
 import com.example.voucherflow.identity.CurrentUser;
 import com.example.voucherflow.inventory.StockUnitPool;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Objects;
+import java.util.stream.IntStream;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 管理活动草稿、发布与停用，在事务提交后使详情缓存失效。 */
 @Service
 public class CampaignService {
     @org.springframework.beans.factory.annotation.Value("${voucherflow.inventory.local-buckets:8}")
     private int localBuckets = 8;
-    @org.springframework.beans.factory.annotation.Value("${voucherflow.inventory.single-ledger:false}")
+
+    @org.springframework.beans.factory.annotation.Value(
+            "${voucherflow.inventory.single-ledger:false}")
     private boolean singleLedger;
-    @org.springframework.beans.factory.annotation.Value("${voucherflow.messaging.sql-default:${VF_CLAIM_SQL_DEFAULT:false}}")
+
+    @org.springframework.beans.factory.annotation.Value(
+            "${voucherflow.messaging.sql-default:${VF_CLAIM_SQL_DEFAULT:false}}")
     private boolean sqlDefault;
-    @org.springframework.beans.factory.annotation.Value("${voucherflow.messaging.inbox-capacity-per-campaign:${VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN:512}}")
+
+    @org.springframework.beans.factory.annotation.Value(
+            "${voucherflow.messaging.inbox-capacity-per-campaign:${VF_CLAIM_INBOX_CAPACITY_PER_CAMPAIGN:512}}")
     private int inboxCapacity = 512;
 
     private final CampaignMapper mapper;
@@ -73,14 +77,27 @@ public class CampaignService {
     public CampaignDtos.Created create(CampaignDtos.DraftRequest request) {
         long adminId = currentUser.requireAdminId();
         policy.validateDraft(request);
-        boolean useInbox = sqlDefault && request.claimMode() == ClaimMode.QUEUED
-                && request.fulfillmentMode() == FulfillmentMode.LOCAL
-                && request.claimEngineVersion() == null && request.claimDispatch() == null;
-        int engine = useInbox ? CampaignRow.UNIT_POOL_ENGINE
-                : Objects.requireNonNullElse(request.claimEngineVersion(), CampaignRow.COUNTED_ENGINE);
-        ClaimDispatch dispatch = useInbox ? ClaimDispatch.SQL_INBOX
-                : Objects.requireNonNullElse(request.claimDispatch(), ClaimDispatch.BROKER);
-        policy.validateDispatch(dispatch, request.claimMode(), request.fulfillmentMode(), engine, ErrorCode.VALIDATION_ERROR);
+        boolean useInbox =
+                sqlDefault
+                        && request.claimMode() == ClaimMode.QUEUED
+                        && request.fulfillmentMode() == FulfillmentMode.LOCAL
+                        && request.claimEngineVersion() == null
+                        && request.claimDispatch() == null;
+        int engine =
+                useInbox
+                        ? CampaignRow.UNIT_POOL_ENGINE
+                        : Objects.requireNonNullElse(
+                                request.claimEngineVersion(), CampaignRow.COUNTED_ENGINE);
+        ClaimDispatch dispatch =
+                useInbox
+                        ? ClaimDispatch.SQL_INBOX
+                        : Objects.requireNonNullElse(request.claimDispatch(), ClaimDispatch.BROKER);
+        policy.validateDispatch(
+                dispatch,
+                request.claimMode(),
+                request.fulfillmentMode(),
+                engine,
+                ErrorCode.VALIDATION_ERROR);
         CampaignRow row = new CampaignRow();
         row.setName(request.name().strip());
         row.setDescription(request.description() == null ? "" : request.description());
@@ -91,7 +108,8 @@ public class CampaignService {
         row.setClaimEngineVersion(engine);
         row.setClaimDispatch(dispatch);
         row.setStockBucketCount(localBuckets);
-        row.setLocalLedgerVersion(singleLedger && request.fulfillmentMode() == FulfillmentMode.LOCAL ? 2 : 1);
+        row.setLocalLedgerVersion(
+                singleLedger && request.fulfillmentMode() == FulfillmentMode.LOCAL ? 2 : 1);
         row.setTotalStock(request.totalStock());
         row.setAvailableStock(request.totalStock());
         row.setStatus(CampaignStatus.DRAFT);
@@ -120,30 +138,43 @@ public class CampaignService {
                 status -> {
                     CampaignRow row = lock(id);
                     requireStatus(row, CampaignStatus.DRAFT);
-                    boolean queuedLocal = request.claimMode() == ClaimMode.QUEUED
-                            && request.fulfillmentMode() == FulfillmentMode.LOCAL;
-                    int engine = Objects.requireNonNullElse(request.claimEngineVersion(),
-                            queuedLocal ? row.getClaimEngineVersion() : CampaignRow.COUNTED_ENGINE);
-                    ClaimDispatch dispatch = Objects.requireNonNullElse(request.claimDispatch(), row.getClaimDispatch());
-                    policy.validateDispatch(dispatch, request.claimMode(), request.fulfillmentMode(), engine, ErrorCode.VALIDATION_ERROR);
-                    requireStore(request.storeId());
-                    var params = new CampaignMapper.UpdateDraftParams(
-                            request.name().strip(),
-                            request.description() == null ? "" : request.description(),
-                            request.totalStock(),
-                            millis(request.startAt()),
-                            millis(request.endAt()),
-                            millis(request.redeemEndAt()),
-                            request.fulfillmentMode(),
-                            request.supplierId(),
-                            request.productCode(),
-                            request.contractVersion(),
-                            request.storeId(),
-                            request.redeemableItem().strip(),
-                            request.usageRules().strip(),
+                    boolean queuedLocal =
+                            request.claimMode() == ClaimMode.QUEUED
+                                    && request.fulfillmentMode() == FulfillmentMode.LOCAL;
+                    int engine =
+                            Objects.requireNonNullElse(
+                                    request.claimEngineVersion(),
+                                    queuedLocal
+                                            ? row.getClaimEngineVersion()
+                                            : CampaignRow.COUNTED_ENGINE);
+                    ClaimDispatch dispatch =
+                            Objects.requireNonNullElse(
+                                    request.claimDispatch(), row.getClaimDispatch());
+                    policy.validateDispatch(
+                            dispatch,
                             request.claimMode(),
+                            request.fulfillmentMode(),
                             engine,
-                            dispatch);
+                            ErrorCode.VALIDATION_ERROR);
+                    requireStore(request.storeId());
+                    var params =
+                            new CampaignMapper.UpdateDraftParams(
+                                    request.name().strip(),
+                                    request.description() == null ? "" : request.description(),
+                                    request.totalStock(),
+                                    millis(request.startAt()),
+                                    millis(request.endAt()),
+                                    millis(request.redeemEndAt()),
+                                    request.fulfillmentMode(),
+                                    request.supplierId(),
+                                    request.productCode(),
+                                    request.contractVersion(),
+                                    request.storeId(),
+                                    request.redeemableItem().strip(),
+                                    request.usageRules().strip(),
+                                    request.claimMode(),
+                                    engine,
+                                    dispatch);
                     requireOne(mapper.updateDraft(id, params));
                     invalidator.evictAfterCommit(id);
                     return toAdminDetail(find(id));
@@ -217,18 +248,20 @@ public class CampaignService {
     public PageResult<CampaignDtos.Summary> publicPage(PageQuery query, Long storeId) {
         Instant now = clock.instant();
         // 多读一条判断是否还有下一页，同一页使用同一个时间点计算领取阶段。
-        var rows = mapper.findPublicPage(query.afterId(), query.size() + 1, storeId).stream()
-                .map(
-                        row -> new CampaignDtos.Summary(
-                                row.getId().toString(),
-                                row.getName(),
-                                row.getTotalStock(),
-                                row.getStatus(),
-                                policy.phase(row, now),
-                                row.getStartAt(),
-                                row.getEndAt(),
-                                Objects.toString(row.getStoreId(), null)))
-                .toList();
+        var rows =
+                mapper.findPublicPage(query.afterId(), query.size() + 1, storeId).stream()
+                        .map(
+                                row ->
+                                        new CampaignDtos.Summary(
+                                                row.getId().toString(),
+                                                row.getName(),
+                                                row.getTotalStock(),
+                                                row.getStatus(),
+                                                policy.phase(row, now),
+                                                row.getStartAt(),
+                                                row.getEndAt(),
+                                                Objects.toString(row.getStoreId(), null)))
+                        .toList();
         return PageResult.of(rows, query.size(), CampaignDtos.Summary::id);
     }
 
@@ -239,9 +272,10 @@ public class CampaignService {
 
     public PageResult<CampaignDtos.AdminDetail> adminPage(PageQuery query) {
         currentUser.requireAdminId();
-        var rows = mapper.findAdminPage(query.afterId(), query.size() + 1).stream()
-                .map(this::toAdminDetail)
-                .toList();
+        var rows =
+                mapper.findAdminPage(query.afterId(), query.size() + 1).stream()
+                        .map(this::toAdminDetail)
+                        .toList();
         return PageResult.of(rows, query.size(), CampaignDtos.AdminDetail::id);
     }
 

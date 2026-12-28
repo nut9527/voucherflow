@@ -1,7 +1,6 @@
 package com.example.voucherflow.queue;
 
 import java.util.UUID;
-
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;

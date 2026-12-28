@@ -145,18 +145,23 @@ class InboxWakeupTest {
         wakeup = new InboxWakeup(redis, metrics, 60_000, 16);
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
-        when(redis.convertAndSend(InboxWakeup.CHANNEL, "42")).thenAnswer(call -> {
-            started.countDown();
-            release.await(5, TimeUnit.SECONDS);
-            throw new IllegalStateException("Redis unavailable");
-        }).thenReturn(1L);
+        when(redis.convertAndSend(InboxWakeup.CHANNEL, "42"))
+                .thenAnswer(
+                        call -> {
+                            started.countDown();
+                            release.await(5, TimeUnit.SECONDS);
+                            throw new IllegalStateException("Redis unavailable");
+                        })
+                .thenReturn(1L);
         wakeup.committed(42, 16);
         try {
             assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
-            CompletableFuture.runAsync(() -> {
-                wakeup.committed(42, 9);
-                wakeup.committed(42, 7);
-            }).get(2, TimeUnit.SECONDS);
+            CompletableFuture.runAsync(
+                            () -> {
+                                wakeup.committed(42, 9);
+                                wakeup.committed(42, 7);
+                            })
+                    .get(2, TimeUnit.SECONDS);
             assertThat(metrics.get("vf.claim.inbox.wakeup.early").counter().count()).isEqualTo(1);
         } finally {
             release.countDown();
@@ -191,7 +196,9 @@ class InboxWakeupTest {
         when(processor.processRecovering(42, 32)).thenReturn(32, 2);
         wakeup.offer(42);
         wakeup.offer(43);
-        var worker = new ClaimInboxWorker(inbox, processor, Optional.of(wakeup), mock(StockUnitPool.class), 1, 32);
+        var worker =
+                new ClaimInboxWorker(
+                        inbox, processor, Optional.of(wakeup), mock(StockUnitPool.class), 1, 32);
         try {
             worker.start();
             verify(processor, timeout(3000).times(2)).processRecovering(42, 32);
@@ -210,7 +217,9 @@ class InboxWakeupTest {
         var inbox = mock(ClaimInboxWorkerMapper.class);
         var processor = mock(ClaimInboxProcessor.class);
         var stock = mock(StockUnitPool.class);
-        when(inbox.scanCampaigns(16, ClaimInboxWorker.SCAN_GRACE_MS)).thenReturn(List.of(42L)).thenReturn(List.of());
+        when(inbox.scanCampaigns(16, ClaimInboxWorker.SCAN_GRACE_MS))
+                .thenReturn(List.of(42L))
+                .thenReturn(List.of());
         when(processor.processRecovering(42, 32)).thenReturn(32, 2);
         var worker = new ClaimInboxWorker(inbox, processor, Optional.of(wakeup), stock, 1, 32);
         try {

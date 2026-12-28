@@ -22,7 +22,8 @@ public final class InboxBatchTiming implements AutoCloseable {
     private InboxBatchTiming() {}
 
     static void timeout(UUID claimId, boolean withdrawn) {
-        if (log.isDebugEnabled()) log.debug("VF_INBOX_TIMEOUT {} {} {}", System.currentTimeMillis(), claimId, withdrawn);
+        if (log.isDebugEnabled())
+            log.debug("VF_INBOX_TIMEOUT {} {} {}", System.currentTimeMillis(), claimId, withdrawn);
     }
 
     record Take(long takenNanos, int depth) {}
@@ -77,16 +78,35 @@ public final class InboxBatchTiming implements AutoCloseable {
         return duration;
     }
 
-    void began() { begin = elapsed(); }
-    void checkedExisting() { existing = elapsed(); }
-    void checkedCampaign() { campaign = elapsed(); }
-    void lockedSlots() { lockSlots = elapsed(); }
+    void began() {
+        begin = elapsed();
+    }
+
+    void checkedExisting() {
+        existing = elapsed();
+    }
+
+    void checkedCampaign() {
+        campaign = elapsed();
+    }
+
+    void lockedSlots() {
+        lockSlots = elapsed();
+    }
+
     void beforeOccupy() {
         previous = System.nanoTime();
         occupyStart = previous - start;
     }
-    void occupied() { occupy = elapsed(); }
-    void inserted() { insert = elapsed(); }
+
+    void occupied() {
+        occupy = elapsed();
+    }
+
+    void inserted() {
+        insert = elapsed();
+    }
+
     void beforeCommit() {
         previous = System.nanoTime();
         finishStart = previous - start;
@@ -97,22 +117,58 @@ public final class InboxBatchTiming implements AutoCloseable {
         total = previous - start;
     }
 
-    long totalNanos() { return total; }
+    long totalNanos() {
+        return total;
+    }
 
     // 无 JDBC 探针时不以事务模板退出时间替代实际提交返回。
-    long commitReturnedAt() { return jdbcCommit < 0 ? 0 : start + commitStart + jdbcCommit; }
+    long commitReturnedAt() {
+        return jdbcCommit < 0 ? 0 : start + commitStart + jdbcCommit;
+    }
 
-    void write(long campaignId, int attempt, String outcome, int rows, String waits, String claimIds, Take take) {
+    void write(
+            long campaignId,
+            int attempt,
+            String outcome,
+            int rows,
+            String waits,
+            String claimIds,
+            Take take) {
         if (!log.isDebugEnabled()) return;
         // 日志返回时才知道耗时。随同一写线程的下一条输出，重试时仍按原事务起点配对。
         String prefix = previousLog.get();
         long from = System.nanoTime();
-        log.debug("{}VF_INBOX_BATCH {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} trace {} {} {} {} {} {} {} {} take {} {} {}",
-                prefix, campaignId, epochMs, attempt,
-                outcome, rows, begin, existing, campaign, lockSlots, occupy, insert, finish, total,
-                jdbcCommit, restoreAutoCommit, connectionClose, waits, Thread.currentThread().getName(), connectionId,
-                occupyStart, finishStart, commitStart, restoreStart, closeStart, claimIds,
-                take == null ? -1 : take.takenNanos(), take == null ? -1 : take.depth(), start);
+        log.debug(
+                "{}VF_INBOX_BATCH {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} trace {} {} {} {} {} {} {} {} take {} {} {}",
+                prefix,
+                campaignId,
+                epochMs,
+                attempt,
+                outcome,
+                rows,
+                begin,
+                existing,
+                campaign,
+                lockSlots,
+                occupy,
+                insert,
+                finish,
+                total,
+                jdbcCommit,
+                restoreAutoCommit,
+                connectionClose,
+                waits,
+                Thread.currentThread().getName(),
+                connectionId,
+                occupyStart,
+                finishStart,
+                commitStart,
+                restoreStart,
+                closeStart,
+                claimIds,
+                take == null ? -1 : take.takenNanos(),
+                take == null ? -1 : take.depth(),
+                start);
         long to = System.nanoTime();
         previousLog.set("VF_PREV_BATCH_NS " + start + " " + from + " " + to + " ");
     }

@@ -102,8 +102,8 @@ if ($BatchTrace -and $Window -ne 'Sustained') {
 if ($Window -ne 'Worker' -and $PSBoundParameters.ContainsKey('WorkerSlots')) {
     throw 'WorkerSlots 仅用于隔离的 Worker 消费实验'
 }
-. (Join-Path $PSScriptRoot 'project-runtime.ps1')
-$root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'lib/project-runtime.ps1')
+$root = Get-VfProjectRoot
 $temporary = Join-Path $root '.local/tmp'
 $id = [guid]::NewGuid().ToString('N')
 $tag = "vf-claim-check:$id"
@@ -210,9 +210,9 @@ try {
                 gatewayScriptSha256 = 'deploy/gateway/nginx-bench.conf'
                 gatewayClientScriptSha256 = 'scripts/p0/socket-peer.mjs'
                 lookupSha256 = 'deploy/gateway/lookup-recovery.inc'
-                resultOverlaySha256 = 'deploy/compose.claim-result-bench.yaml'
+                resultOverlaySha256 = 'deploy/bench/compose.claim-result-bench.yaml'
             }
-            if ($ApiTier1) { $files.apiTierOverlaySha256 = 'deploy/compose.claim-api-tier1-bench.yaml' }
+            if ($ApiTier1) { $files.apiTierOverlaySha256 = 'deploy/bench/compose.claim-api-tier1-bench.yaml' }
         }
         $checks = @('multi:observe', 'multi:enforce', 'soldout:enforce')
         if ($SqlAdmission) { $checks = @("multi:$SqlAdmission", "soldout:$SqlAdmission") }
@@ -267,7 +267,7 @@ try {
         $candidate.MysqlLogSamples = $MysqlLogSamples.IsPresent
         $candidate.MysqlGroupNoDelayCount = $MysqlGroupNoDelayCount
         $candidate.InboxWakeupRows = $InboxWakeupRows
-        . (Join-Path $PSScriptRoot 'unified-claim.ps1')
+        . (Join-Path $PSScriptRoot 'bench/unified-claim.ps1')
         Invoke-UnifiedClaimSeries -Common $candidate -Compare:($Window -eq 'UnifiedCompare') `
             -Engine $GatewayEngine -Split:$SeparateResultApi -Policy $SqlFeedbackPolicy -Fresh:($ConnectionPlan -eq 'fixed') `
             -Image $tag -ExpectedImages $images -JarHash $deploymentJarSha256 -Build $BuildDirectory -Offline:$MavenOffline
@@ -289,7 +289,7 @@ try {
         }
         $candidate.GatewayEngine = $GatewayEngine
         if ($SeparateResultApi) {
-            . (Join-Path $PSScriptRoot 'queue-capacity-milestone.ps1')
+            . (Join-Path $PSScriptRoot 'bench/queue-capacity-milestone.ps1')
             $candidate.ResultApiConnections = 2
             $expectedWorkerTier = if ($WorkerTier1) { 1 } else { 4 }
         }
@@ -301,7 +301,7 @@ try {
             $lookup = if ($SeparateResultApi) { 'lookup-recovery.inc' } else { 'lookup-hot.inc' }
             $lookupHash = (Get-FileHash -LiteralPath (Join-Path $root 'deploy/gateway' $lookup)).Hash
             if ($SeparateResultApi) {
-                $overlayHash = (Get-FileHash -LiteralPath (Join-Path $root 'deploy/compose.claim-result-bench.yaml')).Hash
+                $overlayHash = (Get-FileHash -LiteralPath (Join-Path $root 'deploy/bench/compose.claim-result-bench.yaml')).Hash
             }
             $nginxImage = docker image inspect --format '{{.Id}}' public.ecr.aws/docker/library/nginx:1.28.0-alpine
             if ($LASTEXITCODE -or !$nginxImage) { throw '未找到 Nginx 对照镜像' }
@@ -363,7 +363,7 @@ try {
                 throw "Routing $mode 制品或核账异常，停止对照"
             }
             if ($round.NewRate -ge 0) {
-                $check = node scripts/p0/routing-report.mjs $runs[-1] | ConvertFrom-Json
+                $check = node (Join-Path $root 'scripts/p0/routing-report.mjs') (Join-Path $root $runs[-1]) | ConvertFrom-Json
                 if ($LASTEXITCODE -or $row.connectionPlan.freshPerSecond -ne $round.NewRate -or
                         !$check.runs[0].claim.plan.verified) {
                     throw "Routing $entryCase 新建连接与计划不符，停止对照"

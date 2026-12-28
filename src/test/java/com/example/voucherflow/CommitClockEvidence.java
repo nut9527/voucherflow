@@ -3,24 +3,46 @@ package com.example.voucherflow;
 import java.util.EnumMap;
 import java.util.List;
 
-/** Bounds for mapping a wall timestamp from the commit clock onto the load client's monotonic timeline. */
+/**
+ * Bounds for mapping a wall timestamp from the commit clock onto the load client's monotonic
+ * timeline.
+ */
 final class CommitClockEvidence {
     private static final long NANOS_PER_MS = 1_000_000;
 
     private CommitClockEvidence() {}
 
-    enum Phase { BEFORE, DURING, AFTER }
+    enum Phase {
+        BEFORE,
+        DURING,
+        AFTER
+    }
 
     record Sample(Phase phase, long lowerOffsetMs, long upperOffsetMs) {
-        static Sample of(Phase phase, long clientBeforeEpochNanos, long clientAfterEpochNanos, long sourceEpochMicros) {
-            long lower = Math.floorDiv(clientBeforeEpochNanos, NANOS_PER_MS) - ceilDiv(sourceEpochMicros, 1_000);
-            long upper = ceilDiv(clientAfterEpochNanos, NANOS_PER_MS) - Math.floorDiv(sourceEpochMicros, 1_000);
+        static Sample of(
+                Phase phase,
+                long clientBeforeEpochNanos,
+                long clientAfterEpochNanos,
+                long sourceEpochMicros) {
+            long lower =
+                    Math.floorDiv(clientBeforeEpochNanos, NANOS_PER_MS)
+                            - ceilDiv(sourceEpochMicros, 1_000);
+            long upper =
+                    ceilDiv(clientAfterEpochNanos, NANOS_PER_MS)
+                            - Math.floorDiv(sourceEpochMicros, 1_000);
             return new Sample(phase, lower, upper);
         }
     }
 
-    record Bounds(boolean valid, String source, int sampleCount, int beforeSamples, int duringSamples, int afterSamples,
-            Long lowerClientOffsetMs, Long upperClientOffsetMs) {
+    record Bounds(
+            boolean valid,
+            String source,
+            int sampleCount,
+            int beforeSamples,
+            int duringSamples,
+            int afterSamples,
+            Long lowerClientOffsetMs,
+            Long upperClientOffsetMs) {
         long earliest(long sourceMs) {
             return sourceMs + lowerClientOffsetMs;
         }
@@ -47,10 +69,18 @@ final class CommitClockEvidence {
             intersectionUpper = Math.min(intersectionUpper, sample.upperOffsetMs);
         }
         // Overlapping readings support a common clock offset. Retain the full observed uncertainty.
-        boolean valid = numberByPhase.size() == Phase.values().length && intersectionLower <= intersectionUpper;
-        return new Bounds(valid, source, samples.size(), numberByPhase.getOrDefault(Phase.BEFORE, 0),
-                numberByPhase.getOrDefault(Phase.DURING, 0), numberByPhase.getOrDefault(Phase.AFTER, 0),
-                valid ? lowest : null, valid ? highest : null);
+        boolean valid =
+                numberByPhase.size() == Phase.values().length
+                        && intersectionLower <= intersectionUpper;
+        return new Bounds(
+                valid,
+                source,
+                samples.size(),
+                numberByPhase.getOrDefault(Phase.BEFORE, 0),
+                numberByPhase.getOrDefault(Phase.DURING, 0),
+                numberByPhase.getOrDefault(Phase.AFTER, 0),
+                valid ? lowest : null,
+                valid ? highest : null);
     }
 
     static long ceilDiv(long value, long divisor) {

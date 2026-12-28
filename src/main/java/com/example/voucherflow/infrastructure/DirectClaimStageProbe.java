@@ -17,8 +17,13 @@ import org.springframework.transaction.TransactionExecutionListener;
 @Component
 @ConditionalOnProperty(name = "logging.level.vf.load.directClaim", havingValue = "DEBUG")
 @Intercepts({
-    @Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class}),
-    @Signature(type = Executor.class, method = "query",
+    @Signature(
+            type = Executor.class,
+            method = "update",
+            args = {MappedStatement.class, Object.class}),
+    @Signature(
+            type = Executor.class,
+            method = "query",
             args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class})
 })
 final class DirectClaimStageProbe implements Interceptor, TransactionExecutionListener {

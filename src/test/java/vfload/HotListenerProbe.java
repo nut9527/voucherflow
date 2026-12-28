@@ -26,11 +26,17 @@ import tools.jackson.databind.SerializationFeature;
 /** Test-only probe of this hot API's own loopback listener. No HTTP requests or payloads. */
 public final class HotListenerProbe implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(HotListenerProbe.class);
-    private static final Set<String> COUNTERS = Set.of("ListenOverflows", "ListenDrops", "TCPReqQFullDrop",
-            "TCPReqQFullDoCookies", "SyncookiesSent");
+    private static final Set<String> COUNTERS =
+            Set.of(
+                    "ListenOverflows",
+                    "ListenDrops",
+                    "TCPReqQFullDrop",
+                    "TCPReqQFullDoCookies",
+                    "SyncookiesSent");
     private final ObjectWriter json;
-    private final ScheduledExecutorService sampler = Executors.newSingleThreadScheduledExecutor(
-            Thread.ofPlatform().daemon().name("vf-load-listener").factory());
+    private final ScheduledExecutorService sampler =
+            Executors.newSingleThreadScheduledExecutor(
+                    Thread.ofPlatform().daemon().name("vf-load-listener").factory());
 
     public HotListenerProbe(ObjectMapper mapper) {
         json = mapper.writer().without(SerializationFeature.INDENT_OUTPUT);
@@ -38,7 +44,10 @@ public final class HotListenerProbe implements AutoCloseable {
 
     @EventListener
     void start(ApplicationReadyEvent ready) {
-        int port = ready.getApplicationContext().getEnvironment().getProperty("local.server.port", Integer.class, 0);
+        int port =
+                ready.getApplicationContext()
+                        .getEnvironment()
+                        .getProperty("local.server.port", Integer.class, 0);
         if (port <= 0) return;
         var endpoint = new InetSocketAddress("127.0.0.1", port);
         sampler.scheduleWithFixedDelay(() -> sample(endpoint), 0, 500, TimeUnit.MILLISECONDS);
@@ -48,7 +57,8 @@ public final class HotListenerProbe implements AutoCloseable {
         long start = System.nanoTime();
         try {
             var data = new LinkedHashMap<String, Object>();
-            // Snapshot the listener before connecting, so this probe does not itself occupy the measured slot.
+            // Snapshot the listener before connecting, so this probe does not itself occupy the
+            // measured slot.
             data.put("kernelEpochMs", System.currentTimeMillis());
             readKernel(data, endpoint.getPort());
             long epochMs = System.currentTimeMillis();
@@ -82,7 +92,8 @@ public final class HotListenerProbe implements AutoCloseable {
         try (var reader = Files.newBufferedReader(Path.of("/proc/net/netstat"))) {
             data.putAll(counters(reader));
         } catch (IOException | SecurityException ignored) {
-            // Network namespace counters may be unavailable. Missing fields are never converted to zero.
+            // Network namespace counters may be unavailable. Missing fields are never converted to
+            // zero.
         }
         // A dual-stack Java wildcard listener can appear in tcp6 even for IPv4 connections.
         for (String table : new String[] {"tcp6", "tcp"}) {
@@ -99,7 +110,7 @@ public final class HotListenerProbe implements AutoCloseable {
     }
 
     static Map<String, Long> counters(BufferedReader reader) throws IOException {
-        for (String header; (header = reader.readLine()) != null;) {
+        for (String header; (header = reader.readLine()) != null; ) {
             if (!header.startsWith("TcpExt:")) continue;
             String values = reader.readLine();
             if (values == null || !values.startsWith("TcpExt:")) break;
@@ -121,16 +132,18 @@ public final class HotListenerProbe implements AutoCloseable {
     }
 
     static Long listenQueue(BufferedReader reader, int port) throws IOException {
-        for (String line; (line = reader.readLine()) != null;) {
+        for (String line; (line = reader.readLine()) != null; ) {
             String[] fields = line.trim().split("\\s+", 6);
             if (fields.length < 5 || !fields[0].endsWith(":")) continue;
-            // Linux emits listening sockets before established connections. Avoid walking a busy connection table.
+            // Linux emits listening sockets before established connections. Avoid walking a busy
+            // connection table.
             if (!"0A".equalsIgnoreCase(fields[3])) break;
             int address = fields[1].lastIndexOf(':'), queue = fields[4].indexOf(':');
             if (address < 0 || queue < 0) continue;
             try {
                 if (Integer.parseInt(fields[1].substring(address + 1), 16) == port)
-                    return Integer.toUnsignedLong(Integer.parseUnsignedInt(fields[4].substring(queue + 1), 16));
+                    return Integer.toUnsignedLong(
+                            Integer.parseUnsignedInt(fields[4].substring(queue + 1), 16));
             } catch (NumberFormatException ignored) {
                 // Skip malformed rows, never retain raw socket data.
             }

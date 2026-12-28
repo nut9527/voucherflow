@@ -19,7 +19,9 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 
-/** Binary stdio peer for comparing the same Java HTTP/1.1 load inside and outside the test network. */
+/**
+ * Binary stdio peer for comparing the same Java HTTP/1.1 load inside and outside the test network.
+ */
 public final class GatewayHttpPeer {
     public static final int READY = 0x56465031;
     private static final Reply END = new Reply(0, 0, 0, 0, Map.of(), new byte[0]);
@@ -32,21 +34,26 @@ public final class GatewayHttpPeer {
             if (args.length != 1) throw new IllegalArgumentException();
             URI origin = URI.create(args[0]);
             if (!args[0].equals("http://gateway:8080")
-                    && !(origin.getPort() > 0 && origin.getPort() <= 65535
+                    && !(origin.getPort() > 0
+                            && origin.getPort() <= 65535
                             && args[0].equals("http://127.0.0.1:" + origin.getPort()))) {
                 throw new IllegalArgumentException();
             }
             run(origin);
         } catch (Exception failure) {
-            // The stream contains isolated session credentials. Never print a frame or an exception message.
+            // The stream contains isolated session credentials. Never print a frame or an exception
+            // message.
             System.exit(2);
         }
     }
 
     private static HttpClient client() {
-        return HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
-                .proxy(HttpClient.Builder.NO_PROXY).followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(TIMEOUT).build();
+        return HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .proxy(HttpClient.Builder.NO_PROXY)
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(TIMEOUT)
+                .build();
     }
 
     private static void run(URI origin) throws IOException, InterruptedException {
@@ -54,8 +61,13 @@ public final class GatewayHttpPeer {
         var output = new DataOutputStream(new BufferedOutputStream(System.out, 65536));
         var replies = new LinkedBlockingQueue<Reply>();
         // A single platform thread owns stdout. Pipe backpressure cannot pin a virtual HTTP worker.
-        var writer = Thread.ofPlatform().name("vf-gateway-output").start(() -> writeReplies(replies, output));
-        try (var claims = client(); var results = client(); var tasks = Executors.newVirtualThreadPerTaskExecutor()) {
+        var writer =
+                Thread.ofPlatform()
+                        .name("vf-gateway-output")
+                        .start(() -> writeReplies(replies, output));
+        try (var claims = client();
+                var results = client();
+                var tasks = Executors.newVirtualThreadPerTaskExecutor()) {
             output.writeInt(READY);
             output.flush();
             while (true) {
@@ -84,22 +96,37 @@ public final class GatewayHttpPeer {
         }
     }
 
-    private static Reply send(int id, URI origin, HttpClient client, String path, String[] headers, byte[] body) {
+    private static Reply send(
+            int id, URI origin, HttpClient client, String path, String[] headers, byte[] body) {
         long start = System.currentTimeMillis();
         try {
-            if (!path.startsWith("/") || path.startsWith("//") || path.indexOf('#') >= 0 || path.indexOf('\\') >= 0)
-                throw new IllegalArgumentException();
-            var builder = HttpRequest.newBuilder(URI.create(origin.toString() + path)).timeout(TIMEOUT);
+            if (!path.startsWith("/")
+                    || path.startsWith("//")
+                    || path.indexOf('#') >= 0
+                    || path.indexOf('\\') >= 0) throw new IllegalArgumentException();
+            var builder =
+                    HttpRequest.newBuilder(URI.create(origin.toString() + path)).timeout(TIMEOUT);
             if (headers.length != 0) builder.headers(headers);
             if (body != null) builder.POST(HttpRequest.BodyPublishers.ofByteArray(body));
             var request = builder.build();
             start = System.currentTimeMillis();
             var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
             long end = System.currentTimeMillis();
-            return new Reply(id, start, end, response.statusCode(), response.headers().map(), response.body());
+            return new Reply(
+                    id,
+                    start,
+                    end,
+                    response.statusCode(),
+                    response.headers().map(),
+                    response.body());
         } catch (Exception failure) {
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
-            return new Reply(id, start, System.currentTimeMillis(), 0, Map.of(),
+            return new Reply(
+                    id,
+                    start,
+                    System.currentTimeMillis(),
+                    0,
+                    Map.of(),
                     failure.getClass().getSimpleName().getBytes(StandardCharsets.US_ASCII));
         }
     }
@@ -115,10 +142,17 @@ public final class GatewayHttpPeer {
         }
     }
 
-    private record Reply(int id, long start, long end, int status, Map<String, List<String>> headers, byte[] body) {
+    private record Reply(
+            int id,
+            long start,
+            long end,
+            int status,
+            Map<String, List<String>> headers,
+            byte[] body) {
         private static boolean include(String name) {
             return name.regionMatches(true, 0, "x-vf-", 0, 5)
-                    || name.regionMatches(true, 0, "x-p0-", 0, 5) || name.equalsIgnoreCase("retry-after");
+                    || name.regionMatches(true, 0, "x-p0-", 0, 5)
+                    || name.equalsIgnoreCase("retry-after");
         }
 
         void write(DataOutputStream output) throws IOException {

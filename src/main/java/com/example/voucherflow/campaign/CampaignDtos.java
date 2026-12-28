@@ -38,23 +38,72 @@ public final class CampaignDtos {
         }
 
         public DraftRequest(
-                String name, String description, int totalStock, Instant startAt, Instant endAt,
-                Instant redeemEndAt, FulfillmentMode fulfillmentMode, String supplierId, String productCode,
-                String contractVersion, Long storeId, String redeemableItem, String usageRules,
-                ClaimMode claimMode, Integer claimEngineVersion) {
-            this(name, description, totalStock, startAt, endAt, redeemEndAt, fulfillmentMode,
-                    supplierId, productCode, contractVersion, storeId, redeemableItem, usageRules,
-                    claimMode, claimEngineVersion, null);
+                String name,
+                String description,
+                int totalStock,
+                Instant startAt,
+                Instant endAt,
+                Instant redeemEndAt,
+                FulfillmentMode fulfillmentMode,
+                String supplierId,
+                String productCode,
+                String contractVersion,
+                Long storeId,
+                String redeemableItem,
+                String usageRules,
+                ClaimMode claimMode,
+                Integer claimEngineVersion) {
+            this(
+                    name,
+                    description,
+                    totalStock,
+                    startAt,
+                    endAt,
+                    redeemEndAt,
+                    fulfillmentMode,
+                    supplierId,
+                    productCode,
+                    contractVersion,
+                    storeId,
+                    redeemableItem,
+                    usageRules,
+                    claimMode,
+                    claimEngineVersion,
+                    null);
         }
 
         public DraftRequest(
-                String name, String description, int totalStock, Instant startAt, Instant endAt,
-                Instant redeemEndAt, FulfillmentMode fulfillmentMode, String supplierId, String productCode,
-                String contractVersion, Long storeId, String redeemableItem, String usageRules,
+                String name,
+                String description,
+                int totalStock,
+                Instant startAt,
+                Instant endAt,
+                Instant redeemEndAt,
+                FulfillmentMode fulfillmentMode,
+                String supplierId,
+                String productCode,
+                String contractVersion,
+                Long storeId,
+                String redeemableItem,
+                String usageRules,
                 ClaimMode claimMode) {
-            this(name, description, totalStock, startAt, endAt, redeemEndAt, fulfillmentMode,
-                    supplierId, productCode, contractVersion, storeId, redeemableItem, usageRules,
-                    claimMode, null, null);
+            this(
+                    name,
+                    description,
+                    totalStock,
+                    startAt,
+                    endAt,
+                    redeemEndAt,
+                    fulfillmentMode,
+                    supplierId,
+                    productCode,
+                    contractVersion,
+                    storeId,
+                    redeemableItem,
+                    usageRules,
+                    claimMode,
+                    null,
+                    null);
         }
     }
 

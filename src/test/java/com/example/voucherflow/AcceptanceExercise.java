@@ -31,7 +31,8 @@ final class AcceptanceExercise {
     private final String lookup;
     private final Account concurrent, disconnected, stranger;
 
-    AcceptanceExercise(QueuedClaimLoadCheck driver, DeployedPeers peers, JdbcTemplate jdbc, long campaign) {
+    AcceptanceExercise(
+            QueuedClaimLoadCheck driver, DeployedPeers peers, JdbcTemplate jdbc, long campaign) {
         this.driver = driver;
         this.peers = peers;
         this.jdbc = jdbc;
@@ -65,8 +66,10 @@ final class AcceptanceExercise {
             for (var user : List.of(concurrent, disconnected)) {
                 var pending = call(user, lookup, false, null);
                 assertThat(pending.status()).isEqualTo(200);
-                assertThat(pending.body().path("data").path("claimId").asString()).isEqualTo(id(user));
-                assertThat(pending.body().path("data").path("status").asString()).isEqualTo("QUEUED");
+                assertThat(pending.body().path("data").path("claimId").asString())
+                        .isEqualTo(id(user));
+                assertThat(pending.body().path("data").path("status").asString())
+                        .isEqualTo("QUEUED");
             }
             assertThat(call(stranger, lookup, false, null).status()).isEqualTo(404);
             receipt(disconnected, call(disconnected, "/hot" + claim, true, null));
@@ -92,8 +95,10 @@ final class AcceptanceExercise {
         var refillMs = new LinkedHashMap<String, Long>();
         for (var user : List.of(concurrent, disconnected)) {
             var decision = decision(decisions, user);
-            String ticket = user == concurrent ? originalTicket
-                    : receipt(user, call(user, "/hot" + claim, true, null));
+            String ticket =
+                    user == concurrent
+                            ? originalTicket
+                            : receipt(user, call(user, "/hot" + claim, true, null));
             String path = "/hot/api/me/claims/" + id(user);
             String key = "vf:claim:status:v1:" + user.id() + ":" + id(user);
             verifyDetail(call(user, path + "?includeVoucher=true", false, ticket), decision);
@@ -102,11 +107,14 @@ final class AcceptanceExercise {
             assertThat(driver.redis.hasKey(key)).isFalse();
             var route = user == concurrent ? "/wait" : "";
             long start = System.nanoTime();
-            verifyDetail(call(user, path + route + "?includeVoucher=true", false, ticket), decision);
-            refillMs.put(user == concurrent ? "wait" : "status",
+            verifyDetail(
+                    call(user, path + route + "?includeVoucher=true", false, ticket), decision);
+            refillMs.put(
+                    user == concurrent ? "wait" : "status",
                     TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
             assertThat(terminal(key)).as("terminal cache rebuilt from SQL").isTrue();
-            assertThat(call(stranger, path + "/wait?includeVoucher=true", false, ticket).status()).isEqualTo(404);
+            assertThat(call(stranger, path + "/wait?includeVoucher=true", false, ticket).status())
+                    .isEqualTo(404);
         }
         evidence.put("cacheRefills", refillMs.size());
         evidence.put("refillMs", refillMs);
@@ -116,7 +124,13 @@ final class AcceptanceExercise {
             String ticket = receipt(user, call(user, "/hot" + claim, true, null));
             var decision = decision(decisions, user);
             verifyDetail(call(user, lookup, false, null), decision);
-            verifyDetail(call(user, "/hot/api/me/claims/" + id(user) + "/wait?includeVoucher=true", false, ticket), decision);
+            verifyDetail(
+                    call(
+                            user,
+                            "/hot/api/me/claims/" + id(user) + "/wait?includeVoucher=true",
+                            false,
+                            ticket),
+                    decision);
         }
         evidence.put("committed", checkState(2, true));
         evidence.put("verified", true);
@@ -141,17 +155,21 @@ final class AcceptanceExercise {
     }
 
     private void verifyDetail(Response response, Decision decision) {
-        assertThat(QueuedClaimLoadCheck.InboxReceiptRecovery.verify(response, decision, campaign,
-                System.currentTimeMillis())).isEqualTo("DETAIL_VERIFIED");
+        assertThat(
+                        QueuedClaimLoadCheck.InboxReceiptRecovery.verify(
+                                response, decision, campaign, System.currentTimeMillis()))
+                .isEqualTo("DETAIL_VERIFIED");
     }
 
     private Response call(Account user, String path, boolean post, String ticket) throws Exception {
         Map<String, String> headers = ticket == null ? Map.of() : Map.of("X-Claim-Ticket", ticket);
         var request = driver.request(peers.gatewayPort(), user, path, post ? "" : null, headers);
         var response = driver.http.send(request, HttpResponse.BodyHandlers.ofString());
-        String route = path.startsWith("/hot/") ? "hot" : path.equals(lookup) ? "recovery" : "normal";
+        String route =
+                path.startsWith("/hot/") ? "hot" : path.equals(lookup) ? "recovery" : "normal";
         assertThat(response.headers().firstValue("X-VF-Route")).contains(route);
-        return new Response(response.statusCode(), driver.json.readTree(response.body()), 0, System.nanoTime());
+        return new Response(
+                response.statusCode(), driver.json.readTree(response.body()), 0, System.nanoTime());
     }
 
     private String receipt(Account user, Response response) {
@@ -169,13 +187,26 @@ final class AcceptanceExercise {
         var start = new CountDownLatch(1);
         var counts = new TreeMap<Integer, Integer>();
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            var tasks = IntStream.range(0, CONCURRENCY).mapToObj(i -> pool.submit(() -> {
-                ready.countDown();
-                if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Barrier timeout");
-                // Once committed, both the old URL and the explicit hot URL must return the original ID.
-                String path = confirmed && i % 2 == 0 ? claim : "/hot" + claim;
-                return call(concurrent, path, true, null);
-            })).toList();
+            var tasks =
+                    IntStream.range(0, CONCURRENCY)
+                            .mapToObj(
+                                    i ->
+                                            pool.submit(
+                                                    () -> {
+                                                        ready.countDown();
+                                                        if (!start.await(5, TimeUnit.SECONDS))
+                                                            throw new IllegalStateException(
+                                                                    "Barrier timeout");
+                                                        // Once committed, both the old URL and the
+                                                        // explicit hot URL must return the original
+                                                        // ID.
+                                                        String path =
+                                                                confirmed && i % 2 == 0
+                                                                        ? claim
+                                                                        : "/hot" + claim;
+                                                        return call(concurrent, path, true, null);
+                                                    }))
+                            .toList();
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
             for (var task : tasks) {
@@ -195,13 +226,19 @@ final class AcceptanceExercise {
         try (var socket = new Socket("127.0.0.1", peers.gatewayPort())) {
             socket.setSoTimeout(8000);
             socket.setSoLinger(true, 0);
-            String request = "POST /hot" + claim + " HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: "
-                    + disconnected.cookie() + "\r\nX-CSRF-TOKEN: " + disconnected.csrf()
-                    + "\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n";
+            String request =
+                    "POST /hot"
+                            + claim
+                            + " HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: "
+                            + disconnected.cookie()
+                            + "\r\nX-CSRF-TOKEN: "
+                            + disconnected.csrf()
+                            + "\r\nContent-Type: application/json\r\nContent-Length: 0\r\n\r\n";
             socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
             var status = new StringBuilder();
             var in = socket.getInputStream();
-            for (int b; (b = in.read()) >= 0 && b != '\n' && status.length() < 120;) status.append((char) b);
+            for (int b; (b = in.read()) >= 0 && b != '\n' && status.length() < 120; )
+                status.append((char) b);
             assertThat(status.toString()).startsWith("HTTP/1.1 202 ");
             checkState(2, false);
         }
@@ -210,7 +247,9 @@ final class AcceptanceExercise {
     private int interruptBeforeCommit() throws Exception {
         try (var connection = jdbc.getDataSource().getConnection()) {
             connection.setAutoCommit(false);
-            try (var lock = connection.prepareStatement("""
+            try (var lock =
+                    connection.prepareStatement(
+                            """
                     SELECT slot_id FROM claim_inbox_slots
                     WHERE campaign_id=? AND occupied=TRUE FOR UPDATE
                     """)) {
@@ -232,7 +271,9 @@ final class AcceptanceExercise {
 
     private static int awaitSlotWait(Connection connection) throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        try (var waiters = connection.prepareStatement("""
+        try (var waiters =
+                connection.prepareStatement(
+                        """
                 SELECT COUNT(DISTINCT w.REQUESTING_THREAD_ID)
                 FROM performance_schema.data_lock_waits w
                 JOIN performance_schema.threads t ON t.THREAD_ID=w.BLOCKING_THREAD_ID
@@ -256,32 +297,56 @@ final class AcceptanceExercise {
         return jdbc.queryForObject(query, Integer.class, campaign);
     }
 
-    private record State(int inbox, int pending, int occupied, int decisions, int orders, int vouchers, int ledger) {}
+    private record State(
+            int inbox,
+            int pending,
+            int occupied,
+            int decisions,
+            int orders,
+            int vouchers,
+            int ledger) {}
 
     private State checkState(int owners, boolean done) {
         int issued = done ? owners : 0;
         int pending = owners - issued;
-        var state = new State(count("SELECT COUNT(*) FROM claim_inbox WHERE campaign_id=?"),
-                count("SELECT COUNT(*) FROM claim_inbox WHERE campaign_id=? AND status='PENDING'"),
-                count("SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=1"),
-                count("SELECT COUNT(*) FROM claim_results WHERE campaign_id=?"),
-                count("SELECT COUNT(*) FROM fulfillment_orders WHERE campaign_id=?"),
-                count("SELECT COUNT(*) FROM user_vouchers WHERE campaign_id=?"),
-                count("SELECT COUNT(*) FROM stock_ledger WHERE campaign_id=?"));
-        assertThat(state).isEqualTo(new State(owners, pending, pending, issued, issued, issued, issued));
+        var state =
+                new State(
+                        count("SELECT COUNT(*) FROM claim_inbox WHERE campaign_id=?"),
+                        count(
+                                "SELECT COUNT(*) FROM claim_inbox WHERE campaign_id=? AND status='PENDING'"),
+                        count(
+                                "SELECT COUNT(*) FROM claim_inbox_slots WHERE campaign_id=? AND occupied=1"),
+                        count("SELECT COUNT(*) FROM claim_results WHERE campaign_id=?"),
+                        count("SELECT COUNT(*) FROM fulfillment_orders WHERE campaign_id=?"),
+                        count("SELECT COUNT(*) FROM user_vouchers WHERE campaign_id=?"),
+                        count("SELECT COUNT(*) FROM stock_ledger WHERE campaign_id=?"));
+        assertThat(state)
+                .isEqualTo(new State(owners, pending, pending, issued, issued, issued, issued));
         for (var owner : List.of(concurrent, disconnected).subList(0, owners)) {
-            assertThat(jdbc.queryForObject("""
+            assertThat(
+                            jdbc.queryForObject(
+                                    """
                     SELECT COUNT(*) FROM claim_inbox i JOIN claim_inbox_slots s
                       ON s.campaign_id=i.campaign_id AND s.slot_id=i.slot_id
                     WHERE i.campaign_id=? AND i.user_id=? AND i.claim_id=? AND i.status=? AND s.occupied=?
-                    """, Integer.class, campaign, owner.id(), id(owner), done ? "DONE" : "PENDING", !done)).isOne();
+                    """,
+                                    Integer.class,
+                                    campaign,
+                                    owner.id(),
+                                    id(owner),
+                                    done ? "DONE" : "PENDING",
+                                    !done))
+                    .isOne();
         }
-        assertThat(count("""
+        assertThat(
+                        count(
+                                """
                 SELECT COUNT(*) FROM claim_inbox i JOIN claim_results r
                   ON r.claim_id=i.claim_id AND r.user_id=i.user_id AND r.campaign_id=i.campaign_id
                 JOIN stock_ledger l ON l.order_id=r.order_id AND l.campaign_id=i.campaign_id
                 WHERE i.campaign_id=? AND l.entry_type='LOCAL_ISSUE' AND l.delta_issued=1
-                """)).isEqualTo(issued);
+                """))
+                .isEqualTo(issued);
         return state;
     }
 }

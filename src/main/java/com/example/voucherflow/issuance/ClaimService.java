@@ -1,17 +1,7 @@
 package com.example.voucherflow.issuance;
 
-import java.util.Optional;
-import java.util.UUID;
-
-import org.springframework.dao.DataAccessException;
-import org.springframework.dao.DataAccessResourceFailureException;
-import org.springframework.dao.DuplicateKeyException;
-import org.springframework.dao.PessimisticLockingFailureException;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.TransactionSystemException;
-import org.springframework.transaction.support.TransactionTemplate;
-
 import com.example.voucherflow.campaign.mapper.CampaignMapper;
+import com.example.voucherflow.campaign.model.CampaignRow;
 import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
@@ -24,13 +14,21 @@ import com.example.voucherflow.infrastructure.DirectClaimTiming;
 import com.example.voucherflow.inventory.InventoryService;
 import com.example.voucherflow.inventory.ReservationNotAcquiredException;
 import com.example.voucherflow.inventory.StockUnitPool;
-import com.example.voucherflow.campaign.model.CampaignRow;
-import com.example.voucherflow.protection.BoundedSingleFlight;
-import com.example.voucherflow.protection.DirectClaimConcurrency;
 import com.example.voucherflow.issuance.mapper.OrderMapper;
 import com.example.voucherflow.issuance.model.FulfillmentStatus;
 import com.example.voucherflow.issuance.model.OrderRow;
 import com.example.voucherflow.issuance.model.OrderView;
+import com.example.voucherflow.protection.BoundedSingleFlight;
+import com.example.voucherflow.protection.DirectClaimConcurrency;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionSystemException;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 同一用户重复领取同一活动时返回原单。本地券在领取事务中签发，供应商订单先预留库存。 */
 @Service
@@ -97,23 +95,30 @@ public class ClaimService {
                 return replayUnknown(campaignId, userId);
             } catch (DuplicateKeyException ex) {
                 // 唯一约束覆盖并发重复领取，冲突请求复用已提交订单。
-                return recoverOrder(campaignId, userId)
-                        .map(this::replay)
-                        .orElseThrow(() -> ex);
+                return recoverOrder(campaignId, userId).map(this::replay).orElseThrow(() -> ex);
             } catch (PessimisticLockingFailureException ex) {
                 // 第一次锁冲突后另开事务；两次均冲突时回查订单和已提交库存。
             }
         }
         return recoverOrder(campaignId, userId)
                 .map(this::replay)
-                .orElseThrow(() -> new BusinessException(directConcurrency.transactionScoped()
-                        ? inventoryRecovery.load(campaignId, () -> inventory.reservationFailure(campaignId))
-                        : inventory.reservationFailure(campaignId)));
+                .orElseThrow(
+                        () ->
+                                new BusinessException(
+                                        directConcurrency.transactionScoped()
+                                                ? inventoryRecovery.load(
+                                                        campaignId,
+                                                        () ->
+                                                                inventory.reservationFailure(
+                                                                        campaignId))
+                                                : inventory.reservationFailure(campaignId)));
     }
 
     private Optional<OrderView> recoverOrder(long campaignId, long userId) {
-        if (!directConcurrency.transactionScoped()) return orders.findByCampaignAndUser(campaignId, userId);
-        return orderRecovery.load(new ClaimKey(campaignId, userId),
+        if (!directConcurrency.transactionScoped())
+            return orders.findByCampaignAndUser(campaignId, userId);
+        return orderRecovery.load(
+                new ClaimKey(campaignId, userId),
                 () -> orders.findByCampaignAndUser(campaignId, userId));
     }
 
@@ -121,11 +126,15 @@ public class ClaimService {
         var timing = DirectClaimTiming.current();
         long start = timing == null ? 0 : System.nanoTime();
         try {
-            return tx.execute(status -> {
-                var lookup = campaigns.shareForDirectClaim(campaignId, userId)
-                        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
-                return issueOrReplay(lookup.campaign(), userId, lookup.orderExists());
-            });
+            return tx.execute(
+                    status -> {
+                        var lookup =
+                                campaigns
+                                        .shareForDirectClaim(campaignId, userId)
+                                        .orElseThrow(
+                                                () -> new BusinessException(ErrorCode.NOT_FOUND));
+                        return issueOrReplay(lookup.campaign(), userId, lookup.orderExists());
+                    });
         } finally {
             if (timing != null) timing.transaction(System.nanoTime() - start);
         }
@@ -134,13 +143,15 @@ public class ClaimService {
     public FulfillmentDtos.ClaimResult createForUserInCurrentTransaction(
             long campaignId, long userId) {
         // 管理端停用需取得活动独占锁，同一活动的领取共享活动状态。
-        var campaign = campaigns
-                .shareById(campaignId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        var campaign =
+                campaigns
+                        .shareById(campaignId)
+                        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         return issueOrReplay(campaign, userId, true);
     }
 
-    private FulfillmentDtos.ClaimResult issueOrReplay(CampaignRow campaign, long userId, boolean checkOrder) {
+    private FulfillmentDtos.ClaimResult issueOrReplay(
+            CampaignRow campaign, long userId, boolean checkOrder) {
         long campaignId = campaign.getId();
         if (campaign.getClaimDispatch() == ClaimDispatch.SQL_INBOX) {
             throw new IllegalStateException("Campaign requires the SQL inbox claim worker");
@@ -151,7 +162,8 @@ public class ClaimService {
             if (existing.isPresent()) return replay(existing.get());
         }
         if (campaign.getClaimEngineVersion() == CampaignRow.UNIT_POOL_ENGINE) {
-            throw new IllegalStateException("Unit pool campaign requires the unit pool claim worker");
+            throw new IllegalStateException(
+                    "Unit pool campaign requires the unit pool claim worker");
         }
         if (campaign.getFulfillmentMode() == FulfillmentMode.SUPPLIER
                 && (!fulfillment.isEnabled()
@@ -163,9 +175,10 @@ public class ClaimService {
             throw new BusinessException(ErrorCode.SYSTEM_BUSY);
         }
         boolean local = campaign.getFulfillmentMode() == FulfillmentMode.LOCAL;
-        int bucket = local
-                ? inventory.issueLocalInCurrentTransaction(campaign, userId)
-                : inventory.reserveInCurrentTransaction(campaign);
+        int bucket =
+                local
+                        ? inventory.issueLocalInCurrentTransaction(campaign, userId)
+                        : inventory.reserveInCurrentTransaction(campaign);
         var order = new OrderRow();
         order.setStockBucket(bucket);
         order.setRequestNo(UUID.randomUUID().toString());
@@ -217,8 +230,11 @@ public class ClaimService {
         stockUnits.consume(campaign, java.util.List.of(new StockUnitPool.Assignment(unit, userId)));
         long voucherId = localIssues.issueOrder(campaign, order);
         return new FulfillmentDtos.ClaimResult(
-                order.getId().toString(), campaign.getId().toString(), FulfillmentStatus.FULFILLED,
-                Long.toString(voucherId), false);
+                order.getId().toString(),
+                campaign.getId().toString(),
+                FulfillmentStatus.FULFILLED,
+                Long.toString(voucherId),
+                false);
     }
 
     private FulfillmentDtos.ClaimResult replay(OrderView row) {
@@ -238,6 +254,7 @@ public class ClaimService {
             // A saturated recovery gate cannot establish whether the write committed.
             throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
         }
-        return order.map(this::replay).orElseThrow(() -> new BusinessException(ErrorCode.RESULT_UNKNOWN));
+        return order.map(this::replay)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESULT_UNKNOWN));
     }
 }

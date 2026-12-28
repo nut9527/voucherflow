@@ -10,9 +10,12 @@ import org.junit.jupiter.api.Test;
 class ClientTransportDiagnosticsTest {
     @Test
     void recognizesTruncatedRepliesWithoutRecordingTheEndpoint() {
-        var error = new java.io.IOException("HTTP/1.1 header parser received no bytes from private address");
+        var error =
+                new java.io.IOException(
+                        "HTTP/1.1 header parser received no bytes from private address");
         error.initCause(new java.io.EOFException());
-        assertThat(ClientTransportDiagnostics.classify(error)).isEqualTo("IOException/EOFException/NO_RESPONSE_HEADERS");
+        assertThat(ClientTransportDiagnostics.classify(error))
+                .isEqualTo("IOException/EOFException/NO_RESPONSE_HEADERS");
     }
 
     @Test
@@ -23,10 +26,13 @@ class ClientTransportDiagnosticsTest {
             var x = d.begin("POST", 1);
             x.headers = 1_000_001;
             x.marker = "reuse 1";
-            x.finish(3_000_001, new java.io.IOException("fixed content-length: private details",
-                    new java.io.EOFException()));
+            x.finish(
+                    3_000_001,
+                    new java.io.IOException(
+                            "fixed content-length: private details", new java.io.EOFException()));
             var post = d.report(peer).bySecond().get(0L).get("POST");
-            assertThat(post.errors()).containsEntry("IOException/EOFException/INCOMPLETE_RESPONSE", 1);
+            assertThat(post.errors())
+                    .containsEntry("IOException/EOFException/INCOMPLETE_RESPONSE", 1);
             assertThat(post.toHeadersMs().p95Ms()).isOne();
             assertThat(post.headersToBodyMs().samples()).isZero();
             assertThat(post.failureMs().p95Ms()).isEqualTo(3);
@@ -52,7 +58,13 @@ class ClientTransportDiagnosticsTest {
             d.begin("GET", 2_005_000_000L).finish(2_050_000_000L, null);
             var report = d.report(peer);
             var post = report.bySecond().get(0L).get("POST");
-            assertThat(List.of(post.sent(), post.first(), post.reuse(), post.withoutMarker(), post.peakHotInFlightAtStart()))
+            assertThat(
+                            List.of(
+                                    post.sent(),
+                                    post.first(),
+                                    post.reuse(),
+                                    post.withoutMarker(),
+                                    post.peakHotInFlightAtStart()))
                     .containsExactly(3, 1, 1, 1, 2);
             assertThat(post.firstToEntryUpperMs().p95Ms()).isEqualTo(13);
             assertThat(post.reuseToEntryUpperMs().p95Ms()).isEqualTo(7);

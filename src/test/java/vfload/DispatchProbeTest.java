@@ -24,7 +24,8 @@ class DispatchProbeTest {
             probe.tick(second - PERIOD, second);
             assertThat(tasks).hasSize(1);
             assertThat(lines).hasSize(1);
-            assertThat(lines.getFirst()).matches("VF_DISPATCH [0-9]+ " + second + " " + PERIOD + " 0 -1 [0-9]+ 2");
+            assertThat(lines.getFirst())
+                    .matches("VF_DISPATCH [0-9]+ " + second + " " + PERIOD + " 0 -1 [0-9]+ 2");
 
             tasks.getFirst().run();
             long third = System.nanoTime();
@@ -37,7 +38,8 @@ class DispatchProbeTest {
             assertThat(Long.parseLong(observed[3])).isEqualTo(first - due);
             long submitted = Long.parseLong(observed[4]);
             assertThat(submitted).isBetween(first, second);
-            assertThat(Long.parseLong(observed[5])).isBetween(second - submitted, third - submitted);
+            assertThat(Long.parseLong(observed[5]))
+                    .isBetween(second - submitted, third - submitted);
             assertThat(Long.parseLong(observed[6])).isBetween(submitted - first, second - first);
             assertThat(observed[7]).isEqualTo("2");
         }
@@ -46,17 +48,21 @@ class DispatchProbeTest {
     @Test
     void reportsRejectionWithoutLeakingExceptionAndAllowsTheNextAttempt() {
         var lines = new ArrayList<String>();
-        try (var probe = new DispatchProbe(task -> {
-            if (lines.isEmpty()) throw new RejectedExecutionException("private");
-            task.run();
-        }, lines::add)) {
+        try (var probe =
+                new DispatchProbe(
+                        task -> {
+                            if (lines.isEmpty()) throw new RejectedExecutionException("private");
+                            task.run();
+                        },
+                        lines::add)) {
             for (int i = 0; i < 3; i++) {
                 long wake = System.nanoTime();
                 probe.tick(wake, wake);
             }
             assertThat(lines).hasSize(2);
             assertThat(lines.getFirst()).matches("VF_DISPATCH [0-9]+ -?[0-9]+ 0 0 -1 [0-9]+ 1");
-            assertThat(lines.getLast()).matches("VF_DISPATCH [0-9]+ -?[0-9]+ 0 -?[0-9]+ [0-9]+ [0-9]+ 0");
+            assertThat(lines.getLast())
+                    .matches("VF_DISPATCH [0-9]+ -?[0-9]+ 0 -?[0-9]+ [0-9]+ [0-9]+ 0");
         }
     }
 
@@ -65,10 +71,13 @@ class DispatchProbeTest {
         var timer = new AtomicReference<Thread>();
         var submitted = new CountDownLatch(1);
         var lines = new ArrayList<String>();
-        try (var probe = new DispatchProbe(task -> {
-            timer.set(Thread.currentThread());
-            submitted.countDown();
-        }, lines::add)) {
+        try (var probe =
+                new DispatchProbe(
+                        task -> {
+                            timer.set(Thread.currentThread());
+                            submitted.countDown();
+                        },
+                        lines::add)) {
             probe.start();
             probe.start();
             assertThat(submitted.await(5, TimeUnit.SECONDS)).isTrue();
@@ -77,6 +86,7 @@ class DispatchProbeTest {
         }
         assertThat(timer.get().isAlive()).isFalse();
         assertThat(lines).isNotEmpty();
-        assertThat(lines.getLast()).matches("VF_DISPATCH [0-9]+ -?[0-9]+ [0-9]+ 0 -1 [0-9]+ [1-9][0-9]*");
+        assertThat(lines.getLast())
+                .matches("VF_DISPATCH [0-9]+ -?[0-9]+ [0-9]+ 0 -1 [0-9]+ [1-9][0-9]*");
     }
 }

@@ -30,16 +30,29 @@ class SessionCommandProbeTest {
 
     @Test
     void rejectsUnknownSequencesAndNeverLogsIdentifiersOrFailureText() {
-        for (var value : List.of("", "0", "-1", "42 ", "043", "1234567890", "42\n", "private", "steady ", "STEADY"))
-            assertThat(SessionCommandProbe.enter(value)).isNull();
-        assertThat(SessionCommandProbe.enter("43").finish()).isEqualTo("VF_SESSION_READ 43 0 0 NONE -");
+        for (var value :
+                List.of(
+                        "",
+                        "0",
+                        "-1",
+                        "42 ",
+                        "043",
+                        "1234567890",
+                        "42\n",
+                        "private",
+                        "steady ",
+                        "STEADY")) assertThat(SessionCommandProbe.enter(value)).isNull();
+        assertThat(SessionCommandProbe.enter("43").finish())
+                .isEqualTo("VF_SESSION_READ 43 0 0 NONE -");
         assertThat(SessionCommandProbe.current()).isNull();
 
         SessionRepository<MapSession> sessions = mock();
         var failure = new QueryTimeoutException("private error");
         when(sessions.findById("private")).thenThrow(failure).thenReturn(new MapSession());
-        var proxy = (SessionRepository<?>) InboxTimingProbe.inboxSessionTiming()
-                .postProcessAfterInitialization(sessions, "sessionRepository");
+        var proxy =
+                (SessionRepository<?>)
+                        InboxTimingProbe.inboxSessionTiming()
+                                .postProcessAfterInitialization(sessions, "sessionRepository");
         var request = SessionCommandProbe.enter("44");
         assertThatThrownBy(() -> proxy.findById("private")).isSameAs(failure);
         assertThat(proxy.findById("private")).isNotNull();
@@ -52,17 +65,25 @@ class SessionCommandProbeTest {
         var earlier = started(request, "READ", CommandType.HGETALL);
         request.end(System.nanoTime(), true);
         var current = started(request, "EXISTS", CommandType.EXISTS);
-        Thread.ofVirtual().start(() -> {
-            earlier.complete("ignored");
-            current.complete("private result");
-        }).join();
+        Thread.ofVirtual()
+                .start(
+                        () -> {
+                            earlier.complete("ignored");
+                            current.complete("private result");
+                        })
+                .join();
         request.end(System.nanoTime(), true);
         String report = request.finish();
-        assertThat(report).matches("VF_SESSION_READ 45 0 0 NONE READ:NO_COMPLETION:[0-9]+:0:0:0 "
-                + "EXISTS:MATCHED:[0-9]+:[0-9]+:[0-9]+:[0-9]+");
+        assertThat(report)
+                .matches(
+                        "VF_SESSION_READ 45 0 0 NONE READ:NO_COMPLETION:[0-9]+:0:0:0 "
+                                + "EXISTS:MATCHED:[0-9]+:[0-9]+:[0-9]+:[0-9]+");
         String[] durations = report.substring(report.lastIndexOf(' ') + 1).split(":");
-        assertThat(Long.parseLong(durations[2])).isEqualTo(Long.parseLong(durations[3])
-                + Long.parseLong(durations[4]) + Long.parseLong(durations[5]));
+        assertThat(Long.parseLong(durations[2]))
+                .isEqualTo(
+                        Long.parseLong(durations[3])
+                                + Long.parseLong(durations[4])
+                                + Long.parseLong(durations[5]));
     }
 
     @Test
@@ -77,8 +98,14 @@ class SessionCommandProbeTest {
             String[] durations = request.finish().split(" ")[5].split(":");
             long callback = end - Long.parseLong(durations[5]);
             long sent = callback - Long.parseLong(durations[4]);
-            timings.verify(() -> ClaimIngressTiming.hashWrite(end - Long.parseLong(durations[2]), sent, callback,
-                    end, false));
+            timings.verify(
+                    () ->
+                            ClaimIngressTiming.hashWrite(
+                                    end - Long.parseLong(durations[2]),
+                                    sent,
+                                    callback,
+                                    end,
+                                    false));
         }
     }
 
@@ -91,8 +118,14 @@ class SessionCommandProbeTest {
             request.end(end, false, true);
             assertThat(SessionCommandProbe.current()).isNull();
             late.complete("late");
-            timings.verify(() -> ClaimIngressTiming.hashWrite(anyLong(), longThat(sent -> sent != 0),
-                    eq(0L), eq(end), eq(true)));
+            timings.verify(
+                    () ->
+                            ClaimIngressTiming.hashWrite(
+                                    anyLong(),
+                                    longThat(sent -> sent != 0),
+                                    eq(0L),
+                                    eq(end),
+                                    eq(true)));
 
             var retry = SessionCommandProbe.forHashWrite();
             var command = started(retry, "HASH_WRITE", CommandType.HMSET);
@@ -100,7 +133,10 @@ class SessionCommandProbeTest {
             command.complete("private");
             retry.end(System.nanoTime(), true);
             assertThat(SessionCommandProbe.current()).isNull();
-            timings.verify(() -> ClaimIngressTiming.hashWrite(anyLong(), eq(0L), eq(0L), anyLong(), eq(false)));
+            timings.verify(
+                    () ->
+                            ClaimIngressTiming.hashWrite(
+                                    anyLong(), eq(0L), eq(0L), anyLong(), eq(false)));
         }
     }
 
@@ -115,8 +151,10 @@ class SessionCommandProbeTest {
         request.end(System.nanoTime(), true);
         started(request, "EXPIRE", CommandType.PEXPIREAT).cancel(false);
         request.end(System.nanoTime(), false);
-        assertThat(request.finish()).matches("VF_SESSION_READ 46 0 0 NONE READ:NO_START:[0-9]+:0:0:0 "
-                + "HASH_WRITE:MULTIPLE:[0-9]+:0:0:0 EXPIRE:FAILED:[0-9]+:0:0:0");
+        assertThat(request.finish())
+                .matches(
+                        "VF_SESSION_READ 46 0 0 NONE READ:NO_START:[0-9]+:0:0:0 "
+                                + "HASH_WRITE:MULTIPLE:[0-9]+:0:0:0 EXPIRE:FAILED:[0-9]+:0:0:0");
         var reversed = new SessionCommandProbe.Call("READ", 100);
         reversed.starts = 1;
         reversed.dispatched = 120;
@@ -151,8 +189,15 @@ class SessionCommandProbeTest {
         String detail = probe.finish();
         assertThat(detail).startsWith("VF_SESSION_READ 47 0 0 NONE READ:MATCHED:");
         String[] timing = detail.split(" ")[5].split(":");
-        assertThat(probe.resumeLine()).isEqualTo(first)
-                .isEqualTo("VF_REDIS_RESUME " + (returned - Long.parseLong(timing[5])) + " " + timing[5] + " " + timing[4]);
+        assertThat(probe.resumeLine())
+                .isEqualTo(first)
+                .isEqualTo(
+                        "VF_REDIS_RESUME "
+                                + (returned - Long.parseLong(timing[5]))
+                                + " "
+                                + timing[5]
+                                + " "
+                                + timing[4]);
     }
 
     @Test
@@ -173,7 +218,8 @@ class SessionCommandProbeTest {
             SessionCommandProbe request, String name, CommandType type) {
         var command = new AsyncCommand<>(new Command<>(type, null));
         request.begin(name, System.nanoTime());
-        SessionCommandProbe.LISTENER.commandStarted(new CommandStartedEvent(new CommandWrapper<>(command), 0));
+        SessionCommandProbe.LISTENER.commandStarted(
+                new CommandStartedEvent(new CommandWrapper<>(command), 0));
         return command;
     }
 }

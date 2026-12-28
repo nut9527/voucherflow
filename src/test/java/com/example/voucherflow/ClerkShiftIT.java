@@ -51,8 +51,8 @@ class ClerkShiftIT extends MySqlIntegrationTest {
     }
 
     @Test
-    void oldSessionLosesOriginalStoreAndCannotRedeemAfterDisable(@Autowired WebApplicationContext web)
-            throws Exception {
+    void oldSessionLosesOriginalStoreAndCannotRedeemAfterDisable(
+            @Autowired WebApplicationContext web) throws Exception {
         long first = testStoreId();
         long second = store();
         var owner = new SessionApi(base, "user-demo", userPassword);
@@ -71,21 +71,34 @@ class ClerkShiftIT extends MySqlIntegrationTest {
         session.call("GET", audit, null, 403);
         session.call("POST", firstPath + "/disable", Map.of("reason", "越权"), 403);
         owner.call("GET", original, null, 403);
-        admin.call("POST", firstPath + "/transfer", Map.of("targetStoreId", first, "reason", "原店"), 400);
+        admin.call(
+                "POST",
+                firstPath + "/transfer",
+                Map.of("targetStoreId", first, "reason", "原店"),
+                400);
         admin.call("POST", firstPath + "/disable", Map.of("reason", "   "), 400);
 
-        var transfer = admin.call("POST", firstPath + "/transfer",
-                Map.of("targetStoreId", second, "reason", "接替晚班"), 200);
+        var transfer =
+                admin.call(
+                        "POST",
+                        firstPath + "/transfer",
+                        Map.of("targetStoreId", second, "reason", "接替晚班"),
+                        200);
         assertThat(transfer.path("action").asString()).isEqualTo("TRANSFER");
         assertThat(transfer.path("fromStoreId").asString()).isEqualTo(Long.toString(first));
         assertThat(transfer.path("toStoreId").asString()).isEqualTo(Long.toString(second));
         assertThat(transfer.path("reason").asString()).isEqualTo("接替晚班");
-        assertThat(transfer.path("operatorId")).isEqualTo(admin.call("GET", "/api/auth/me", null, 200).path("userId"));
+        assertThat(transfer.path("operatorId"))
+                .isEqualTo(admin.call("GET", "/api/auth/me", null, 200).path("userId"));
         session.call("GET", original, null, 403);
         session.call("POST", REDEEM, one, 403);
         admin.call("POST", firstPath + "/disable", Map.of("reason", "旧门店操作"), 409);
-        var historical = admin.call("GET", STORES + "/" + first + "/redemptions?from=" + start + "&until=" + end,
-                null, 200);
+        var historical =
+                admin.call(
+                        "GET",
+                        STORES + "/" + first + "/redemptions?from=" + start + "&until=" + end,
+                        null,
+                        200);
         assertThat(historical.path("total").asLong()).isOne();
         assertSameReceipt(receipt, historical.path("items").get(0));
         assertThat(session.call("GET", destination, null, 200).path("total").asLong()).isZero();
@@ -103,9 +116,14 @@ class ClerkShiftIT extends MySqlIntegrationTest {
         assertThat(log.size()).isEqualTo(2);
         assertThat(log.get(0)).isEqualTo(transfer);
         assertThat(log.get(1)).isEqualTo(disable);
-        MockMvcBuilders.webAppContextSetup(web).apply(springSecurity()).build()
-                .perform(post("/api/auth/login").with(csrf())
-                        .param("username", clerk.username()).param("password", userPassword))
+        MockMvcBuilders.webAppContextSetup(web)
+                .apply(springSecurity())
+                .build()
+                .perform(
+                        post("/api/auth/login")
+                                .with(csrf())
+                                .param("username", clerk.username())
+                                .param("password", userPassword))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("BAD_CREDENTIALS"));
     }
@@ -119,10 +137,12 @@ class ClerkShiftIT extends MySqlIntegrationTest {
         var code = issue(owner, store);
         var ready = new CyclicBarrier(2);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var concurrent = executor.submit(() -> {
-                ready.await(10, TimeUnit.SECONDS);
-                return two.session().call("POST", REDEEM, code, 200);
-            });
+            var concurrent =
+                    executor.submit(
+                            () -> {
+                                ready.await(10, TimeUnit.SECONDS);
+                                return two.session().call("POST", REDEEM, code, 200);
+                            });
             ready.await(10, TimeUnit.SECONDS);
             var a = one.session().call("POST", REDEEM, code, 200);
             var b = concurrent.get(15, TimeUnit.SECONDS);
@@ -146,7 +166,13 @@ class ClerkShiftIT extends MySqlIntegrationTest {
             assertThat(page.path("items").size()).isOne();
             assertThat(page.path("nextCursor")).isEqualTo(a.path("id"));
             assertSameReceipt(a, page.path("items").get(0));
-            var next = one.session().call("GET", url + "&afterId=" + page.path("nextCursor").asString(), null, 200);
+            var next =
+                    one.session()
+                            .call(
+                                    "GET",
+                                    url + "&afterId=" + page.path("nextCursor").asString(),
+                                    null,
+                                    200);
             assertThat(next.path("total").asLong()).isEqualTo(2);
             assertThat(next.path("nextCursor").isNull()).isTrue();
             assertSameReceipt(other, next.path("items").get(0));
@@ -164,14 +190,30 @@ class ClerkShiftIT extends MySqlIntegrationTest {
         var transfer = Map.of("targetStoreId", store(), "reason", "跨店支援");
         var ready = new CyclicBarrier(2);
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
-            var competing = executor.submit(() -> {
-                ready.await(10, TimeUnit.SECONDS);
-                return other.exchange("POST", path + "/transfer", transfer, Map.of(), BodyHandlers.discarding());
-            });
+            var competing =
+                    executor.submit(
+                            () -> {
+                                ready.await(10, TimeUnit.SECONDS);
+                                return other.exchange(
+                                        "POST",
+                                        path + "/transfer",
+                                        transfer,
+                                        Map.of(),
+                                        BodyHandlers.discarding());
+                            });
             ready.await(10, TimeUnit.SECONDS);
-            var disable = admin.exchange("POST", path + "/disable", Map.of("reason", "离职"), Map.of(),
-                    BodyHandlers.discarding());
-            assertThat(new int[] {disable.statusCode(), competing.get(15, TimeUnit.SECONDS).statusCode()})
+            var disable =
+                    admin.exchange(
+                            "POST",
+                            path + "/disable",
+                            Map.of("reason", "离职"),
+                            Map.of(),
+                            BodyHandlers.discarding());
+            assertThat(
+                            new int[] {
+                                disable.statusCode(),
+                                competing.get(15, TimeUnit.SECONDS).statusCode()
+                            })
                     .containsExactlyInAnyOrder(200, 409);
             var audit = admin.call("GET", "/api/admin/clerks/" + clerk.id() + "/audit", null, 200);
             assertThat(audit.path("items").size()).isOne();
@@ -195,9 +237,16 @@ class ClerkShiftIT extends MySqlIntegrationTest {
 
     private Clerk clerk(long store) throws Exception {
         String username = "shift-" + UUID.randomUUID();
-        var created = admin.call("POST", STORES + "/" + store + "/clerks",
-                Map.of("username", username, "password", userPassword), 201);
-        return new Clerk(created.path("id").asString(), username, new SessionApi(base, username, userPassword));
+        var created =
+                admin.call(
+                        "POST",
+                        STORES + "/" + store + "/clerks",
+                        Map.of("username", username, "password", userPassword),
+                        201);
+        return new Clerk(
+                created.path("id").asString(),
+                username,
+                new SessionApi(base, username, userPassword));
     }
 
     private long store() throws Exception {
@@ -205,14 +254,32 @@ class ClerkShiftIT extends MySqlIntegrationTest {
     }
 
     private Map<String, String> issue(SessionApi owner, long store) throws Exception {
-        var draft = Map.of(
-                "name", "交班验收", "totalStock", 2, "startAt", start.toString(),
-                "endAt", end.toString(), "redeemEndAt", end.plusSeconds(60).toString(),
-                "storeId", store, "redeemableItem", "饮品", "usageRules", "到店兑换", "fulfillmentMode", "LOCAL");
+        var draft =
+                Map.of(
+                        "name",
+                        "交班验收",
+                        "totalStock",
+                        2,
+                        "startAt",
+                        start.toString(),
+                        "endAt",
+                        end.toString(),
+                        "redeemEndAt",
+                        end.plusSeconds(60).toString(),
+                        "storeId",
+                        store,
+                        "redeemableItem",
+                        "饮品",
+                        "usageRules",
+                        "到店兑换",
+                        "fulfillmentMode",
+                        "LOCAL");
         var id = admin.call("POST", "/api/admin/campaigns", draft, 201).path("id").asString();
         admin.call("POST", "/api/admin/campaigns/" + id + "/publish", null, 200);
         var claim = owner.call("POST", "/api/campaigns/" + id + "/claim", null, 201);
-        var voucher = owner.call("GET", "/api/me/vouchers/" + claim.path("voucherId").asString(), null, 200);
+        var voucher =
+                owner.call(
+                        "GET", "/api/me/vouchers/" + claim.path("voucherId").asString(), null, 200);
         return Map.of("code", voucher.path("redemptionCode").asString());
     }
 }

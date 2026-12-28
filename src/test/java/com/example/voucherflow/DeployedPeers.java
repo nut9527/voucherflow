@@ -20,7 +20,10 @@ import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.testcontainers.DockerClientFactory;
 
-/** One Compose project per measured round. The fixture owns the external network and its main database. */
+/**
+ * One Compose project per measured round. The fixture owns the external network and its main
+ * database.
+ */
 final class DeployedPeers implements AutoCloseable {
     private static final String PROJECT = "com.docker.compose.project";
     private static final String SERVICE = "com.docker.compose.service";
@@ -37,7 +40,9 @@ final class DeployedPeers implements AutoCloseable {
     private Map<String, Object> evidence;
     private boolean sqlAdmissionVerified;
 
-    boolean sqlAdmissionVerified() { return sqlAdmissionVerified; }
+    boolean sqlAdmissionVerified() {
+        return sqlAdmissionVerified;
+    }
 
     private int hotPort, storePort, supplierDbPort, gatewayPort, resultPort;
     private Process hostGateway;
@@ -45,43 +50,100 @@ final class DeployedPeers implements AutoCloseable {
 
     private DeployedPeers(Map<String, String> env, Path directory) throws IOException {
         this.env = Map.copyOf(env);
-        var overlays = new ArrayList<>(List.of("compose.yaml", "deploy/compose.container.yaml",
-                "deploy/compose.claim-default.yaml"));
-        if (Boolean.parseBoolean(env.get("VF_BENCH_LEGACY"))) overlays.add("deploy/compose.claim-legacy.yaml");
-        overlays.add("deploy/compose.claim-bench.yaml");
-        if (nginxGateway()) overlays.add("deploy/compose.claim-nginx-bench.yaml");
-        if (separateResults()) overlays.add("deploy/compose.claim-result-bench.yaml");
-        if (env.containsKey("VF_BENCH_WORKER_TIER_1")) overlays.add("deploy/compose.claim-worker-tier1-bench.yaml");
-        if (env.containsKey("VF_BENCH_API_TIER_1")) overlays.add("deploy/compose.claim-api-tier1-bench.yaml");
+        var overlays =
+                new ArrayList<>(
+                        List.of(
+                                "compose.yaml",
+                                "deploy/compose.container.yaml",
+                                "deploy/compose.claim-default.yaml"));
+        if (Boolean.parseBoolean(env.get("VF_BENCH_LEGACY")))
+            overlays.add("deploy/compose.claim-legacy.yaml");
+        overlays.add("deploy/bench/compose.claim-bench.yaml");
+        if (nginxGateway()) overlays.add("deploy/bench/compose.claim-nginx-bench.yaml");
+        if (separateResults()) overlays.add("deploy/bench/compose.claim-result-bench.yaml");
+        if (env.containsKey("VF_BENCH_WORKER_TIER_1"))
+            overlays.add("deploy/bench/compose.claim-worker-tier1-bench.yaml");
+        if (env.containsKey("VF_BENCH_API_TIER_1"))
+            overlays.add("deploy/bench/compose.claim-api-tier1-bench.yaml");
         files = List.copyOf(overlays);
         emptyEnv = Files.createTempFile(directory, "compose-empty-", ".env");
     }
 
-    static DeployedPeers start(Map<String, String> env, List<Path> workerLogs, Path hotApiLog, Path storeApiLog)
+    static DeployedPeers start(
+            Map<String, String> env, List<Path> workerLogs, Path hotApiLog, Path storeApiLog)
             throws Exception {
         var peers = new DeployedPeers(env, hotApiLog.toAbsolutePath().getParent());
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(190);
         try {
-            peers.compose(100, "up", "-d", "--no-build", "--no-deps", "--pull", "never",
-                    "--wait", "--wait-timeout", "90", "supplier-db");
+            peers.compose(
+                    100,
+                    "up",
+                    "-d",
+                    "--no-build",
+                    "--no-deps",
+                    "--pull",
+                    "never",
+                    "--wait",
+                    "--wait-timeout",
+                    "90",
+                    "supplier-db");
             if (Boolean.parseBoolean(env.get("VF_BENCH_LEGACY"))) {
                 // Match the staged rollback in app.ps1, keeping the same Redis timeouts.
-                peers.compose(130, "up", "-d", "--no-build", "--no-deps", "--pull", "never",
-                        "--wait", "--wait-timeout", "120", "supplier", "app");
-                peers.compose(55, "up", "-d", "--no-build", "--no-deps", "--pull", "never",
-                        "claim-hot-api", WORKER);
+                peers.compose(
+                        130,
+                        "up",
+                        "-d",
+                        "--no-build",
+                        "--no-deps",
+                        "--pull",
+                        "never",
+                        "--wait",
+                        "--wait-timeout",
+                        "120",
+                        "supplier",
+                        "app");
+                peers.compose(
+                        55,
+                        "up",
+                        "-d",
+                        "--no-build",
+                        "--no-deps",
+                        "--pull",
+                        "never",
+                        "claim-hot-api",
+                        WORKER);
             } else {
-                peers.compose(55, "up", "-d", "--no-build", "--no-deps", "--pull", "never",
-                        "supplier", "app", "claim-hot-api", WORKER);
+                peers.compose(
+                        55,
+                        "up",
+                        "-d",
+                        "--no-build",
+                        "--no-deps",
+                        "--pull",
+                        "never",
+                        "supplier",
+                        "app",
+                        "claim-hot-api",
+                        WORKER);
             }
             if (peers.separateResults())
-                peers.compose(55, "up", "-d", "--no-build", "--no-deps", "--pull", "never", "claim-result-api");
+                peers.compose(
+                        55,
+                        "up",
+                        "-d",
+                        "--no-build",
+                        "--no-deps",
+                        "--pull",
+                        "never",
+                        "claim-result-api");
             if (env.containsKey("VF_BENCH_ROUTING") && !peers.nativeGateway()) {
-                peers.compose(55, "up", "-d", "--no-build", "--no-deps", "--pull", "never", "gateway");
+                peers.compose(
+                        55, "up", "-d", "--no-build", "--no-deps", "--pull", "never", "gateway");
             }
             peers.attach(workerLogs, hotApiLog, storeApiLog);
             peers.awaitReady(deadline);
-            if (peers.nativeGateway()) peers.startHostGateway(storeApiLog.resolveSibling("queued-gateway.log"));
+            if (peers.nativeGateway())
+                peers.startHostGateway(storeApiLog.resolveSibling("queued-gateway.log"));
             return peers;
         } catch (Exception | Error failure) {
             try {
@@ -94,22 +156,41 @@ final class DeployedPeers implements AutoCloseable {
     }
 
     private void compose(int seconds, String... args) throws Exception {
-        var command = new ArrayList<>(List.of("docker", "compose", "--env-file", emptyEnv.toString(), "-p", project));
+        var command =
+                new ArrayList<>(
+                        List.of(
+                                "docker",
+                                "compose",
+                                "--env-file",
+                                emptyEnv.toString(),
+                                "-p",
+                                project));
         for (String file : files) command.addAll(List.of("-f", file));
         command.addAll(List.of("--profile", "linux"));
         command.addAll(List.of(args));
         var builder = new ProcessBuilder(command);
-        builder.environment().keySet().removeIf(k -> k.startsWith("VF_") || k.startsWith("COMPOSE_"));
+        builder.environment()
+                .keySet()
+                .removeIf(k -> k.startsWith("VF_") || k.startsWith("COMPOSE_"));
         builder.environment().putAll(env);
         // Never echo Compose interpolation errors, rendered configuration or container environment.
-        var process = builder.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start();
+        var process =
+                builder.redirectErrorStream(true)
+                        .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                        .start();
         try {
             if (!process.waitFor(seconds, TimeUnit.SECONDS)) {
                 throw new IOException("Compose " + args[0] + " timed out for " + project);
             }
             if (process.exitValue() != 0) {
-                throw new IOException("Compose " + args[0] + " failed for " + project + " (exit "
-                        + process.exitValue() + ")");
+                throw new IOException(
+                        "Compose "
+                                + args[0]
+                                + " failed for "
+                                + project
+                                + " (exit "
+                                + process.exitValue()
+                                + ")");
             }
         } finally {
             if (process.isAlive()) {
@@ -120,7 +201,10 @@ final class DeployedPeers implements AutoCloseable {
     }
 
     private List<Container> containers() {
-        return docker.listContainersCmd().withShowAll(true).withLabelFilter(Map.of(PROJECT, project)).exec();
+        return docker.listContainersCmd()
+                .withShowAll(true)
+                .withLabelFilter(Map.of(PROJECT, project))
+                .exec();
     }
 
     private void attach(List<Path> workerLogs, Path hotLog, Path storeLog) throws Exception {
@@ -132,56 +216,101 @@ final class DeployedPeers implements AutoCloseable {
         var supplier = service(all, "supplier", 1).getFirst();
         var db = service(all, "supplier-db", 1).getFirst();
         boolean routing = env.containsKey("VF_BENCH_ROUTING") && !nativeGateway();
-        if (all.size() != workers.size() + (routing ? 5 : 4) + (separateResults() ? 1 : 0) || workers.isEmpty()) {
+        if (all.size() != workers.size() + (routing ? 5 : 4) + (separateResults() ? 1 : 0)
+                || workers.isEmpty()) {
             throw new IOException("Unexpected Compose service count");
         }
         for (var container : all) ids.add(container.getId());
         String tag = env.get("VF_BENCH_IMAGE");
         String image = docker.inspectImageCmd(tag).exec().getId();
         String supplierImage = docker.inspectImageCmd(tag + "-supplier").exec().getId();
-        if (!image.equals(app.getImageId()) || !image.equals(hot.getImageId())
+        if (!image.equals(app.getImageId())
+                || !image.equals(hot.getImageId())
                 || workers.stream().anyMatch(c -> !image.equals(c.getImageId()))
                 || !supplierImage.equals(supplier.getImageId())) {
-            throw new IOException("Running API, Worker or supplier image differs from the requested benchmark image");
+            throw new IOException(
+                    "Running API, Worker or supplier image differs from the requested benchmark image");
         }
-        evidence = new java.util.TreeMap<>(Map.of("imageId", image, "supplierImageId", supplierImage,
-                "supplierDbImageId", db.getImageId(), "replicas", workers.size(), "composeFiles", files));
+        evidence =
+                new java.util.TreeMap<>(
+                        Map.of(
+                                "imageId",
+                                image,
+                                "supplierImageId",
+                                supplierImage,
+                                "supplierDbImageId",
+                                db.getImageId(),
+                                "replicas",
+                                workers.size(),
+                                "composeFiles",
+                                files));
         if (separateResults()) {
             var results = service(all, "claim-result-api", 1).getFirst();
-            if (!image.equals(results.getImageId())) throw new IOException("Result API image mismatch");
+            if (!image.equals(results.getImageId()))
+                throw new IOException("Result API image mismatch");
             resultPort = localPort(results, 8080);
             follow(results, hotLog.resolveSibling("queued-result-api.log"), "VF_FLOW_READY ");
             evidence.put("resultImageId", results.getImageId());
-            evidence.put("resultOverlaySha256", digest(Path.of("deploy/compose.claim-result-bench.yaml")));
+            evidence.put(
+                    "resultOverlaySha256",
+                    digest(Path.of("deploy/bench/compose.claim-result-bench.yaml")));
             if (env.containsKey("VF_BENCH_WORKER_TIER_1"))
-                evidence.put("workerTierOverlaySha256", digest(Path.of("deploy/compose.claim-worker-tier1-bench.yaml")));
+                evidence.put(
+                        "workerTierOverlaySha256",
+                        digest(Path.of("deploy/bench/compose.claim-worker-tier1-bench.yaml")));
             if (env.containsKey("VF_BENCH_API_TIER_1"))
-                evidence.put("apiTierOverlaySha256", digest(Path.of("deploy/compose.claim-api-tier1-bench.yaml")));
+                evidence.put(
+                        "apiTierOverlaySha256",
+                        digest(Path.of("deploy/bench/compose.claim-api-tier1-bench.yaml")));
         }
         if (routing) {
             var gateway = service(all, "gateway", 1).getFirst();
-            follow(gateway, storeLog.resolveSibling("queued-gateway.log"),
+            follow(
+                    gateway,
+                    storeLog.resolveSibling("queued-gateway.log"),
                     nginxGateway() ? "start worker process" : "VF_GATEWAY_READY");
             gatewayPort = localPort(gateway, 8080);
             evidence.put("gatewayImageId", gateway.getImageId());
-            if (nginxGateway()) evidence.put("lookupSha256", digest(Path.of(separateResults()
-                    ? "deploy/gateway/lookup-recovery.inc" : "deploy/gateway/lookup-hot.inc")));
-            evidence.put("gatewayScriptSha256", digest(Path.of(
-                    nginxGateway() ? "deploy/gateway/nginx-bench.conf" : "deploy/gateway/server.mjs")));
+            if (nginxGateway())
+                evidence.put(
+                        "lookupSha256",
+                        digest(
+                                Path.of(
+                                        separateResults()
+                                                ? "deploy/gateway/lookup-recovery.inc"
+                                                : "deploy/gateway/lookup-hot.inc")));
+            evidence.put(
+                    "gatewayScriptSha256",
+                    digest(
+                            Path.of(
+                                    nginxGateway()
+                                            ? "deploy/gateway/nginx-bench.conf"
+                                            : "deploy/gateway/server.mjs")));
         }
-        for (int i = 0; i < workers.size(); i++) follow(workers.get(i), workerLogs.get(i), "VF_FLOW_READY ");
+        for (int i = 0; i < workers.size(); i++)
+            follow(workers.get(i), workerLogs.get(i), "VF_FLOW_READY ");
         follow(hot, hotLog, "VF_FLOW_READY ");
         follow(app, storeLog, "VF_FLOW_READY ");
-        follow(supplier, storeLog.resolveSibling("queued-supplier.log"), "Started SupplierApplication");
+        follow(
+                supplier,
+                storeLog.resolveSibling("queued-supplier.log"),
+                "Started SupplierApplication");
         hotPort = localPort(hot, 8080);
         storePort = localPort(app, 8080);
         supplierDbPort = localPort(db, 3306);
     }
 
-    private static List<Container> service(List<Container> all, String name, int expected) throws IOException {
-        var result = all.stream().filter(c -> name.equals(c.getLabels().get(SERVICE)))
-                .sorted(Comparator.comparingInt(c -> Integer.parseInt(c.getLabels().get(NUMBER)))).toList();
-        if (result.size() != expected) throw new IOException("Missing or extra Compose replicas for " + name);
+    private static List<Container> service(List<Container> all, String name, int expected)
+            throws IOException {
+        var result =
+                all.stream()
+                        .filter(c -> name.equals(c.getLabels().get(SERVICE)))
+                        .sorted(
+                                Comparator.comparingInt(
+                                        c -> Integer.parseInt(c.getLabels().get(NUMBER))))
+                        .toList();
+        if (result.size() != expected)
+            throw new IOException("Missing or extra Compose replicas for " + name);
         for (int i = 0; i < expected; i++) {
             if (!Integer.toString(i + 1).equals(result.get(i).getLabels().get(NUMBER))) {
                 throw new IOException("Unexpected replica number for " + name);
@@ -191,19 +320,27 @@ final class DeployedPeers implements AutoCloseable {
     }
 
     // Docker Desktop 的盘符会导致 docker-java 反序列化挂载失败。只让 CLI 返回这两项配置。
-    private boolean matchesSqlAdmission(Container container) throws IOException, InterruptedException {
-        String format = "{{range .Config.Env}}{{$key := index (split . `=`) 0}}"
-                + "{{if or (eq $key `VOUCHERFLOW_SQLADMISSION_MODE`) (eq $key `VOUCHERFLOW_SQLADMISSION_FEEDBACKPOLICY`)}}"
-                + "{{println .}}{{end}}{{end}}";
-        var process = new ProcessBuilder("docker", "inspect", "--format", format, container.getId())
-                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+    private boolean matchesSqlAdmission(Container container)
+            throws IOException, InterruptedException {
+        String format =
+                "{{range .Config.Env}}{{$key := index (split . `=`) 0}}"
+                        + "{{if or (eq $key `VOUCHERFLOW_SQLADMISSION_MODE`) (eq $key `VOUCHERFLOW_SQLADMISSION_FEEDBACKPOLICY`)}}"
+                        + "{{println .}}{{end}}{{end}}";
+        var process =
+                new ProcessBuilder("docker", "inspect", "--format", format, container.getId())
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
         try (var input = process.inputReader(StandardCharsets.UTF_8)) {
             if (!process.waitFor(10, TimeUnit.SECONDS) || process.exitValue() != 0) {
                 throw new IOException("Could not verify SQL admission settings");
             }
             var values = input.lines().filter(line -> !line.isBlank()).toList();
-            return values.size() == 2 && values.contains("VOUCHERFLOW_SQLADMISSION_MODE=" + env.get("VF_SQL_ADMISSION_MODE"))
-                    && values.contains("VOUCHERFLOW_SQLADMISSION_FEEDBACKPOLICY=" + env.get("VF_SQL_FEEDBACK_POLICY"));
+            return values.size() == 2
+                    && values.contains(
+                            "VOUCHERFLOW_SQLADMISSION_MODE=" + env.get("VF_SQL_ADMISSION_MODE"))
+                    && values.contains(
+                            "VOUCHERFLOW_SQLADMISSION_FEEDBACKPOLICY="
+                                    + env.get("VF_SQL_FEEDBACK_POLICY"));
         } finally {
             if (process.isAlive()) process.destroyForcibly();
         }
@@ -211,10 +348,13 @@ final class DeployedPeers implements AutoCloseable {
 
     private int localPort(Container container, int port) throws IOException {
         // Inspect also deserializes bind mounts, which misparses drive letters on Docker Desktop.
-        var bindings = java.util.Arrays.stream(container.getPorts())
-                .filter(p -> p.getPrivatePort() == port && p.getPublicPort() != null).toList();
+        var bindings =
+                java.util.Arrays.stream(container.getPorts())
+                        .filter(p -> p.getPrivatePort() == port && p.getPublicPort() != null)
+                        .toList();
         if (bindings.size() != 1 || !"127.0.0.1".equals(bindings.getFirst().getIp())) {
-            throw new IOException("Missing exclusive loopback binding for " + container.getLabels().get(SERVICE));
+            throw new IOException(
+                    "Missing exclusive loopback binding for " + container.getLabels().get(SERVICE));
         }
         return bindings.getFirst().getPublicPort();
     }
@@ -222,8 +362,13 @@ final class DeployedPeers implements AutoCloseable {
     private void follow(Container container, Path path, String marker) throws IOException {
         var log = new Log(path, marker);
         logs.add(log);
-        docker.logContainerCmd(container.getId()).withStdOut(true).withStdErr(true)
-                .withTimestamps(false).withTailAll().withFollowStream(true).exec(log);
+        docker.logContainerCmd(container.getId())
+                .withStdOut(true)
+                .withStdErr(true)
+                .withTimestamps(false)
+                .withTailAll()
+                .withFollowStream(true)
+                .exec(log);
     }
 
     private void awaitReady(long deadline) throws Exception {
@@ -234,7 +379,8 @@ final class DeployedPeers implements AutoCloseable {
             boolean ready = logs.stream().allMatch(l -> l.ready);
             for (var container : containers()) {
                 if (!"running".equals(container.getState())) {
-                    throw new IOException("Compose peer stopped: " + container.getLabels().get(SERVICE));
+                    throw new IOException(
+                            "Compose peer stopped: " + container.getLabels().get(SERVICE));
                 }
                 if (!"supplier".equals(container.getLabels().get(SERVICE))) {
                     ready &= container.getStatus().contains("(healthy)");
@@ -243,22 +389,40 @@ final class DeployedPeers implements AutoCloseable {
             if (ready && running()) return;
             Thread.sleep(500);
         }
-        throw new IOException("Compose readiness timed out, pending logs "
-                + logs.stream().filter(l -> !l.ready).map(l -> l.name).toList());
+        throw new IOException(
+                "Compose readiness timed out, pending logs "
+                        + logs.stream().filter(l -> !l.ready).map(l -> l.name).toList());
     }
 
-    int hotPort() { return hotPort; }
-    private boolean nativeGateway() { return "native".equals(env.get("VF_BENCH_GATEWAY_PATH")); }
+    int hotPort() {
+        return hotPort;
+    }
 
-    boolean nginxGateway() { return "nginx".equals(env.get("VF_BENCH_GATEWAY_ENGINE")); }
+    private boolean nativeGateway() {
+        return "native".equals(env.get("VF_BENCH_GATEWAY_PATH"));
+    }
 
-    boolean separateResults() { return env.containsKey("VF_BENCH_SEPARATE_RESULTS"); }
-    int resultPort() { return resultPort; }
+    boolean nginxGateway() {
+        return "nginx".equals(env.get("VF_BENCH_GATEWAY_ENGINE"));
+    }
+
+    boolean separateResults() {
+        return env.containsKey("VF_BENCH_SEPARATE_RESULTS");
+    }
+
+    int resultPort() {
+        return resultPort;
+    }
 
     private void startHostGateway(Path log) throws Exception {
         var launcher = Path.of("deploy/gateway/host.mjs");
-        var process = new ProcessBuilder("node", launcher.toString(), "--bench",
-                Integer.toString(storePort), Integer.toString(hotPort));
+        var process =
+                new ProcessBuilder(
+                        "node",
+                        launcher.toString(),
+                        "--bench",
+                        Integer.toString(storePort),
+                        Integer.toString(hotPort));
         hostGateway = process.redirectErrorStream(true).redirectOutput(log.toFile()).start();
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (hostGateway.isAlive() && System.nanoTime() < until) {
@@ -275,28 +439,45 @@ final class DeployedPeers implements AutoCloseable {
     }
 
     private static String digest(Path file) throws Exception {
-        return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
-                .digest(Files.readAllBytes(file)));
+        return java.util.HexFormat.of()
+                .formatHex(
+                        java.security.MessageDigest.getInstance("SHA-256")
+                                .digest(Files.readAllBytes(file)));
     }
-    int gatewayPort() { return gatewayPort; }
+
+    int gatewayPort() {
+        return gatewayPort;
+    }
+
     GatewayHttpTransport openGatewayClient(String path, Path jar, String engine) throws Exception {
         if (gatewayPort == 0 || !"gateway".equals(env.get("VF_BENCH_ROUTING")))
             throw new IllegalStateException("HTTP peer requires the isolated gateway");
         if ("node".equals(engine))
-            evidence.put("gatewayClientScriptSha256", digest(Path.of("scripts/p0/socket-peer.mjs")));
+            evidence.put(
+                    "gatewayClientScriptSha256", digest(Path.of("scripts/p0/socket-peer.mjs")));
         else evidence.put("gatewayClientProbeSha256", digest(jar));
-        return GatewayHttpTransport.start(nativeGateway() ? "host" : path, jar, env.get("VF_BENCH_IMAGE"),
-                env.get("VF_BENCH_NETWORK"), gatewayPort, engine);
+        return GatewayHttpTransport.start(
+                nativeGateway() ? "host" : path,
+                jar,
+                env.get("VF_BENCH_IMAGE"),
+                env.get("VF_BENCH_NETWORK"),
+                gatewayPort,
+                engine);
     }
+
     void stopHotForRecoveryCheck() throws Exception {
         if (gatewayPort == 0 || !env.get("VF_BENCH_ROUTING").equals("gateway"))
-            throw new IllegalStateException("Fault injection requires the isolated gateway experiment");
+            throw new IllegalStateException(
+                    "Fault injection requires the isolated gateway experiment");
         compose(45, "stop", "--timeout", "10", "claim-hot-api");
     }
+
     // Only the three replicas attached to this disposable project may be faulted.
     private List<Container> exerciseWorkers() throws IOException {
         var workers = service(containers(), WORKER, 3);
-        if (!separateResults() || gatewayPort == 0 || workers.stream().anyMatch(c -> !ids.contains(c.getId())))
+        if (!separateResults()
+                || gatewayPort == 0
+                || workers.stream().anyMatch(c -> !ids.contains(c.getId())))
             throw new IOException("Expected this exercise's isolated workers");
         return workers;
     }
@@ -316,8 +497,9 @@ final class DeployedPeers implements AutoCloseable {
     void killWorkers() throws Exception {
         exerciseWorkers();
         compose(20, "kill", "-s", "SIGKILL", WORKER);
-        if (exerciseWorkers().stream().anyMatch(c -> !"exited".equals(c.getState()) ||
-                !c.getStatus().contains("(137)"))) throw new IOException("Expected three SIGKILL exits");
+        if (exerciseWorkers().stream()
+                .anyMatch(c -> !"exited".equals(c.getState()) || !c.getStatus().contains("(137)")))
+            throw new IOException("Expected three SIGKILL exits");
     }
 
     void startWorkers() throws Exception {
@@ -325,26 +507,41 @@ final class DeployedPeers implements AutoCloseable {
         compose(30, "start", WORKER);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
         while (System.nanoTime() < deadline) {
-            if (exerciseWorkers().stream().allMatch(c -> "running".equals(c.getState())
-                    && c.getStatus().contains("(healthy)"))) return;
+            if (exerciseWorkers().stream()
+                    .allMatch(
+                            c ->
+                                    "running".equals(c.getState())
+                                            && c.getStatus().contains("(healthy)"))) return;
             Thread.sleep(500);
         }
         throw new IOException("Workers failed readiness after restart");
     }
+
     void stopResultsForRecoveryCheck() throws Exception {
-        if (!separateResults() || gatewayPort == 0) throw new IllegalStateException("No isolated result API");
+        if (!separateResults() || gatewayPort == 0)
+            throw new IllegalStateException("No isolated result API");
         compose(45, "stop", "--timeout", "10", "claim-result-api");
     }
-    int storePort() { return storePort; }
-    int supplierDbPort() { return supplierDbPort; }
-    Map<String, Object> evidence() { return evidence; }
+
+    int storePort() {
+        return storePort;
+    }
+
+    int supplierDbPort() {
+        return supplierDbPort;
+    }
+
+    Map<String, Object> evidence() {
+        return evidence;
+    }
 
     boolean running() {
         if (closed || logs.stream().anyMatch(l -> l.failed)) return false;
         if (hostGateway != null && !hostGateway.isAlive()) return false;
         var all = containers();
-        return all.size() == ids.size() && all.stream().allMatch(c ->
-                ids.contains(c.getId()) && "running".equals(c.getState()));
+        return all.size() == ids.size()
+                && all.stream()
+                        .allMatch(c -> ids.contains(c.getId()) && "running".equals(c.getState()));
     }
 
     @Override
@@ -360,7 +557,8 @@ final class DeployedPeers implements AutoCloseable {
             } finally {
                 compose(70, "down", "--volumes", "--timeout", "10");
             }
-            if (!containers().isEmpty()) throw new IOException("Compose peers still running for " + project);
+            if (!containers().isEmpty())
+                throw new IOException("Compose peers still running for " + project);
         } finally {
             IOException problem = null;
             for (var log : logs) {
@@ -387,7 +585,9 @@ final class DeployedPeers implements AutoCloseable {
         Log(Path path, String marker) throws IOException {
             this.marker = marker;
             this.name = path.getFileName().toString();
-            this.output = Files.newOutputStream(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+            this.output =
+                    Files.newOutputStream(
+                            path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
         }
 
         @Override
@@ -395,7 +595,8 @@ final class DeployedPeers implements AutoCloseable {
             try {
                 output.write(frame.getPayload());
                 if (!ready) {
-                    String text = tail + new String(frame.getPayload(), StandardCharsets.ISO_8859_1);
+                    String text =
+                            tail + new String(frame.getPayload(), StandardCharsets.ISO_8859_1);
                     ready = text.contains(marker);
                     tail = text.substring(Math.max(0, text.length() - marker.length()));
                 }

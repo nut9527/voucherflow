@@ -1,11 +1,11 @@
 package vfload;
 
+import com.zaxxer.hikari.HikariDataSource;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-
 import org.apache.ibatis.executor.Executor;
 import org.apache.ibatis.mapping.MappedStatement;
 import org.apache.ibatis.plugin.Interceptor;
@@ -24,12 +24,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.transaction.TransactionExecution;
 import org.springframework.transaction.TransactionExecutionListener;
 
-import com.zaxxer.hikari.HikariDataSource;
-
-/**
- * Loaded only by the benchmark's external worker JVM. The production JAR stays
- * untouched.
- */
+/** Loaded only by the benchmark's external worker JVM. The production JAR stays untouched. */
 @Configuration(proxyBeanMethods = false)
 public class WorkerTimingProbe {
     @Bean
@@ -59,9 +54,14 @@ public class WorkerTimingProbe {
 
     // Attach mapper returns to the same transaction marker as the commit bounds.
     @Intercepts({
-        @Signature(type = Executor.class, method = "query",
+        @Signature(
+                type = Executor.class,
+                method = "query",
                 args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class}),
-        @Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class})
+        @Signature(
+                type = Executor.class,
+                method = "update",
+                args = {MappedStatement.class, Object.class})
     })
     public record InboxStages(TimedPool pool) implements Interceptor {
         @Override
@@ -69,7 +69,8 @@ public class WorkerTimingProbe {
             var timing = pool.current.get();
             if (timing == null) return call.proceed();
             String id = ((MappedStatement) call.getArgs()[0]).getId();
-            if (id.endsWith(".ClaimInboxWorkerMapper.lockDue") || id.endsWith(".ClaimInboxWorkerMapper.lockDueBatch")) {
+            if (id.endsWith(".ClaimInboxWorkerMapper.lockDue")
+                    || id.endsWith(".ClaimInboxWorkerMapper.lockDueBatch")) {
                 var rows = call.proceed();
                 timing.takenUs = TimedPool.epochMicros();
                 return rows;
@@ -101,8 +102,7 @@ public class WorkerTimingProbe {
         @Override
         public Connection getConnection() throws SQLException {
             var timing = current.get();
-            if (timing == null)
-                return checkout();
+            if (timing == null) return checkout();
             var pool = getHikariPoolMXBean();
             if (pool != null) {
                 timing.active = pool.getActiveConnections();
@@ -117,17 +117,25 @@ public class WorkerTimingProbe {
         }
 
         private Connection checkout() throws SQLException {
-            if (!attribution)
-                return super.getConnection();
+            if (!attribution) return super.getConnection();
             String flow = isClaimWorker() ? "queuedWorker" : "workerOther";
-            return LeaseTiming.borrow(super::getConnection, flow,
-                    sample -> LoggerFactory.getLogger("vf.load.claimCommit").debug("VF_LEASE {} {} {} {}",
-                            sample.flow(), sample.acquiredEpochMs(), sample.waitNanos(), sample.heldNanos()));
+            return LeaseTiming.borrow(
+                    super::getConnection,
+                    flow,
+                    sample ->
+                            LoggerFactory.getLogger("vf.load.claimCommit")
+                                    .debug(
+                                            "VF_LEASE {} {} {} {}",
+                                            sample.flow(),
+                                            sample.acquiredEpochMs(),
+                                            sample.waitNanos(),
+                                            sample.heldNanos()));
         }
 
         private static boolean isClaimWorker() {
             String name = Thread.currentThread().getName();
-            return name.startsWith("claim-consume-") || name.startsWith("claim-bucket-")
+            return name.startsWith("claim-consume-")
+                    || name.startsWith("claim-bucket-")
                     || name.startsWith("claim-inbox-worker-");
         }
 
@@ -139,10 +147,8 @@ public class WorkerTimingProbe {
         @Override
         public void afterBegin(TransactionExecution tx, Throwable error) {
             var timing = current.get();
-            if (error != null)
-                current.remove();
-            else if (timing != null)
-                timing.bodyStart = System.nanoTime();
+            if (error != null) current.remove();
+            else if (timing != null) timing.bodyStart = System.nanoTime();
         }
 
         @Override
@@ -160,20 +166,39 @@ public class WorkerTimingProbe {
             long end = System.nanoTime();
             var timing = current.get();
             current.remove();
-            if (timing == null || error != null)
-                return;
-            String window = timing.beforeCommitUs == 0 ? ""
-                    : " VF_COMMIT_US " + timing.beforeCommitUs + " " + epochMicros();
+            if (timing == null || error != null) return;
+            String window =
+                    timing.beforeCommitUs == 0
+                            ? ""
+                            : " VF_COMMIT_US " + timing.beforeCommitUs + " " + epochMicros();
             if (timing.takenUs != 0 && timing.releasedUs != 0)
-                window += " VF_INBOX_US " + timing.takenUs + " " + timing.releasedUs + " "
-                        + TimeUnit.NANOSECONDS.toMicros(timing.releaseNanos);
+                window +=
+                        " VF_INBOX_US "
+                                + timing.takenUs
+                                + " "
+                                + timing.releasedUs
+                                + " "
+                                + TimeUnit.NANOSECONDS.toMicros(timing.releaseNanos);
             // Reuse the application's post-commit log. All durations are monotonic
             // microseconds.
             var unit = TimeUnit.NANOSECONDS;
-            MDC.put("vfWorkerTiming", "VF_TX_US " + unit.toMicros(timing.checkoutNanos) + " "
-                    + unit.toMicros(timing.commitStart - timing.bodyStart) + " "
-                    + unit.toMicros(end - timing.commitStart) + " " + unit.toMicros(end - timing.start)
-                    + " " + timing.active + " " + timing.pending + " TX_ID " + transactionId.incrementAndGet() + window);
+            MDC.put(
+                    "vfWorkerTiming",
+                    "VF_TX_US "
+                            + unit.toMicros(timing.checkoutNanos)
+                            + " "
+                            + unit.toMicros(timing.commitStart - timing.bodyStart)
+                            + " "
+                            + unit.toMicros(end - timing.commitStart)
+                            + " "
+                            + unit.toMicros(end - timing.start)
+                            + " "
+                            + timing.active
+                            + " "
+                            + timing.pending
+                            + " TX_ID "
+                            + transactionId.incrementAndGet()
+                            + window);
         }
 
         @Override

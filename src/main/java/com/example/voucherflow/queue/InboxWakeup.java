@@ -35,8 +35,9 @@ final class InboxWakeup implements MessageListener {
     // 从第一条成功提交计时，后续提示不重置截止时间。
     private final int coalesceMillis;
     private final int wakeupRows;
-    private final ScheduledThreadPoolExecutor sender = new ScheduledThreadPoolExecutor(1,
-            Thread.ofPlatform().daemon().name("claim-inbox-hints").factory());
+    private final ScheduledThreadPoolExecutor sender =
+            new ScheduledThreadPoolExecutor(
+                    1, Thread.ofPlatform().daemon().name("claim-inbox-hints").factory());
     private final Map<Long, Pending> pending = new HashMap<>();
     private final LinkedHashSet<Long> ready = new LinkedHashSet<>();
     private final StringRedisTemplate redis;
@@ -51,7 +52,9 @@ final class InboxWakeup implements MessageListener {
 
     private record Completions(Counter empty, Counter batches, Counter rows) {
         Completions(MeterRegistry registry, String origin) {
-            this(registry.counter(METRIC + origin + ".empty"), registry.counter(METRIC + origin + ".batches"),
+            this(
+                    registry.counter(METRIC + origin + ".empty"),
+                    registry.counter(METRIC + origin + ".batches"),
                     registry.counter(METRIC + origin + ".rows"));
         }
 
@@ -70,11 +73,15 @@ final class InboxWakeup implements MessageListener {
         boolean expedited;
     }
 
-    InboxWakeup(StringRedisTemplate redis, MeterRegistry metrics,
+    InboxWakeup(
+            StringRedisTemplate redis,
+            MeterRegistry metrics,
             @Value("${voucherflow.messaging.inbox-wakeup-coalesce-ms:24}") int coalesceMillis,
             @Value("${voucherflow.messaging.inbox-wakeup-rows:0}") int wakeupRows) {
-        if (coalesceMillis < 0) throw new IllegalArgumentException("Inbox wakeup delay cannot be negative");
-        if (wakeupRows < 0) throw new IllegalArgumentException("Inbox wakeup rows cannot be negative");
+        if (coalesceMillis < 0)
+            throw new IllegalArgumentException("Inbox wakeup delay cannot be negative");
+        if (wakeupRows < 0)
+            throw new IllegalArgumentException("Inbox wakeup rows cannot be negative");
         this.coalesceMillis = coalesceMillis;
         this.wakeupRows = wakeupRows;
         this.redis = redis;
@@ -113,7 +120,9 @@ final class InboxWakeup implements MessageListener {
             batch.expedited = true;
             sender.execute(() -> send(campaignId, batch));
         } else if (batch.timer == null) {
-            batch.timer = sender.schedule(() -> send(campaignId, batch), coalesceMillis, TimeUnit.MILLISECONDS);
+            batch.timer =
+                    sender.schedule(
+                            () -> send(campaignId, batch), coalesceMillis, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -193,20 +202,28 @@ final class InboxWakeup implements MessageListener {
     }
 
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnProperty(prefix = "voucherflow.messaging",
-            name = {"integrated-claim-flow", "inbox-worker-enabled"}, havingValue = "true")
+    @ConditionalOnProperty(
+            prefix = "voucherflow.messaging",
+            name = {"integrated-claim-flow", "inbox-worker-enabled"},
+            havingValue = "true")
     static class Subscription {
         @Bean
         RedisMessageListenerContainer inboxSubscription(
                 RedisConnectionFactory connections, InboxWakeup wakeup, MeterRegistry metrics) {
             var subscription = new RedisMessageListenerContainer();
             subscription.setConnectionFactory(connections);
-            subscription.setSubscriptionExecutor(new SimpleAsyncTaskExecutor("vf-inbox-subscription-"));
+            subscription.setSubscriptionExecutor(
+                    new SimpleAsyncTaskExecutor("vf-inbox-subscription-"));
             subscription.setTaskExecutor(Runnable::run);
             subscription.setRecoveryInterval(500);
-            subscription.addMessageListener(wakeup, List.of(
-                    ChannelTopic.of(CHANNEL), ChannelTopic.of(DIRECT_PREFIX + UUID.randomUUID())));
-            metrics.gauge("vf.claim.inbox.wakeup.subscribed", subscription,
+            subscription.addMessageListener(
+                    wakeup,
+                    List.of(
+                            ChannelTopic.of(CHANNEL),
+                            ChannelTopic.of(DIRECT_PREFIX + UUID.randomUUID())));
+            metrics.gauge(
+                    "vf.claim.inbox.wakeup.subscribed",
+                    subscription,
                     container -> container.isListening() ? 1 : 0);
             return subscription;
         }

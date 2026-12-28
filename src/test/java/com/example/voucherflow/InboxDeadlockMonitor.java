@@ -8,13 +8,28 @@ import java.util.List;
 import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.ObjectMapper;
 
-/** Only used on the disposable test server. Never save an InnoDB status string or exception message. */
+/**
+ * Only used on the disposable test server. Never save an InnoDB status string or exception message.
+ */
 public final class InboxDeadlockMonitor {
-    static final String COUNT = "SELECT `COUNT` FROM information_schema.innodb_metrics WHERE NAME='lock_deadlocks'";
+    static final String COUNT =
+            "SELECT `COUNT` FROM information_schema.innodb_metrics WHERE NAME='lock_deadlocks'";
     static final String STATUS = "SHOW ENGINE INNODB STATUS";
-    record Capture(long previousPollNanos, long observedNanos, long counterIncrease, Report cycle) {}
-    record Evidence(int polls, int failures, int resets, long countIncrease, int statusReads,
-            int completeCycles, long unseen, double pollingMs, double statusMs, List<Capture> captures) {}
+
+    record Capture(
+            long previousPollNanos, long observedNanos, long counterIncrease, Report cycle) {}
+
+    record Evidence(
+            int polls,
+            int failures,
+            int resets,
+            long countIncrease,
+            int statusReads,
+            int completeCycles,
+            long unseen,
+            double pollingMs,
+            double statusMs,
+            List<Capture> captures) {}
 
     private final JdbcTemplate jdbc;
     private final List<Capture> captures = new ArrayList<>();
@@ -59,11 +74,15 @@ public final class InboxDeadlockMonitor {
         long start = System.nanoTime();
         reads++;
         try {
-            // The engine only exposes the most recent cycle, even if several occurred between polls.
-            Report cycle = jdbc.query(STATUS, rs -> {
-                if (!rs.next()) return null;
-                return InnodbDeadlockEvidence.parse(rs.getString(3));
-            });
+            // The engine only exposes the most recent cycle, even if several occurred between
+            // polls.
+            Report cycle =
+                    jdbc.query(
+                            STATUS,
+                            rs -> {
+                                if (!rs.next()) return null;
+                                return InnodbDeadlockEvidence.parse(rs.getString(3));
+                            });
             if (cycle != null && (captures.isEmpty() || !cycle.equals(captures.getLast().cycle)))
                 captures.add(new Capture(previousPoll, System.nanoTime(), delta, cycle));
         } catch (RuntimeException unavailable) {
@@ -76,8 +95,17 @@ public final class InboxDeadlockMonitor {
     Evidence finish() {
         sample();
         int complete = (int) captures.stream().filter(c -> c.cycle.complete()).count();
-        return new Evidence(polls, failures, resets, increases, reads, complete, increases - captures.size(),
-                pollingNs / 1e6, statusNs / 1e6, List.copyOf(captures));
+        return new Evidence(
+                polls,
+                failures,
+                resets,
+                increases,
+                reads,
+                complete,
+                increases - captures.size(),
+                pollingNs / 1e6,
+                statusNs / 1e6,
+                List.copyOf(captures));
     }
 
     public void assertControlledCycle() {
@@ -88,9 +116,16 @@ public final class InboxDeadlockMonitor {
         var cycle = evidence.captures().getFirst().cycle();
         System.out.println("VF_TEST_DEADLOCK " + new ObjectMapper().writeValueAsString(cycle));
         assertThat(cycle.complete()).as("Controlled two-writer deadlock").isTrue();
-        assertThat(cycle.participants()).hasSize(2).allSatisfy(p -> {
-            assertThat(p.currentStatement()).isEqualTo("INSERT");
-            assertThat(p.waiting()).anyMatch(lock -> "uk_claim_inbox_active_slot".equals(lock.index()));
-        });
+        assertThat(cycle.participants())
+                .hasSize(2)
+                .allSatisfy(
+                        p -> {
+                            assertThat(p.currentStatement()).isEqualTo("INSERT");
+                            assertThat(p.waiting())
+                                    .anyMatch(
+                                            lock ->
+                                                    "uk_claim_inbox_active_slot"
+                                                            .equals(lock.index()));
+                        });
     }
 }

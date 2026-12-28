@@ -347,8 +347,12 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                 .isEqualTo(1);
         assertThat(count("SELECT COUNT(*) FROM user_vouchers WHERE order_id=?", id)).isZero();
         assertThat(reconciliationStore.diff(open, false).state()).isEqualTo("RESOLVED");
-        assertThat(as(admin(), Role.ADMIN, () -> localReconciliation.diagnostics(order.campaignId()))
-                        .consistent())
+        assertThat(
+                        as(
+                                        admin(),
+                                        Role.ADMIN,
+                                        () -> localReconciliation.diagnostics(order.campaignId()))
+                                .consistent())
                 .isTrue();
     }
 
@@ -356,7 +360,8 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
     void requeryThenCallbackClosesDuplicateFindingsButReplaysTheOriginalCommand() throws Exception {
         long id = order();
         var order = store.find(id);
-        jdbc.update("UPDATE fulfillment_orders SET job_state='PAUSED',attempt_count=12 WHERE id=?", id);
+        jdbc.update(
+                "UPDATE fulfillment_orders SET job_state='PAUSED',attempt_count=12 WHERE id=?", id);
         var registry = new SimpleMeterRegistry();
         try (var remote = new SupplierHttp(result(order, "ACCEPTED", 1L, null))) {
             var metrics = new BusinessMetrics(jdbc, registry);
@@ -367,12 +372,17 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
             long second = scanDifference(order.campaignId());
             metrics.refresh();
             assertThat(open.value()).isEqualTo(baseline + 1);
-            var request = new RepairRequest(
-                    UUID.randomUUID(), store.find(id).revision(), RepairOperation.REQUERY, "复查供应商未决订单");
+            var request =
+                    new RepairRequest(
+                            UUID.randomUUID(),
+                            store.find(id).revision(),
+                            RepairOperation.REQUERY,
+                            "复查供应商未决订单");
             var original = as(admin(), Role.ADMIN, () -> repairs.repair(second, request));
             assertThat(original.diffState()).isEqualTo("NEEDS_RECHECK");
             var success = result(order, "SUCCEEDED", 2L, "voucher-" + id);
-            long receipt = evidence.record(id, "callback:" + UUID.randomUUID(), "CALLBACK", null, success);
+            long receipt =
+                    evidence.record(id, "callback:" + UUID.randomUUID(), "CALLBACK", null, success);
             assertThat(finalizer.applyReceipt(receipt).disposition()).isEqualTo("APPLIED");
             assertThat(finalizer.applyReceipt(receipt).disposition()).isEqualTo("REPLAY");
             for (long diffId : new long[] {first, second}) {
@@ -381,7 +391,8 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
                 assertThat(resolved.resolvedAt()).isNotNull();
                 assertThat(resolved.evidence()).contains("ACCEPTED", "reviewReceiptId");
             }
-            assertThat(as(admin(), Role.ADMIN, () -> repairs.repair(second, request))).isEqualTo(original);
+            assertThat(as(admin(), Role.ADMIN, () -> repairs.repair(second, request)))
+                    .isEqualTo(original);
             assertThat(count("SELECT COUNT(*) FROM repair_commands WHERE order_id=?", id)).isOne();
             assertThat(count("SELECT COUNT(*) FROM user_vouchers WHERE order_id=?", id)).isOne();
             var summary = as(admin(), Role.ADMIN, () -> operations.timeline(id)).order();
@@ -401,9 +412,15 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
         var before = store.find(id);
         try (var remote = new SupplierHttp(result(before, "REJECTED", 1L, null))) {
             // HTTP 查单尚未返回时，另一线程已按较新的成功回调完成履约。
-            remote.duringQuery = () -> finalizer.applyReceipt(evidence.record(
-                    id, "callback:" + UUID.randomUUID(), "CALLBACK", null,
-                    result(before, "SUCCEEDED", 2L, "voucher-" + id)));
+            remote.duringQuery =
+                    () ->
+                            finalizer.applyReceipt(
+                                    evidence.record(
+                                            id,
+                                            "callback:" + UUID.randomUUID(),
+                                            "CALLBACK",
+                                            null,
+                                            result(before, "SUCCEEDED", 2L, "voucher-" + id)));
             var diff = reconciliationStore.diff(scanDifference(before.campaignId()), false);
             var after = store.find(id);
             assertThat(remote.calls.get()).isOne();
@@ -413,8 +430,16 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
             assertThat(diff.supplierVersion()).isEqualTo(1);
             assertThat(diff.state()).isEqualTo("NEEDS_RECHECK");
             assertThat(count("SELECT COUNT(*) FROM user_vouchers WHERE order_id=?", id)).isOne();
-            assertThat(count("SELECT COUNT(*) FROM stock_ledger WHERE order_id=? AND entry_type='CONFIRM'", id)).isOne();
-            assertThat(count("SELECT COUNT(*) FROM stock_ledger WHERE order_id=? AND entry_type='RELEASE'", id)).isZero();
+            assertThat(
+                            count(
+                                    "SELECT COUNT(*) FROM stock_ledger WHERE order_id=? AND entry_type='CONFIRM'",
+                                    id))
+                    .isOne();
+            assertThat(
+                            count(
+                                    "SELECT COUNT(*) FROM stock_ledger WHERE order_id=? AND entry_type='RELEASE'",
+                                    id))
+                    .isZero();
         }
     }
 
@@ -423,7 +448,8 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
         long id = order();
         var order = store.find(id);
         var success = result(order, "SUCCEEDED", 2L, "voucher-" + id);
-        long receipt = evidence.record(id, "callback:" + UUID.randomUUID(), "CALLBACK", null, success);
+        long receipt =
+                evidence.record(id, "callback:" + UUID.randomUUID(), "CALLBACK", null, success);
         finalizer.applyReceipt(receipt);
         try (var remote = new SupplierHttp(result(order, "NOT_FOUND", null, null))) {
             long pending = scanDifference(order.campaignId());
@@ -448,33 +474,49 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
     @Test
     void requeryRacingWithCallbackCannotReopenOrDuplicateTheTerminalOrder() throws Exception {
         long id = order();
-        jdbc.update("UPDATE fulfillment_orders SET job_state='PAUSED',attempt_count=12 WHERE id=?", id);
+        jdbc.update(
+                "UPDATE fulfillment_orders SET job_state='PAUSED',attempt_count=12 WHERE id=?", id);
         long pending = diff(id, "AWAITING_CONFIRMATION");
         var order = store.find(id);
-        var request = new RepairRequest(
-                UUID.randomUUID(), order.revision(), RepairOperation.REQUERY, "并发复查");
-        long receipt = evidence.record(id, "callback:" + UUID.randomUUID(), "CALLBACK", null,
-                result(order, "SUCCEEDED", 2L, "voucher-" + id));
+        var request =
+                new RepairRequest(
+                        UUID.randomUUID(), order.revision(), RepairOperation.REQUERY, "并发复查");
+        long receipt =
+                evidence.record(
+                        id,
+                        "callback:" + UUID.randomUUID(),
+                        "CALLBACK",
+                        null,
+                        result(order, "SUCCEEDED", 2L, "voucher-" + id));
         var barrier = new java.util.concurrent.CyclicBarrier(2);
         try (var pool = java.util.concurrent.Executors.newFixedThreadPool(2)) {
-            var command = pool.submit(() -> {
-                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
-                try {
-                    return as(admin(), Role.ADMIN, () -> repairs.repair(pending, request));
-                } catch (BusinessException changed) {
-                    assertThat(changed.code()).isEqualTo(ErrorCode.REVISION_CONFLICT);
-                    return null;
-                }
-            });
-            var callback = pool.submit(() -> {
-                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
-                return finalizer.applyReceipt(receipt);
-            });
+            var command =
+                    pool.submit(
+                            () -> {
+                                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                                try {
+                                    return as(
+                                            admin(),
+                                            Role.ADMIN,
+                                            () -> repairs.repair(pending, request));
+                                } catch (BusinessException changed) {
+                                    assertThat(changed.code())
+                                            .isEqualTo(ErrorCode.REVISION_CONFLICT);
+                                    return null;
+                                }
+                            });
+            var callback =
+                    pool.submit(
+                            () -> {
+                                barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                                return finalizer.applyReceipt(receipt);
+                            });
             assertThat(callback.get(10, java.util.concurrent.TimeUnit.SECONDS).disposition())
                     .isEqualTo("APPLIED");
             var committed = command.get(10, java.util.concurrent.TimeUnit.SECONDS);
             if (committed != null) {
-                assertThat(as(admin(), Role.ADMIN, () -> repairs.repair(pending, request))).isEqualTo(committed);
+                assertThat(as(admin(), Role.ADMIN, () -> repairs.repair(pending, request)))
+                        .isEqualTo(committed);
             }
         }
         assertThat(reconciliationStore.diff(pending, false).state()).isEqualTo("RESOLVED");
@@ -486,9 +528,16 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
     void lateFulfillmentLeavesAReviewInsteadOfClosingThePendingDifference() {
         long id = order();
         long pending = diff(id, "AWAITING_CONFIRMATION");
-        jdbc.update("UPDATE fulfillment_orders SET expires_at=TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)) WHERE id=?", id);
-        finalizer.applyReceipt(evidence.record(id, "callback:" + UUID.randomUUID(), "CALLBACK", null,
-                result(store.find(id), "SUCCEEDED", 2L, "voucher-" + id)));
+        jdbc.update(
+                "UPDATE fulfillment_orders SET expires_at=TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)) WHERE id=?",
+                id);
+        finalizer.applyReceipt(
+                evidence.record(
+                        id,
+                        "callback:" + UUID.randomUUID(),
+                        "CALLBACK",
+                        null,
+                        result(store.find(id), "SUCCEEDED", 2L, "voucher-" + id)));
         assertThat(store.find(id).status()).isEqualTo("FULFILLED");
         assertThat(reconciliationStore.diff(pending, false).state()).isEqualTo("REVIEW_ONLY");
         assertThat(as(admin(), Role.ADMIN, () -> operations.timeline(id)).order().nextAction())
@@ -504,8 +553,13 @@ class SupplierWorkflowIT extends MySqlIntegrationTest {
             pending = scanDifference(order.campaignId());
             assertThat(remote.calls.get()).isOne();
         }
-        long receipt = evidence.record(id, "callback:" + UUID.randomUUID(), "CALLBACK", null,
-                result(order, "SUCCEEDED", 2L, "voucher-" + id));
+        long receipt =
+                evidence.record(
+                        id,
+                        "callback:" + UUID.randomUUID(),
+                        "CALLBACK",
+                        null,
+                        result(order, "SUCCEEDED", 2L, "voucher-" + id));
         finalizer.applyReceipt(receipt);
         var diff = reconciliationStore.diff(pending, false);
         assertThat(diff.state()).isEqualTo("REVIEW_ONLY");

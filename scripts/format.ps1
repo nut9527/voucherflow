@@ -2,7 +2,7 @@
 param([switch]$Check)
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'project-runtime.ps1')
+. (Join-Path $PSScriptRoot 'lib/project-runtime.ps1')
 $goal = if ($Check) { 'spotless:check' } else { 'spotless:apply' }
 foreach ($module in @('.', 'supplier-simulator')) {
     $exitCode = Invoke-ProjectMaven -MavenArguments @('-f', (Join-Path $module 'pom.xml'), $goal)

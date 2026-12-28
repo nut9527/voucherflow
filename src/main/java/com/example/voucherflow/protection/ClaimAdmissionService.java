@@ -1,17 +1,14 @@
 package com.example.voucherflow.protection;
 
+import com.example.voucherflow.campaign.model.ClaimMode;
+import com.example.voucherflow.campaign.model.FulfillmentMode;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-
 import org.springframework.stereotype.Service;
-
-import com.example.voucherflow.campaign.model.ClaimMode;
-import com.example.voucherflow.campaign.model.FulfillmentMode;
-
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.MeterRegistry;
 
 /** 在领取业务执行前，依次检查用户在当前活动的请求额度与活动总额度。 */
 @Service
@@ -19,21 +16,29 @@ public class ClaimAdmissionService {
     private final RateLimitProperties config;
     private final RedisRateLimiter limiter;
     private final SqlAdmissionBudget sql;
-    private final Map<FulfillmentMode, Map<String, Counter>> directRejections = new EnumMap<>(FulfillmentMode.class);
+    private final Map<FulfillmentMode, Map<String, Counter>> directRejections =
+            new EnumMap<>(FulfillmentMode.class);
 
-    public ClaimAdmissionService(RateLimitProperties config, RedisRateLimiter limiter, MeterRegistry metrics,
+    public ClaimAdmissionService(
+            RateLimitProperties config,
+            RedisRateLimiter limiter,
+            MeterRegistry metrics,
             SqlAdmissionBudget sql) {
         this.config = config;
         this.limiter = limiter;
         this.sql = sql;
         for (var mode : FulfillmentMode.values()) {
-            String flow = switch (mode) {
-                case LOCAL -> "direct";
-                case SUPPLIER -> "supplier";
-            };
+            String flow =
+                    switch (mode) {
+                        case LOCAL -> "direct";
+                        case SUPPLIER -> "supplier";
+                    };
             var counters = new HashMap<String, Counter>();
             for (String reason : List.of("claim_user", "claim_campaign", "concurrency")) {
-                counters.put(reason, metrics.counter("vf.claim.direct.rejected", "flow", flow, "reason", reason));
+                counters.put(
+                        reason,
+                        metrics.counter(
+                                "vf.claim.direct.rejected", "flow", flow, "reason", reason));
             }
             directRejections.put(mode, counters);
         }

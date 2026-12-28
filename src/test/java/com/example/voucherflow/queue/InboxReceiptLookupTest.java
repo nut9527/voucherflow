@@ -36,15 +36,25 @@ class InboxReceiptLookupTest {
     private final CountDownLatch release = new CountDownLatch(1);
 
     private void blockFirstQuery() {
-        when(inbox.existing(anyLong(), anyList())).thenAnswer(call -> {
-            long campaign = call.getArgument(0);
-            List<Long> users = call.getArgument(1);
-            if (users.contains(0L)) {
-                started.countDown();
-                if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("lookup blocked");
-            }
-            return users.stream().map(user -> new Existing(user, ClaimCommand.idFor(campaign, user).toString())).toList();
-        });
+        when(inbox.existing(anyLong(), anyList()))
+                .thenAnswer(
+                        call -> {
+                            long campaign = call.getArgument(0);
+                            List<Long> users = call.getArgument(1);
+                            if (users.contains(0L)) {
+                                started.countDown();
+                                if (!release.await(5, TimeUnit.SECONDS))
+                                    throw new IllegalStateException("lookup blocked");
+                            }
+                            return users.stream()
+                                    .map(
+                                            user ->
+                                                    new Existing(
+                                                            user,
+                                                            ClaimCommand.idFor(campaign, user)
+                                                                    .toString()))
+                                    .toList();
+                        });
     }
 
     private void waitForDepth(int size) {
@@ -59,20 +69,29 @@ class InboxReceiptLookupTest {
     @Test
     void brokerRetryAfterConfirmationDoesNotJoinAnOlderNegativeRead() throws Exception {
         var broker = mock(BrokerClaimAdmissions.class);
-        when(broker.confirmedForCampaign(1, List.of(1L))).thenAnswer(call -> {
-            started.countDown();
-            if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("lookup blocked");
-            return List.of();
-        }).thenReturn(List.of(new Existing(1, ClaimCommand.idFor(1, 1).toString())));
+        when(broker.confirmedForCampaign(1, List.of(1L)))
+                .thenAnswer(
+                        call -> {
+                            started.countDown();
+                            if (!release.await(5, TimeUnit.SECONDS))
+                                throw new IllegalStateException("lookup blocked");
+                            return List.of();
+                        })
+                .thenReturn(List.of(new Existing(1, ClaimCommand.idFor(1, 1).toString())));
         try (var clients = Executors.newVirtualThreadPerTaskExecutor();
                 var lookup = new InboxReceiptLookup(broker, metrics, 5_000)) {
             var old = clients.submit(() -> check(lookup, 1, 1));
             assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
             // 第一条 SELECT 已取到空快照，之后主库确认提交，第二个调用必须读到新结果。
             var fresh = clients.submit(() -> check(lookup, 1, 1));
-            await().atMost(Duration.ofSeconds(2)).until(() ->
-                    metrics.get("vf.claim.broker.lookup.depth").gauge().value()
-                    + metrics.get("vf.claim.broker.lookup.joined").counter().count() == 1);
+            await().atMost(Duration.ofSeconds(2))
+                    .until(
+                            () ->
+                                    metrics.get("vf.claim.broker.lookup.depth").gauge().value()
+                                                    + metrics.get("vf.claim.broker.lookup.joined")
+                                                            .counter()
+                                                            .count()
+                                            == 1);
             release.countDown();
             assertThat(old.get()).isFalse();
             assertThat(fresh.get()).isTrue();
@@ -82,17 +101,21 @@ class InboxReceiptLookupTest {
     @Test
     void brokerFallbackBatchesByCampaignAndNeverTurnsUncertaintyIntoARejection() throws Exception {
         var broker = mock(BrokerClaimAdmissions.class);
-        when(broker.confirmedForCampaign(anyLong(), anyList())).thenAnswer(call -> {
-            long campaign = call.getArgument(0);
-            List<Long> users = call.getArgument(1);
-            if (campaign == 2) throw new IllegalStateException("unavailable");
-            if (users.contains(0L)) {
-                started.countDown();
-                if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("lookup blocked");
-                return List.of();
-            }
-            return List.of(new Existing(1, ClaimCommand.idFor(campaign, 1).toString()));
-        });
+        when(broker.confirmedForCampaign(anyLong(), anyList()))
+                .thenAnswer(
+                        call -> {
+                            long campaign = call.getArgument(0);
+                            List<Long> users = call.getArgument(1);
+                            if (campaign == 2) throw new IllegalStateException("unavailable");
+                            if (users.contains(0L)) {
+                                started.countDown();
+                                if (!release.await(5, TimeUnit.SECONDS))
+                                    throw new IllegalStateException("lookup blocked");
+                                return List.of();
+                            }
+                            return List.of(
+                                    new Existing(1, ClaimCommand.idFor(campaign, 1).toString()));
+                        });
         try (var clients = Executors.newVirtualThreadPerTaskExecutor();
                 var lookup = new InboxReceiptLookup(broker, metrics, 5_000)) {
             var first = clients.submit(() -> check(lookup, 1, 0));
@@ -100,9 +123,14 @@ class InboxReceiptLookupTest {
             var accepted = clients.submit(() -> check(lookup, 1, 1));
             var missing = clients.submit(() -> check(lookup, 1, 2));
             var retry = clients.submit(() -> check(lookup, 1, 1));
-            await().atMost(Duration.ofSeconds(2)).until(() ->
-                    metrics.get("vf.claim.broker.lookup.depth").gauge().value() == 2
-                    && metrics.get("vf.claim.broker.lookup.joined").counter().count() == 1);
+            await().atMost(Duration.ofSeconds(2))
+                    .until(
+                            () ->
+                                    metrics.get("vf.claim.broker.lookup.depth").gauge().value() == 2
+                                            && metrics.get("vf.claim.broker.lookup.joined")
+                                                            .counter()
+                                                            .count()
+                                                    == 1);
             release.countDown();
             assertThat(first.get()).isFalse();
             assertThat(accepted.get()).isTrue();
@@ -110,9 +138,13 @@ class InboxReceiptLookupTest {
             assertThat(missing.get()).isFalse();
             verify(broker, times(2)).confirmedForCampaign(anyLong(), anyList());
             assertThatThrownBy(() -> lookup.check(1, 1, ClaimCommand.idFor(1, 2)))
-                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
             assertThatThrownBy(() -> check(lookup, 2, 1))
-                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
         }
     }
 
@@ -124,8 +156,13 @@ class InboxReceiptLookupTest {
             var first = clients.submit(() -> check(lookup, 1, 0));
             assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
             var second = clients.submit(() -> check(lookup, 1, 0));
-            await().atMost(Duration.ofSeconds(2)).until(
-                    () -> metrics.get("vf.claim.inbox.admission.lookup.joined").counter().count() == 1);
+            await().atMost(Duration.ofSeconds(2))
+                    .until(
+                            () ->
+                                    metrics.get("vf.claim.inbox.admission.lookup.joined")
+                                                    .counter()
+                                                    .count()
+                                            == 1);
             first.cancel(true);
             release.countDown();
             assertThat(second.get(2, TimeUnit.SECONDS)).isTrue();
@@ -135,21 +172,29 @@ class InboxReceiptLookupTest {
 
     @Test
     void activeCampaignsShareOneStatementAndNeverLoadSelloutSnapshots() throws Exception {
-        when(inbox.receiptsAndSellouts(anyList(), anyList())).thenAnswer(call -> {
-            List<Owner> owners = call.getArgument(0);
-            List<Long> campaigns = call.getArgument(1);
-            if (campaigns.contains(99L)) {
-                started.countDown();
-                if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("lookup blocked");
-                return List.of();
-            }
-            assertThat(owners).containsExactlyInAnyOrder(new Owner(1, 7), new Owner(2, 7), new Owner(1, 8));
-            assertThat(campaigns).containsExactlyInAnyOrder(1L, 2L);
-            return List.of(new ReceiptRow(1, 7L, ClaimCommand.idFor(1, 7).toString()),
-                    new ReceiptRow(1, 8L, ClaimCommand.idFor(2, 8).toString()));
-        });
+        when(inbox.receiptsAndSellouts(anyList(), anyList()))
+                .thenAnswer(
+                        call -> {
+                            List<Owner> owners = call.getArgument(0);
+                            List<Long> campaigns = call.getArgument(1);
+                            if (campaigns.contains(99L)) {
+                                started.countDown();
+                                if (!release.await(5, TimeUnit.SECONDS))
+                                    throw new IllegalStateException("lookup blocked");
+                                return List.of();
+                            }
+                            assertThat(owners)
+                                    .containsExactlyInAnyOrder(
+                                            new Owner(1, 7), new Owner(2, 7), new Owner(1, 8));
+                            assertThat(campaigns).containsExactlyInAnyOrder(1L, 2L);
+                            return List.of(
+                                    new ReceiptRow(1, 7L, ClaimCommand.idFor(1, 7).toString()),
+                                    new ReceiptRow(1, 8L, ClaimCommand.idFor(2, 8).toString()));
+                        });
         try (var clients = Executors.newVirtualThreadPerTaskExecutor();
-                var lookup = new InboxReceiptLookup(inbox, metrics, 5_000, true, new InboxSellouts(inbox, metrics))) {
+                var lookup =
+                        new InboxReceiptLookup(
+                                inbox, metrics, 5_000, true, new InboxSellouts(inbox, metrics))) {
             var blocker = clients.submit(() -> check(lookup, 99, 1));
             assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
             var owner = clients.submit(() -> check(lookup, 1, 7));
@@ -159,9 +204,13 @@ class InboxReceiptLookupTest {
             release.countDown();
             assertThat(blocker.get(2, TimeUnit.SECONDS)).isFalse();
             assertThat(owner.get(2, TimeUnit.SECONDS)).isTrue();
-            assertThat(missing.get(2, TimeUnit.SECONDS)).isEqualTo(InboxReceiptLookup.Receipt.MISSING);
-            assertThatThrownBy(() -> mismatch.get(2, TimeUnit.SECONDS)).cause().isInstanceOfSatisfying(
-                    BusinessException.class, error -> assertThat(error.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+            assertThat(missing.get(2, TimeUnit.SECONDS))
+                    .isEqualTo(InboxReceiptLookup.Receipt.MISSING);
+            assertThatThrownBy(() -> mismatch.get(2, TimeUnit.SECONDS))
+                    .cause()
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            error -> assertThat(error.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
             verify(inbox, times(2)).receiptsAndSellouts(anyList(), anyList());
             verify(inbox, times(0)).sealedReceipts(anyLong(), anyInt());
             verify(inbox, times(0)).existing(anyLong(), anyList());
@@ -172,17 +221,24 @@ class InboxReceiptLookupTest {
     void oneSealedSnapshotAnswersKnownAndUnknownOwnersWithoutRepeatedPrimaryQueries() {
         var claim = ClaimCommand.idFor(8, 1);
         when(inbox.receiptsAndSellouts(List.of(new Owner(8, 1)), List.of(8L)))
-                .thenReturn(List.of(new ReceiptRow(8, 1L, claim.toString()), new ReceiptRow(8, null, null)));
+                .thenReturn(
+                        List.of(
+                                new ReceiptRow(8, 1L, claim.toString()),
+                                new ReceiptRow(8, null, null)));
         when(inbox.sealedReceipts(8, InboxSellouts.MAX_RECEIPTS + 1))
                 .thenReturn(List.of(new Existing(1, claim.toString())));
-        try (var lookup = new InboxReceiptLookup(inbox, metrics, 5_000, true, new InboxSellouts(inbox, metrics))) {
+        try (var lookup =
+                new InboxReceiptLookup(
+                        inbox, metrics, 5_000, true, new InboxSellouts(inbox, metrics))) {
             assertThat(lookup.receipt(8, 1, claim)).isEqualTo(InboxReceiptLookup.Receipt.ACCEPTED);
             for (int user = 2; user <= 1_000; user++) {
                 assertThat(lookup.receipt(8, user, ClaimCommand.idFor(8, user)))
                         .isEqualTo(InboxReceiptLookup.Receipt.SOLD_OUT);
             }
             assertThatThrownBy(() -> lookup.receipt(8, 1, UUID.randomUUID()))
-                    .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
             verify(inbox).sealedReceipts(8, InboxSellouts.MAX_RECEIPTS + 1);
             verify(inbox).receiptsAndSellouts(anyList(), anyList());
             verify(inbox, times(0)).existing(anyLong(), anyList());
@@ -196,20 +252,28 @@ class InboxReceiptLookupTest {
         when(inbox.sealedReceipts(8, InboxSellouts.MAX_RECEIPTS + 1))
                 .thenReturn(Collections.nCopies(InboxSellouts.MAX_RECEIPTS + 1, first));
         when(inbox.receiptsAndSellouts(List.of(new Owner(8, 11_000)), List.of(8L)))
-                .thenReturn(List.of(new ReceiptRow(8, 11_000L, last.claimId()), new ReceiptRow(8, null, null)));
+                .thenReturn(
+                        List.of(
+                                new ReceiptRow(8, 11_000L, last.claimId()),
+                                new ReceiptRow(8, null, null)));
         when(inbox.receiptsAndSellouts(List.of(new Owner(8, 2)), List.of(8L)))
                 .thenReturn(List.of(new ReceiptRow(8, null, null)));
         when(inbox.receiptsAndSellouts(List.of(new Owner(9, 4)), List.of(9L)))
                 .thenReturn(List.of(new ReceiptRow(9, null, null)));
         when(inbox.sealedReceipts(9, InboxSellouts.MAX_RECEIPTS + 1)).thenReturn(List.of(first));
-        try (var lookup = new InboxReceiptLookup(inbox, metrics, 5_000, true, new InboxSellouts(inbox, metrics))) {
+        try (var lookup =
+                new InboxReceiptLookup(
+                        inbox, metrics, 5_000, true, new InboxSellouts(inbox, metrics))) {
             assertThat(check(lookup, 8, 11_000)).isTrue();
-            assertThat(lookup.receipt(8, 2, ClaimCommand.idFor(8, 2))).isEqualTo(InboxReceiptLookup.Receipt.SOLD_OUT);
+            assertThat(lookup.receipt(8, 2, ClaimCommand.idFor(8, 2)))
+                    .isEqualTo(InboxReceiptLookup.Receipt.SOLD_OUT);
             verify(inbox, times(2)).receiptsAndSellouts(anyList(), anyList());
             verify(inbox).sealedReceipts(8, InboxSellouts.MAX_RECEIPTS + 1);
             verify(inbox, times(0)).existing(anyLong(), anyList());
-            assertThatThrownBy(() -> check(lookup, 9, 4)).isInstanceOfSatisfying(BusinessException.class,
-                    e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+            assertThatThrownBy(() -> check(lookup, 9, 4))
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            e -> assertThat(e.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
         }
     }
 
@@ -248,14 +312,21 @@ class InboxReceiptLookupTest {
                 results.add(clients.submit(() -> check(lookup, 1, user)));
             }
             waitForDepth(256);
-            assertThatThrownBy(() -> check(lookup, 1, 257)).isInstanceOfSatisfying(BusinessException.class,
-                    error -> assertThat(error.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
-            assertThat(metrics.get("vf.claim.inbox.admission.lookup.overloaded").counter().count()).isOne();
+            assertThatThrownBy(() -> check(lookup, 1, 257))
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
+                            error -> assertThat(error.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+            assertThat(metrics.get("vf.claim.inbox.admission.lookup.overloaded").counter().count())
+                    .isOne();
             lookup.close();
             for (var result : results) {
-                assertThatThrownBy(() -> result.get(2, TimeUnit.SECONDS)).cause()
-                        .isInstanceOfSatisfying(BusinessException.class,
-                                error -> assertThat(error.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
+                assertThatThrownBy(() -> result.get(2, TimeUnit.SECONDS))
+                        .cause()
+                        .isInstanceOfSatisfying(
+                                BusinessException.class,
+                                error ->
+                                        assertThat(error.code())
+                                                .isEqualTo(ErrorCode.RESULT_UNKNOWN));
             }
             waitForDepth(0);
         }
@@ -268,10 +339,13 @@ class InboxReceiptLookupTest {
                 var lookup = new InboxReceiptLookup(inbox, metrics, 300, true)) {
             var first = clients.submit(() -> check(lookup, 1, 0));
             assertThat(started.await(2, TimeUnit.SECONDS)).isTrue();
-            assertThatThrownBy(() -> first.get(2, TimeUnit.SECONDS)).cause()
-                    .isInstanceOfSatisfying(BusinessException.class,
+            assertThatThrownBy(() -> first.get(2, TimeUnit.SECONDS))
+                    .cause()
+                    .isInstanceOfSatisfying(
+                            BusinessException.class,
                             error -> assertThat(error.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
-            assertThat(metrics.get("vf.claim.inbox.admission.lookup.timeouts").counter().count()).isOne();
+            assertThat(metrics.get("vf.claim.inbox.admission.lookup.timeouts").counter().count())
+                    .isOne();
             release.countDown();
             assertThat(check(lookup, 1, 0)).isTrue();
         }

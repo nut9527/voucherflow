@@ -15,19 +15,28 @@ import java.util.regex.Pattern;
 /** 批次按事务尝试计数，入口排队按首次尝试的每笔申请计时。 */
 final class InboxBatchDiagnostics {
     private static final long SLOW_NANOS = 500_000_000L;
-    private static final List<String> STAGES = List.of(
-            "begin", "existing", "campaign", "lockSlots", "occupy", "insert", "finish", "total");
-    private static final List<String> FINISH_STAGES = List.of(
-            "jdbcCommit", "restoreAutoCommit", "connectionClose", "finishOther");
-    private static final Pattern TRACE = Pattern.compile(
-            "VF_INBOX_BATCH (\\d+) (\\d+) ([12]) (ok|duplicate|deadlock|error) ([1-9]\\d*)"
-                    + " (-1|\\d+)".repeat(STAGES.size())
-                    + "(?: (?<jdbcCommit>-1|\\d+) (?<restoreAutoCommit>-1|\\d+) (?<connectionClose>-1|\\d+))?"
-                    + " (?<waits>\\d+(?:,\\d+)*)"
-                    + "(?: trace (?<writer>\\S+) (?<connection>-1|\\d+) (?<occupyStart>-1|\\d+)"
-                    + " (?<finishStart>-1|\\d+) (?<commitStart>-1|\\d+) (?<restoreStart>-1|\\d+)"
-                    + " (?<closeStart>-1|\\d+) (?<claims>[a-f0-9-]{36}(?:,[a-f0-9-]{36})*)"
-                    + "(?: take (?<taken>-?\\d+) (?<depth>-1|\\d+) (?<started>-?\\d+))?)?$");
+    private static final List<String> STAGES =
+            List.of(
+                    "begin",
+                    "existing",
+                    "campaign",
+                    "lockSlots",
+                    "occupy",
+                    "insert",
+                    "finish",
+                    "total");
+    private static final List<String> FINISH_STAGES =
+            List.of("jdbcCommit", "restoreAutoCommit", "connectionClose", "finishOther");
+    private static final Pattern TRACE =
+            Pattern.compile(
+                    "VF_INBOX_BATCH (\\d+) (\\d+) ([12]) (ok|duplicate|deadlock|error) ([1-9]\\d*)"
+                            + " (-1|\\d+)".repeat(STAGES.size())
+                            + "(?: (?<jdbcCommit>-1|\\d+) (?<restoreAutoCommit>-1|\\d+) (?<connectionClose>-1|\\d+))?"
+                            + " (?<waits>\\d+(?:,\\d+)*)"
+                            + "(?: trace (?<writer>\\S+) (?<connection>-1|\\d+) (?<occupyStart>-1|\\d+)"
+                            + " (?<finishStart>-1|\\d+) (?<commitStart>-1|\\d+) (?<restoreStart>-1|\\d+)"
+                            + " (?<closeStart>-1|\\d+) (?<claims>[a-f0-9-]{36}(?:,[a-f0-9-]{36})*)"
+                            + "(?: take (?<taken>-?\\d+) (?<depth>-1|\\d+) (?<started>-?\\d+))?)?$");
 
     private InboxBatchDiagnostics() {}
 
@@ -43,27 +52,48 @@ final class InboxBatchDiagnostics {
         }
     }
 
-    record Summary(int attempts, int attemptedRows, int retries, int retriedRows, int failedRetries,
-            Map<String, Integer> outcomes, Map<Integer, Integer> batchSizes, Map<Integer, Integer> successfulBatchSizes,
-            int successfulRows, Timings queue, Map<String, Timings> stages) {
+    record Summary(
+            int attempts,
+            int attemptedRows,
+            int retries,
+            int retriedRows,
+            int failedRetries,
+            Map<String, Integer> outcomes,
+            Map<Integer, Integer> batchSizes,
+            Map<Integer, Integer> successfulBatchSizes,
+            int successfulRows,
+            Timings queue,
+            Map<String, Timings> stages) {
         boolean finishBreakdownComplete() {
             int successful = outcomes.get("ok");
             return successful > 0 && stages.get("finishOther").samples() == successful;
         }
     }
 
-    static Map<String, Object> report(Path log, long campaignId, long windowStartMs, CommitClockEvidence.Bounds clock)
+    static Map<String, Object> report(
+            Path log, long campaignId, long windowStartMs, CommitClockEvidence.Bounds clock)
             throws IOException {
         return report(log, campaignId, windowStartMs, clock, null);
     }
 
-    static Map<String, Object> report(Path log, long campaignId, long windowStartMs, CommitClockEvidence.Bounds clock,
-            InboxTimeoutDiagnostics timeouts) throws IOException {
+    static Map<String, Object> report(
+            Path log,
+            long campaignId,
+            long windowStartMs,
+            CommitClockEvidence.Bounds clock,
+            InboxTimeoutDiagnostics timeouts)
+            throws IOException {
         return report(log, campaignId, windowStartMs, clock, timeouts, null);
     }
 
-    static Map<String, Object> report(Path log, long campaignId, long windowStartMs, CommitClockEvidence.Bounds clock,
-            InboxTimeoutDiagnostics timeouts, InboxReceiptTimeline timeline) throws IOException {
+    static Map<String, Object> report(
+            Path log,
+            long campaignId,
+            long windowStartMs,
+            CommitClockEvidence.Bounds clock,
+            InboxTimeoutDiagnostics timeouts,
+            InboxReceiptTimeline timeline)
+            throws IOException {
         var all = new Group();
         var opening = new Group();
         var slow = new ArrayList<SlowBatch>();
@@ -89,17 +119,27 @@ final class InboxBatchDiagnostics {
                     if (claims.size() != delays.length) continue;
                     traced++;
                     if (Long.parseLong(m.group("connection")) > 0) withConnection++;
-                    if (timeouts != null) timeouts.batch(claims, start, total, Integer.parseInt(m.group(3)), m.group(4));
+                    if (timeouts != null)
+                        timeouts.batch(
+                                claims, start, total, Integer.parseInt(m.group(3)), m.group(4));
                 }
                 var batch = slowBatch(m, start, total, claims, delays, windowStartMs, clock);
                 if (total >= SLOW_NANOS) slow.add(batch);
-                attempts.add(InboxWriterDiagnostics.attempt(batch, reading(m, "taken"), reading(m, "depth"),
-                        reading(m, "started"), line, m.start()));
-                if (timeline != null) timeline.batch(attempts.size() - 1, attempts.getLast(), claims);
+                attempts.add(
+                        InboxWriterDiagnostics.attempt(
+                                batch,
+                                reading(m, "taken"),
+                                reading(m, "depth"),
+                                reading(m, "started"),
+                                line,
+                                m.start()));
+                if (timeline != null)
+                    timeline.batch(attempts.size() - 1, attempts.getLast(), claims);
                 all.add(m, delays);
                 if (clock.valid()) {
                     long midpoint = Math.floorDiv(clock.earliest(start) + clock.latest(start), 2L);
-                    if (midpoint >= windowStartMs && midpoint < windowStartMs + 10_000) opening.add(m, delays);
+                    if (midpoint >= windowStartMs && midpoint < windowStartMs + 10_000)
+                        opening.add(m, delays);
                 }
             }
         }
@@ -125,12 +165,29 @@ final class InboxBatchDiagnostics {
 
     // 阶段偏移使用批次内单调时钟；只有校时有效才提供相对热门窗口的起点上下界。
     record Stage(long startNanos, long endNanos) {}
-    record SlowBatch(long sourceEpochMs, Long earliestStartMs, Long latestStartMs, int attempt, String outcome,
-            String writer, Long connectionId, int rows, List<String> claimIds, List<Long> queueNanos,
-            long totalNanos, Map<String, Stage> stages) {}
 
-    private static SlowBatch slowBatch(Matcher m, long start, long total, List<String> claims, String[] delays,
-            long windowStartMs, CommitClockEvidence.Bounds clock) {
+    record SlowBatch(
+            long sourceEpochMs,
+            Long earliestStartMs,
+            Long latestStartMs,
+            int attempt,
+            String outcome,
+            String writer,
+            Long connectionId,
+            int rows,
+            List<String> claimIds,
+            List<Long> queueNanos,
+            long totalNanos,
+            Map<String, Stage> stages) {}
+
+    private static SlowBatch slowBatch(
+            Matcher m,
+            long start,
+            long total,
+            List<String> claims,
+            String[] delays,
+            long windowStartMs,
+            CommitClockEvidence.Bounds clock) {
         var stages = new LinkedHashMap<String, Stage>();
         long offset = 0;
         for (int i = 0; i < 4; i++) {
@@ -145,27 +202,42 @@ final class InboxBatchDiagnostics {
             if (id > 0) connection = id;
             addStage(stages, "occupy", m.group("occupyStart"), m.group(10));
             var occupy = stages.get("occupy");
-            if (occupy != null) addStage(stages, "insert", Long.toString(occupy.endNanos), m.group(11));
+            if (occupy != null)
+                addStage(stages, "insert", Long.toString(occupy.endNanos), m.group(11));
             addStage(stages, "finish", m.group("finishStart"), m.group(12));
             addStage(stages, "jdbcCommit", m.group("commitStart"), m.group("jdbcCommit"));
-            addStage(stages, "restoreAutoCommit", m.group("restoreStart"), m.group("restoreAutoCommit"));
+            addStage(
+                    stages,
+                    "restoreAutoCommit",
+                    m.group("restoreStart"),
+                    m.group("restoreAutoCommit"));
             addStage(stages, "connectionClose", m.group("closeStart"), m.group("connectionClose"));
         }
-        return new SlowBatch(start, clock.valid() ? clock.earliest(start) - windowStartMs : null,
-                clock.valid() ? clock.latest(start) - windowStartMs : null, Integer.parseInt(m.group(3)), m.group(4),
-                m.group("writer"), connection, delays.length, claims, java.util.Arrays.stream(delays).map(Long::valueOf).toList(),
-                total, stages);
+        return new SlowBatch(
+                start,
+                clock.valid() ? clock.earliest(start) - windowStartMs : null,
+                clock.valid() ? clock.latest(start) - windowStartMs : null,
+                Integer.parseInt(m.group(3)),
+                m.group(4),
+                m.group("writer"),
+                connection,
+                delays.length,
+                claims,
+                java.util.Arrays.stream(delays).map(Long::valueOf).toList(),
+                total,
+                stages);
     }
 
-    private static void addStage(Map<String, Stage> stages, String stage, String offset, String duration) {
+    private static void addStage(
+            Map<String, Stage> stages, String stage, String offset, String duration) {
         if (duration == null || offset.equals("-1") || duration.equals("-1")) return;
         long from = Long.parseLong(offset);
         stages.put(stage, new Stage(from, from + Long.parseLong(duration)));
     }
 
     private static final class Group {
-        private final Map<String, Integer> outcomes = new TreeMap<>(
-                Map.of("ok", 0, "duplicate", 0, "deadlock", 0, "error", 0));
+        private final Map<String, Integer> outcomes =
+                new TreeMap<>(Map.of("ok", 0, "duplicate", 0, "deadlock", 0, "error", 0));
         private final Map<Integer, Integer> sizes = new TreeMap<>();
         private final Map<Integer, Integer> successfulSizes = new TreeMap<>();
         private final List<Long> queue = new ArrayList<>();
@@ -206,8 +278,12 @@ final class InboxBatchDiagnostics {
             long commit = Long.parseLong(m.group("jdbcCommit"));
             long restore = Long.parseLong(m.group("restoreAutoCommit"));
             long close = Long.parseLong(m.group("connectionClose"));
-            if (commit < 0 || restore < 0 || close < 0 || commit > finish
-                    || restore > finish - commit || close > finish - commit - restore) return;
+            if (commit < 0
+                    || restore < 0
+                    || close < 0
+                    || commit > finish
+                    || restore > finish - commit
+                    || close > finish - commit - restore) return;
             stages.get("jdbcCommit").add(commit);
             stages.get("restoreAutoCommit").add(restore);
             stages.get("connectionClose").add(close);
@@ -217,8 +293,18 @@ final class InboxBatchDiagnostics {
         Summary summary() {
             var timings = new LinkedHashMap<String, Timings>();
             stages.forEach((name, samples) -> timings.put(name, Timings.of(samples)));
-            return new Summary(attempts, attemptedRows, retries, retriedRows, failedRetries, outcomes, sizes,
-                    successfulSizes, successfulRows, Timings.of(queue), timings);
+            return new Summary(
+                    attempts,
+                    attemptedRows,
+                    retries,
+                    retriedRows,
+                    failedRetries,
+                    outcomes,
+                    sizes,
+                    successfulSizes,
+                    successfulRows,
+                    Timings.of(queue),
+                    timings);
         }
     }
 }

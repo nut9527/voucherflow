@@ -30,32 +30,44 @@ class InboxSessionConcurrencyTest {
         try (var clients = Executors.newVirtualThreadPerTaskExecutor()) {
             var holder = holdClaim(clients, release);
             try {
-                filter.doFilter(new MockHttpServletRequest("GET", "/api/me/claims/1/wait"),
-                        new MockHttpServletResponse(), (req, res) -> {
+                filter.doFilter(
+                        new MockHttpServletRequest("GET", "/api/me/claims/1/wait"),
+                        new MockHttpServletResponse(),
+                        (req, res) -> {
                             assertThat(InboxSession.saturated()).isFalse();
                             assertThat(active()).isOne();
                         });
-                filter.doFilter(new MockHttpServletRequest("POST", "/api/clerk/redemptions"),
-                        new MockHttpServletResponse(), (req, res) -> {
+                filter.doFilter(
+                        new MockHttpServletRequest("POST", "/api/clerk/redemptions"),
+                        new MockHttpServletResponse(),
+                        (req, res) -> {
                             assertThat(InboxSession.saturated()).isFalse();
                             assertThat(active()).isOne();
                         });
                 assertThat(saturatedCount()).isZero();
 
                 long start = System.nanoTime();
-                post((req, res) -> {
-                    assertThat(System.nanoTime() - start).isGreaterThanOrEqualTo(MILLISECONDS.toNanos(200));
-                    assertThat(InboxSession.saturated()).isTrue();
-                    assertThat(active()).isOne();
-                });
+                post(
+                        (req, res) -> {
+                            assertThat(System.nanoTime() - start)
+                                    .isGreaterThanOrEqualTo(MILLISECONDS.toNanos(200));
+                            assertThat(InboxSession.saturated()).isTrue();
+                            assertThat(active()).isOne();
+                        });
                 assertThat(InboxSession.saturated()).isFalse();
                 assertThat(saturatedCount()).isOne();
-                // A saturated caller never acquired a permit and must not release the holder's permit.
+                // A saturated caller never acquired a permit and must not release the holder's
+                // permit.
                 assertThat(active()).isOne();
-                assertThatThrownBy(() -> post((req, res) -> {
-                    assertThat(InboxSession.saturated()).isTrue();
-                    throw new ServletException("recovery failed");
-                })).isInstanceOf(ServletException.class).hasMessage("recovery failed");
+                assertThatThrownBy(
+                                () ->
+                                        post(
+                                                (req, res) -> {
+                                                    assertThat(InboxSession.saturated()).isTrue();
+                                                    throw new ServletException("recovery failed");
+                                                }))
+                        .isInstanceOf(ServletException.class)
+                        .hasMessage("recovery failed");
                 assertThat(InboxSession.saturated()).isFalse();
                 assertThat(saturatedCount()).isEqualTo(2);
                 assertThat(active()).isOne();
@@ -79,24 +91,31 @@ class InboxSessionConcurrencyTest {
     }
 
     @Test
-    void balancedSignalsPressureWithoutLeakingTheAcquiredPermitOrReportingATimeout() throws Exception {
+    void balancedSignalsPressureWithoutLeakingTheAcquiredPermitOrReportingATimeout()
+            throws Exception {
         filter.feedbackPolicy = "balanced";
         filter.limitClaims(2, metrics);
         var release = new CountDownLatch(1);
         try (var clients = Executors.newVirtualThreadPerTaskExecutor()) {
             var holder = holdClaim(clients, release);
             try {
-                assertThatThrownBy(() -> post((req, res) -> {
-                    assertThat(active()).isEqualTo(2);
-                    assertThat(InboxSession.saturated()).isFalse();
-                    assertThat(InboxSession.pressure()).isOne();
-                    throw new IOException("lookup failed");
-                })).isInstanceOf(IOException.class);
+                assertThatThrownBy(
+                                () ->
+                                        post(
+                                                (req, res) -> {
+                                                    assertThat(active()).isEqualTo(2);
+                                                    assertThat(InboxSession.saturated()).isFalse();
+                                                    assertThat(InboxSession.pressure()).isOne();
+                                                    throw new IOException("lookup failed");
+                                                }))
+                        .isInstanceOf(IOException.class);
                 assertThat(active()).isOne();
                 assertThat(metrics.get("vf.claim.ingress.early").counter().count()).isOne();
                 assertThat(saturatedCount()).isZero();
-                filter.doFilter(new MockHttpServletRequest("GET", "/api/me/claims/1/wait"),
-                        new MockHttpServletResponse(), (req, res) -> assertThat(InboxSession.saturated()).isFalse());
+                filter.doFilter(
+                        new MockHttpServletRequest("GET", "/api/me/claims/1/wait"),
+                        new MockHttpServletResponse(),
+                        (req, res) -> assertThat(InboxSession.saturated()).isFalse());
                 filter.feedbackPolicy = "legacy";
                 post((req, res) -> assertThat(InboxSession.pressure()).isZero());
             } finally {
@@ -119,15 +138,19 @@ class InboxSessionConcurrencyTest {
             Future<?> first;
             Future<?> second;
             try {
-                first = clients.submit(() -> {
-                    post((req, res) -> order.add(1));
-                    return null;
-                });
+                first =
+                        clients.submit(
+                                () -> {
+                                    post((req, res) -> order.add(1));
+                                    return null;
+                                });
                 awaitWaiting(1);
-                second = clients.submit(() -> {
-                    post((req, res) -> order.add(2));
-                    return null;
-                });
+                second =
+                        clients.submit(
+                                () -> {
+                                    post((req, res) -> order.add(2));
+                                    return null;
+                                });
                 awaitWaiting(2);
             } finally {
                 release.countDown();
@@ -144,10 +167,15 @@ class InboxSessionConcurrencyTest {
     @Test
     void aFailingHandlerReleasesItsPermit() throws Exception {
         filter.limitClaims(1, metrics);
-        assertThatThrownBy(() -> post((req, res) -> {
-            assertThat(active()).isOne();
-            throw new IOException("client disconnected");
-        })).isInstanceOf(IOException.class).hasMessage("client disconnected");
+        assertThatThrownBy(
+                        () ->
+                                post(
+                                        (req, res) -> {
+                                            assertThat(active()).isOne();
+                                            throw new IOException("client disconnected");
+                                        }))
+                .isInstanceOf(IOException.class)
+                .hasMessage("client disconnected");
         assertThat(active()).isZero();
         post((req, res) -> assertThat(InboxSession.saturated()).isFalse());
         assertThat(active()).isZero();
@@ -156,7 +184,8 @@ class InboxSessionConcurrencyTest {
 
     @Test
     void zeroDisablesTheGateAndNegativeLimitsAreRejected() throws Exception {
-        assertThatThrownBy(() -> filter.limitClaims(-1, metrics)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> filter.limitClaims(-1, metrics))
+                .isInstanceOf(IllegalArgumentException.class);
         filter.limitClaims(0, metrics);
         var release = new CountDownLatch(1);
         try (var clients = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -173,25 +202,31 @@ class InboxSessionConcurrencyTest {
     }
 
     private void post(FilterChain chain) throws IOException, ServletException {
-        filter.doFilter(new MockHttpServletRequest("POST", "/api/campaigns/1/claim"),
-                new MockHttpServletResponse(), chain);
+        filter.doFilter(
+                new MockHttpServletRequest("POST", "/api/campaigns/1/claim"),
+                new MockHttpServletResponse(),
+                chain);
     }
 
-    private Future<?> holdClaim(ExecutorService clients, CountDownLatch release) throws InterruptedException {
+    private Future<?> holdClaim(ExecutorService clients, CountDownLatch release)
+            throws InterruptedException {
         var entered = new CountDownLatch(1);
-        var holder = clients.submit(() -> {
-            post((req, res) -> {
-                assertThat(InboxSession.saturated()).isFalse();
-                entered.countDown();
-                try {
-                    assertThat(release.await(5, SECONDS)).isTrue();
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    throw new ServletException(interrupted);
-                }
-            });
-            return null;
-        });
+        var holder =
+                clients.submit(
+                        () -> {
+                            post(
+                                    (req, res) -> {
+                                        assertThat(InboxSession.saturated()).isFalse();
+                                        entered.countDown();
+                                        try {
+                                            assertThat(release.await(5, SECONDS)).isTrue();
+                                        } catch (InterruptedException interrupted) {
+                                            Thread.currentThread().interrupt();
+                                            throw new ServletException(interrupted);
+                                        }
+                                    });
+                            return null;
+                        });
         assertThat(entered.await(3, SECONDS)).isTrue();
         return holder;
     }

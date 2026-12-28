@@ -13,7 +13,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class CapacityGatewayTest {
     @Test
-    void writesEveryPlannedPostIncludingMissesButExcludesStoreTraffic(@TempDir Path dir) throws Exception {
+    void writesEveryPlannedPostIncludingMissesButExcludesStoreTraffic(@TempDir Path dir)
+            throws Exception {
         var sent = new SqlCapacityExercise.Attempt("hotA", null, 12_000_000_000L, 0);
         var missed = new SqlCapacityExercise.Attempt("hotB", null, sent.offset, 0);
         var store = new SqlCapacityExercise.Attempt("direct", null, sent.offset, 0);
@@ -34,11 +35,16 @@ class CapacityGatewayTest {
     @ParameterizedTest
     @ValueSource(ints = {280, 600, 1000, 1240})
     void plansExactlyThirtyFreshSocketsAcrossAllCampaignsPerSecond(int rate) {
-        var fresh = IntStream.range(0, rate).filter(i -> CapacityGateway.newSocket(i, rate, 30)).toArray();
+        var fresh =
+                IntStream.range(0, rate)
+                        .filter(i -> CapacityGateway.newSocket(i, rate, 30))
+                        .toArray();
         assertThat(fresh).hasSize(30);
         for (int i = 0; i < rate; i++) {
             assertThat(CapacityGateway.newSocket(i, rate, 0)).isFalse();
-            if (rate == 600) assertThat(CapacityGateway.newSocket(i, rate, 30)).isEqualTo(RoutingEvidence.fresh(i, 30));
+            if (rate == 600)
+                assertThat(CapacityGateway.newSocket(i, rate, 30))
+                        .isEqualTo(RoutingEvidence.fresh(i, 30));
         }
     }
 }

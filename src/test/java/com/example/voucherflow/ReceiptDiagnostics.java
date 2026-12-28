@@ -9,8 +9,17 @@ import java.util.regex.Pattern;
 /** Optional nanosecond breakdown immediately preceding the matched VF_CLAIM_ROUTE. */
 final class ReceiptDiagnostics {
     private static final Pattern PREFIX = Pattern.compile("(?<!\\S)VF_RECEIPT_NS ((?:\\d+ ){13})$");
-    private static final List<String> STAGES = List.of("ticketSign", "responseBuild", "beforeWrite", "write",
-            "flush", "betweenWrites", "filterTail", "sessionBeforeFlush", "sessionAfterFlush");
+    private static final List<String> STAGES =
+            List.of(
+                    "ticketSign",
+                    "responseBuild",
+                    "beforeWrite",
+                    "write",
+                    "flush",
+                    "betweenWrites",
+                    "filterTail",
+                    "sessionBeforeFlush",
+                    "sessionAfterFlush");
     private final Group all = new Group();
     private final Group opening = new Group();
     private final Group later = new Group();
@@ -34,11 +43,14 @@ final class ReceiptDiagnostics {
             int flushes = Integer.parseInt(fields[11]);
             int saves = Integer.parseInt(fields[12]);
             if (writes == 0) return null;
-            var session = SessionSaveDiagnostics.parse(line, prefix.start(), durations[7], durations[8], saves);
+            var session =
+                    SessionSaveDiagnostics.parse(
+                            line, prefix.start(), durations[7], durations[8], saves);
             all.add(durations, total, writes, flushes, saves, session);
             if (plannedOffsetMs >= 0 && plannedOffsetMs < 10_000)
                 opening.add(durations, total, writes, flushes, saves, session);
-            if (plannedOffsetMs >= 10_000) later.add(durations, total, writes, flushes, saves, session);
+            if (plannedOffsetMs >= 10_000)
+                later.add(durations, total, writes, flushes, saves, session);
             if (inTail) slowest.add(durations, total, writes, flushes, saves, session);
             return session == null ? null : new SessionTimes(durations[7], durations[8]);
         } catch (NumberFormatException | ArithmeticException ignored) {
@@ -48,12 +60,27 @@ final class ReceiptDiagnostics {
     }
 
     Map<String, Object> summary(int accepted, int duplicates) {
-        return Map.of("all", all.summary(), "opening", opening.summary(), "later", later.summary(),
-                "slowest", slowest.summary(), "complete", accepted > 0 && accepted == all.samples && duplicates == 0);
+        return Map.of(
+                "all",
+                all.summary(),
+                "opening",
+                opening.summary(),
+                "later",
+                later.summary(),
+                "slowest",
+                slowest.summary(),
+                "complete",
+                accepted > 0 && accepted == all.samples && duplicates == 0);
     }
 
-    record Summary(int samples, Map<String, InboxBatchDiagnostics.Timings> stages, Map<String, Integer> longestStage,
-            long writeCalls, long flushCalls, long sessionSaves, int requestsWithSessionSave,
+    record Summary(
+            int samples,
+            Map<String, InboxBatchDiagnostics.Timings> stages,
+            Map<String, Integer> longestStage,
+            long writeCalls,
+            long flushCalls,
+            long sessionSaves,
+            int requestsWithSessionSave,
             SessionSaveDiagnostics.Summary sessionOperations) {}
 
     private static final class Group {
@@ -63,10 +90,17 @@ final class ReceiptDiagnostics {
         int samples, requestsWithSessionSave;
         long writeCalls, flushCalls, sessionSaves;
 
-        void add(long[] durations, long total, int writes, int flushes, int saves, SessionSaveDiagnostics.Sample session) {
+        void add(
+                long[] durations,
+                long total,
+                int writes,
+                int flushes,
+                int saves,
+                SessionSaveDiagnostics.Sample session) {
             int longest = 0;
             for (int i = 0; i < durations.length; i++) {
-                nanos.computeIfAbsent(STAGES.get(i), ignored -> new ArrayList<>()).add(durations[i]);
+                nanos.computeIfAbsent(STAGES.get(i), ignored -> new ArrayList<>())
+                        .add(durations[i]);
                 if (durations[i] > durations[longest]) longest = i;
             }
             nanos.computeIfAbsent("total", ignored -> new ArrayList<>()).add(total);
@@ -81,9 +115,17 @@ final class ReceiptDiagnostics {
 
         Summary summary() {
             var stages = new LinkedHashMap<String, InboxBatchDiagnostics.Timings>();
-            nanos.forEach((name, values) -> stages.put(name, InboxBatchDiagnostics.Timings.of(values)));
-            return new Summary(samples, stages, longestStage, writeCalls, flushCalls, sessionSaves,
-                    requestsWithSessionSave, sessionOperations.summary());
+            nanos.forEach(
+                    (name, values) -> stages.put(name, InboxBatchDiagnostics.Timings.of(values)));
+            return new Summary(
+                    samples,
+                    stages,
+                    longestStage,
+                    writeCalls,
+                    flushCalls,
+                    sessionSaves,
+                    requestsWithSessionSave,
+                    sessionOperations.summary());
         }
     }
 }

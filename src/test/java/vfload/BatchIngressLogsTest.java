@@ -36,12 +36,16 @@ class BatchIngressLogsTest {
             batch.warn("non-additive");
             context.getLogger("vf.load.claimCommit").debug("worker");
         }
-        assertThat(output.stream().flatMap(String::lines)).containsExactly("VF_INGRESS_LOG_BATCHED",
-                "VF_CLAIM_ROUTE 8 9 202 [1, 2]", "VF_INBOX_SIGNAL MATCHED 42 1 2 3");
+        assertThat(output.stream().flatMap(String::lines))
+                .containsExactly(
+                        "VF_INGRESS_LOG_BATCHED",
+                        "VF_CLAIM_ROUTE 8 9 202 [1, 2]",
+                        "VF_INBOX_SIGNAL MATCHED 42 1 2 3");
         assertThat(ingress.isAdditive()).isTrue();
         assertThat(batch.isAdditive()).isFalse();
         ingress.debug("restored");
-        assertThat(regular.list).extracting(ILoggingEvent::getFormattedMessage)
+        assertThat(regular.list)
+                .extracting(ILoggingEvent::getFormattedMessage)
                 .containsExactly("main stream", "worker", "restored");
     }
 
@@ -55,14 +59,18 @@ class BatchIngressLogsTest {
                 var requests = Executors.newVirtualThreadPerTaskExecutor()) {
             for (int i = 0; i < 1024; i++) {
                 int id = i;
-                requests.submit(() -> {
-                    batch.debug("signal {}", id);
-                    ingress.debug("receipt {}", id);
-                });
+                requests.submit(
+                        () -> {
+                            batch.debug("signal {}", id);
+                            ingress.debug("receipt {}", id);
+                        });
             }
         }
         var records = chunks.stream().flatMap(String::lines).toList();
-        assertThat(records).hasSize(2049).doesNotHaveDuplicates().startsWith("VF_INGRESS_LOG_BATCHED");
+        assertThat(records)
+                .hasSize(2049)
+                .doesNotHaveDuplicates()
+                .startsWith("VF_INGRESS_LOG_BATCHED");
         for (int id = 0; id < 1024; id++) {
             assertThat(records).containsSubsequence("signal " + id, "receipt " + id);
         }
@@ -78,22 +86,28 @@ class BatchIngressLogsTest {
         var writer = new AtomicReference<Thread>();
         var output = new ArrayList<String>();
         var restored = new AtomicBoolean();
-        try (var logs = new BatchIngressLogs(context, chunk -> {
-            writer.compareAndSet(null, Thread.currentThread());
-            ready.countDown();
-            release.join();
-            output.add(chunk);
-        }, 2)) {
+        try (var logs =
+                new BatchIngressLogs(
+                        context,
+                        chunk -> {
+                            writer.compareAndSet(null, Thread.currentThread());
+                            ready.countDown();
+                            release.join();
+                            output.add(chunk);
+                        },
+                        2)) {
             Thread producer;
             try {
                 assertThat(ready.await(3, TimeUnit.SECONDS)).isTrue();
                 ingress.debug("first");
                 batch.debug("second");
-                producer = Thread.startVirtualThread(() -> {
-                    Thread.currentThread().interrupt();
-                    ingress.debug("third");
-                    restored.set(Thread.interrupted());
-                });
+                producer =
+                        Thread.startVirtualThread(
+                                () -> {
+                                    Thread.currentThread().interrupt();
+                                    ingress.debug("third");
+                                    restored.set(Thread.interrupted());
+                                });
             } finally {
                 release.complete(null);
             }

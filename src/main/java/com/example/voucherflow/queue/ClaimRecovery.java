@@ -31,17 +31,25 @@ final class ClaimRecovery {
     private final Timer queue, origin;
     private final Counter overflow, timeout, unavailable;
 
-    ClaimRecovery(ClaimDecisions decisions, ClaimResultDetails details, MeterRegistry metrics,
+    ClaimRecovery(
+            ClaimDecisions decisions,
+            ClaimResultDetails details,
+            MeterRegistry metrics,
             @Value("${voucherflow.recovery.concurrency:1}") int concurrency,
             @Value("${voucherflow.recovery.queue:16}") int waiting) {
-        if (concurrency < 1 || waiting < 0) throw new IllegalArgumentException("Invalid recovery budget");
+        if (concurrency < 1 || waiting < 0)
+            throw new IllegalArgumentException("Invalid recovery budget");
         this.decisions = decisions;
         this.details = details;
         int total = concurrency + waiting;
         slots = new Semaphore(total);
         var permits = new Semaphore(concurrency, true);
-        status = new BoundedSingleFlight<>(total, permits, Duration.ofMillis(500), true, Duration.ofMillis(100));
-        vouchers = new BoundedSingleFlight<>(total, permits, Duration.ofMillis(500), true, Duration.ofMillis(100));
+        status =
+                new BoundedSingleFlight<>(
+                        total, permits, Duration.ofMillis(500), true, Duration.ofMillis(100));
+        vouchers =
+                new BoundedSingleFlight<>(
+                        total, permits, Duration.ofMillis(500), true, Duration.ofMillis(100));
         queue = metrics.timer("vf.claim.recovery.queue");
         origin = metrics.timer("vf.claim.recovery.origin");
         overflow = metrics.counter("vf.claim.recovery.overflow");
@@ -60,9 +68,14 @@ final class ClaimRecovery {
         try {
             var owner = new Owner(id, user);
             var found = load(status, owner, () -> decisions.find(id, user));
-            return found.map(result -> includeVoucher && "FULFILLED".equals(result.status())
-                    ? load(vouchers, owner, () -> details.recovered(id, user, result))
-                    : new ClaimResultView(result, null));
+            return found.map(
+                    result ->
+                            includeVoucher && "FULFILLED".equals(result.status())
+                                    ? load(
+                                            vouchers,
+                                            owner,
+                                            () -> details.recovered(id, user, result))
+                                    : new ClaimResultView(result, null));
         } catch (BusinessException ex) {
             if (ex.code() != ErrorCode.SYSTEM_BUSY) throw ex;
             timeout.increment();
@@ -77,9 +90,11 @@ final class ClaimRecovery {
 
     private <T> T load(BoundedSingleFlight<Owner, T> flights, Owner owner, Supplier<T> read) {
         long start = System.nanoTime();
-        return flights.load(owner, () -> {
-            queue.record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
-            return origin.record(read);
-        });
+        return flights.load(
+                owner,
+                () -> {
+                    queue.record(System.nanoTime() - start, TimeUnit.NANOSECONDS);
+                    return origin.record(read);
+                });
     }
 }

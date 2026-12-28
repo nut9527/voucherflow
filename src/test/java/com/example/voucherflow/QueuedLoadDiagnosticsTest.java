@@ -24,11 +24,17 @@ class QueuedLoadDiagnosticsTest {
     @Test
     void samplesCommitAndLogWaitsIndependentlyWithoutSessionData() {
         var jdbc = mock(JdbcTemplate.class);
-        var denied = new PermissionDeniedDataAccessException("private", new SQLException("private", "42000", 1142));
+        var denied =
+                new PermissionDeniedDataAccessException(
+                        "private", new SQLException("private", "42000", 1142));
         var io = List.of(Map.<String, Object>of("miscWaitMs", 10.5));
         var commit = Map.<String, Object>of("attempts", 42, "totalMs", 400.0, "maxMs", 30.0);
-        when(jdbc.queryForList(contains("file_summary_by_event_name"))).thenReturn(io).thenThrow(denied);
-        when(jdbc.queryForMap(contains("statement/sql/commit"))).thenThrow(denied).thenReturn(commit);
+        when(jdbc.queryForList(contains("file_summary_by_event_name")))
+                .thenReturn(io)
+                .thenThrow(denied);
+        when(jdbc.queryForMap(contains("statement/sql/commit")))
+                .thenThrow(denied)
+                .thenReturn(commit);
         var diagnostics = new QueuedLoadDiagnostics(jdbc);
         long origin = System.nanoTime();
         diagnostics.sampleCommitIo(origin);
@@ -58,11 +64,19 @@ class QueuedLoadDiagnosticsTest {
         var diagnostics = new QueuedLoadDiagnostics(jdbc);
         long origin = System.nanoTime();
         var first = diagnostics.sampleHost(os, origin);
-        assertThat(first).doesNotContainKeys("intervalMs", "hostCpuLoad", "benchmarkJvmCpuLoad",
-                "processCpuMs", "hostFreeMemoryBytes");
+        assertThat(first)
+                .doesNotContainKeys(
+                        "intervalMs",
+                        "hostCpuLoad",
+                        "benchmarkJvmCpuLoad",
+                        "processCpuMs",
+                        "hostFreeMemoryBytes");
         var second = diagnostics.sampleHost(os, origin);
-        assertThat(second).containsEntry("hostCpuLoad", 0.75).containsEntry("benchmarkJvmCpuLoad", 0.25)
-                .containsEntry("hostFreeMemoryBytes", 1234L).containsEntry("processCpuMs", 5.5);
+        assertThat(second)
+                .containsEntry("hostCpuLoad", 0.75)
+                .containsEntry("benchmarkJvmCpuLoad", 0.25)
+                .containsEntry("hostFreeMemoryBytes", 1234L)
+                .containsEntry("processCpuMs", 5.5);
         assertThat((long) second.get("sampleEpochMs")).isPositive();
         for (String metric : List.of("intervalMs", "sampleDelayMs", "snapshotCostMs")) {
             assertThat((double) second.get(metric)).isNotNegative();
@@ -74,33 +88,50 @@ class QueuedLoadDiagnosticsTest {
     @Test
     void capturesCounterFailuresWithoutLeakingTheMessageOrCancellingSubsequentSamples() {
         var os = mock(OperatingSystemMXBean.class);
-        when(os.getCpuLoad()).thenThrow(new UnsupportedOperationException("private")).thenReturn(0.5);
+        when(os.getCpuLoad())
+                .thenThrow(new UnsupportedOperationException("private"))
+                .thenReturn(0.5);
         var diagnostics = new QueuedLoadDiagnostics(mock(JdbcTemplate.class));
         long origin = System.nanoTime();
         var failed = diagnostics.sampleHost(os, origin);
         assertThat(failed).containsEntry("error", "UnsupportedOperationException");
         assertThat(failed.toString()).doesNotContain("private");
-        assertThat(diagnostics.sampleHost(os, origin)).containsEntry("hostCpuLoad", 0.5).doesNotContainKey("error");
-        assertThat(diagnostics.sampleHost(null, origin)).doesNotContainKeys("hostCpuLoad", "benchmarkJvmCpuLoad");
+        assertThat(diagnostics.sampleHost(os, origin))
+                .containsEntry("hostCpuLoad", 0.5)
+                .doesNotContainKey("error");
+        assertThat(diagnostics.sampleHost(null, origin))
+                .doesNotContainKeys("hostCpuLoad", "benchmarkJvmCpuLoad");
     }
 
     @Test
     void sessionSamplingSkipsInstanceQueriesAndMatchesLockEventsSeparatelyFromCurrentStatements() {
         var jdbc = mock(JdbcTemplate.class);
-        var wait = Map.<String, Object>of("waitingConnectionId", 13L, "blockingConnectionId", 18L,
-                "waitingStatement", "statement/sql/insert", "blockingStatement", "statement/sql/update",
-                "blockingSessionStatement", "statement/sql/select");
+        var wait =
+                Map.<String, Object>of(
+                        "waitingConnectionId",
+                        13L,
+                        "blockingConnectionId",
+                        18L,
+                        "waitingStatement",
+                        "statement/sql/insert",
+                        "blockingStatement",
+                        "statement/sql/update",
+                        "blockingSessionStatement",
+                        "statement/sql/select");
         when(jdbc.queryForList(contains("data_lock_waits"))).thenReturn(List.of(wait));
         when(jdbc.queryForList(contains("events_waits_current"))).thenReturn(List.of());
         var diagnostics = new QueuedLoadDiagnostics(jdbc);
         diagnostics.sampleSessionsAndLocks();
         var report = diagnostics.databaseReport();
-        assertThat(report).containsEntry("lockSamples", List.of(wait)).containsEntry("resourceSamples", List.of());
+        assertThat(report)
+                .containsEntry("lockSamples", List.of(wait))
+                .containsEntry("resourceSamples", List.of());
         var tick = (Map<?, ?>) ((List<?>) report.get("mysqlSampleTimeline")).getFirst();
         assertThat(tick.get("mode")).isEqualTo("SESSIONS");
         assertThat(tick.get("lockRows")).isEqualTo(1);
         assertThat(tick.get("sessions")).isEqualTo(List.of());
-        assertThat((long) tick.get("sessionStartNanos")).isGreaterThanOrEqualTo((long) tick.get("lockEndNanos"));
+        assertThat((long) tick.get("sessionStartNanos"))
+                .isGreaterThanOrEqualTo((long) tick.get("lockEndNanos"));
         assertThat(tick.get("resourceQueryMs")).isNull();
         assertThat(tick.get("fileIoQueryMs")).isNull();
         assertThat(tick.get("logFileIo")).isNull();
@@ -108,12 +139,25 @@ class QueuedLoadDiagnosticsTest {
         var queries = ArgumentCaptor.forClass(String.class);
         verify(jdbc, times(2)).queryForList(queries.capture());
         verifyNoMoreInteractions(jdbc);
-        assertThat(queries.getAllValues()).allSatisfy(sql ->
-                assertThat(sql).doesNotContain("innodb_trx", "file_summary", "SQL_TEXT", "DIGEST_TEXT", "LOCK_DATA"));
+        assertThat(queries.getAllValues())
+                .allSatisfy(
+                        sql ->
+                                assertThat(sql)
+                                        .doesNotContain(
+                                                "innodb_trx",
+                                                "file_summary",
+                                                "SQL_TEXT",
+                                                "DIGEST_TEXT",
+                                                "LOCK_DATA"));
         assertThat(queries.getAllValues().getFirst())
-                .contains("sh.EVENT_ID=w.REQUESTING_EVENT_ID", "th.EVENT_ID=w.BLOCKING_EVENT_ID",
-                        "s.EVENT_ID=w.REQUESTING_EVENT_ID", "t.EVENT_ID=w.BLOCKING_EVENT_ID",
-                        "blockingSessionStatement", "waitingSessionStatement", "l.OBJECT_SCHEMA=DATABASE()");
+                .contains(
+                        "sh.EVENT_ID=w.REQUESTING_EVENT_ID",
+                        "th.EVENT_ID=w.BLOCKING_EVENT_ID",
+                        "s.EVENT_ID=w.REQUESTING_EVENT_ID",
+                        "t.EVENT_ID=w.BLOCKING_EVENT_ID",
+                        "blockingSessionStatement",
+                        "waitingSessionStatement",
+                        "l.OBJECT_SCHEMA=DATABASE()");
     }
 
     @Test
@@ -121,14 +165,18 @@ class QueuedLoadDiagnosticsTest {
         var jdbc = mock(JdbcTemplate.class);
         var session = Map.<String, Object>of("connectionId", 13L);
         when(jdbc.queryForList(contains("data_lock_waits")))
-                .thenThrow(new PermissionDeniedDataAccessException("private query", new SQLException("private value")))
+                .thenThrow(
+                        new PermissionDeniedDataAccessException(
+                                "private query", new SQLException("private value")))
                 .thenReturn(List.of());
         when(jdbc.queryForList(contains("events_waits_current"))).thenReturn(List.of(session));
         var diagnostics = new QueuedLoadDiagnostics(jdbc);
         diagnostics.sampleSessionsAndLocks();
         diagnostics.sampleSessionsAndLocks();
         var report = diagnostics.databaseReport();
-        assertThat(report).containsEntry("lockSampleFailures", 1).containsEntry("sessionSampleFailures", 0);
+        assertThat(report)
+                .containsEntry("lockSampleFailures", 1)
+                .containsEntry("sessionSampleFailures", 0);
         assertThat(report.toString()).doesNotContain("private");
         var ticks = (List<?>) report.get("mysqlSampleTimeline");
         var failed = (Map<?, ?>) ticks.getFirst();
@@ -142,18 +190,28 @@ class QueuedLoadDiagnosticsTest {
     void keepsSamplingAfterDeniedQueriesAndDistinguishesEmptyLocksAndSessionsFromFailures() {
         var jdbc = mock(JdbcTemplate.class);
         var os = mock(OperatingSystemMXBean.class);
-        var denied = new PermissionDeniedDataAccessException(
-                "private query", new SQLException("private user", "42000", 1142));
+        var denied =
+                new PermissionDeniedDataAccessException(
+                        "private query", new SQLException("private user", "42000", 1142));
         var wait = Map.<String, Object>of("waitingConnectionId", 12L, "blockingConnectionId", 15L);
         var io = Map.<String, Object>of("writeWaitMs", 33L, "miscWaitMs", 14L);
-        var session = Map.<String, Object>of("databaseEpochUs", 1234567L, "connectionId", 12L,
-                "state", "COMMIT", "statementEvent", "statement/sql/commit");
+        var session =
+                Map.<String, Object>of(
+                        "databaseEpochUs",
+                        1234567L,
+                        "connectionId",
+                        12L,
+                        "state",
+                        "COMMIT",
+                        "statementEvent",
+                        "statement/sql/commit");
         when(jdbc.queryForList(contains("data_lock_waits")))
                 .thenThrow(denied)
                 .thenReturn(List.of())
                 .thenReturn(List.of(wait));
-        when(jdbc.query(contains("SHOW GLOBAL STATUS"),
-                ArgumentMatchers.<ResultSetExtractor<Map<String, Long>>>any()))
+        when(jdbc.query(
+                        contains("SHOW GLOBAL STATUS"),
+                        ArgumentMatchers.<ResultSetExtractor<Map<String, Long>>>any()))
                 .thenReturn(Map.of("Innodb_data_fsyncs", 42L))
                 .thenThrow(denied)
                 .thenReturn(Map.of("Innodb_data_fsyncs", 53L));
@@ -181,13 +239,16 @@ class QueuedLoadDiagnosticsTest {
         assertThat(ticks).hasSize(3);
         for (Object sample : ticks) {
             var tick = (Map<?, ?>) sample;
-            long lockStart = (long) tick.get("lockStartNanos"), lockEnd = (long) tick.get("lockEndNanos");
-            long sessionStart = (long) tick.get("sessionStartNanos"), sessionEnd = (long) tick.get("sessionEndNanos");
+            long lockStart = (long) tick.get("lockStartNanos"),
+                    lockEnd = (long) tick.get("lockEndNanos");
+            long sessionStart = (long) tick.get("sessionStartNanos"),
+                    sessionEnd = (long) tick.get("sessionEndNanos");
             assertThat(lockEnd).isGreaterThanOrEqualTo(lockStart);
             assertThat(sessionStart).isGreaterThanOrEqualTo(lockEnd);
             assertThat(sessionEnd).isGreaterThanOrEqualTo(sessionStart);
             assertThat(tick.get("lockQueryMs")).isEqualTo((lockEnd - lockStart) / 1_000_000.0);
-            assertThat(tick.get("sessionQueryMs")).isEqualTo((sessionEnd - sessionStart) / 1_000_000.0);
+            assertThat(tick.get("sessionQueryMs"))
+                    .isEqualTo((sessionEnd - sessionStart) / 1_000_000.0);
         }
         var first = (Map<?, ?>) ticks.getFirst();
         assertThat(first.get("mode")).isEqualTo("FULL");

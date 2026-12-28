@@ -18,12 +18,30 @@ final class InboxMysqlDiagnostics {
     private final CommitClockEvidence.Bounds clock;
     private final List<Observation> observations = new ArrayList<>();
 
-    // Indices refer to writerDiagnostics.attempts, mysqlSampleTimeline and the original session/lock rows.
-    record Observation(int tick, String source, int row, long relativeMs, String result, List<Integer> candidates) {}
+    // Indices refer to writerDiagnostics.attempts, mysqlSampleTimeline and the original
+    // session/lock rows.
+    record Observation(
+            int tick,
+            String source,
+            int row,
+            long relativeMs,
+            String result,
+            List<Integer> candidates) {}
+
     record Victim(int capture, List<Integer> candidates) {}
-    record Report(boolean clockValid, int ticks, int sessionQueries, int lockQueries, int attempts,
-            int withoutConnection, int attemptsWithStageEvidence, int unlinkedLockRows,
-            Map<String, Integer> results, List<Observation> observations, List<Victim> victims) {}
+
+    record Report(
+            boolean clockValid,
+            int ticks,
+            int sessionQueries,
+            int lockQueries,
+            int attempts,
+            int withoutConnection,
+            int attemptsWithStageEvidence,
+            int unlinkedLockRows,
+            Map<String, Integer> results,
+            List<Observation> observations,
+            List<Victim> victims) {}
 
     private InboxMysqlDiagnostics(List<Attempt> attempts, CommitClockEvidence.Bounds clock) {
         this.attempts = attempts;
@@ -34,8 +52,12 @@ final class InboxMysqlDiagnostics {
         }
     }
 
-    static Report report(List<Attempt> attempts, Map<String, Object> diagnostics, ClientClock client,
-            long hotStartMs, CommitClockEvidence.Bounds clock) {
+    static Report report(
+            List<Attempt> attempts,
+            Map<String, Object> diagnostics,
+            ClientClock client,
+            long hotStartMs,
+            CommitClockEvidence.Bounds clock) {
         var d = new InboxMysqlDiagnostics(attempts, clock);
         var ticks = (List<?>) diagnostics.getOrDefault("mysqlSampleTimeline", List.of());
         var locks = (List<?>) diagnostics.getOrDefault("lockSamples", List.of());
@@ -46,7 +68,12 @@ final class InboxMysqlDiagnostics {
                 sessionQueries++;
                 var window = Window.from(tick, "session", client, hotStartMs);
                 for (int j = 0; j < sessions.size(); j++)
-                    d.add(i, "SESSION", j, ((Map<?, ?>) sessions.get(j)).get("connectionId"), window);
+                    d.add(
+                            i,
+                            "SESSION",
+                            j,
+                            ((Map<?, ?>) sessions.get(j)).get("connectionId"),
+                            window);
             }
             if (tick.get("lockRows") instanceof Number count) {
                 lockQueries++;
@@ -62,31 +89,51 @@ final class InboxMysqlDiagnostics {
         var confirmed = new HashSet<Integer>();
         for (var o : d.observations) {
             results.merge(o.source + "/" + o.result, 1, Integer::sum);
-            if (o.result.equals("INSERT") || o.result.equals("JDBC_COMMIT")) confirmed.add(o.candidates.getFirst());
+            if (o.result.equals("INSERT") || o.result.equals("JDBC_COMMIT"))
+                confirmed.add(o.candidates.getFirst());
         }
         int missing = (int) attempts.stream().filter(a -> a.connectionId() == null).count();
         var victims = new ArrayList<Victim>();
-        if (clock.valid() && diagnostics.get("deadlockEvidence") instanceof InboxDeadlockMonitor.Evidence evidence) {
+        if (clock.valid()
+                && diagnostics.get("deadlockEvidence")
+                        instanceof InboxDeadlockMonitor.Evidence evidence) {
             for (int i = 0; i < evidence.captures().size(); i++) {
                 var capture = evidence.captures().get(i);
-                if (capture.cycle().complete()) victims.add(new Victim(i, d.victims(capture, client)));
+                if (capture.cycle().complete())
+                    victims.add(new Victim(i, d.victims(capture, client)));
             }
         }
-        return new Report(clock.valid(), ticks.size(), sessionQueries, lockQueries, attempts.size(), missing,
-                confirmed.size(), locks.size() - lockRow, results, d.observations, victims);
+        return new Report(
+                clock.valid(),
+                ticks.size(),
+                sessionQueries,
+                lockQueries,
+                attempts.size(),
+                missing,
+                confirmed.size(),
+                locks.size() - lockRow,
+                results,
+                d.observations,
+                victims);
     }
 
-    // A counter increase can include more than one rollback. Never select the nearest timestamp by default.
+    // A counter increase can include more than one rollback. Never select the nearest timestamp by
+    // default.
     private List<Integer> victims(InboxDeadlockMonitor.Capture capture, ClientClock client) {
         var cycle = capture.cycle();
         var victim = cycle.participants().get(cycle.victim() - 1);
         long from = client.epochNanos(capture.previousPollNanos());
         long through = client.epochNanos(capture.observedNanos());
-        return connections.getOrDefault(victim.connectionId(), List.of()).stream().filter(i -> {
-            var a = attempts.get(i);
-            return "deadlock".equals(a.outcome()) && clock.earliest(a.sourceEpochMs()) * MS <= through
-                    && clock.latest(a.sourceEpochMs()) * MS + a.totalNanos() >= from;
-        }).toList();
+        return connections.getOrDefault(victim.connectionId(), List.of()).stream()
+                .filter(
+                        i -> {
+                            var a = attempts.get(i);
+                            return "deadlock".equals(a.outcome())
+                                    && clock.earliest(a.sourceEpochMs()) * MS <= through
+                                    && clock.latest(a.sourceEpochMs()) * MS + a.totalNanos()
+                                            >= from;
+                        })
+                .toList();
     }
 
     private record Window(long before, long after, long relativeMs) {
@@ -98,7 +145,8 @@ final class InboxMysqlDiagnostics {
     }
 
     private void add(int tick, String source, int row, Object id, Window window) {
-        var indices = id instanceof Number connection ? connections.get(connection.longValue()) : null;
+        var indices =
+                id instanceof Number connection ? connections.get(connection.longValue()) : null;
         var candidates = new ArrayList<Integer>();
         String result;
         if (id == null) result = "NO_CONNECTION";
@@ -108,7 +156,8 @@ final class InboxMysqlDiagnostics {
             result = "OUTSIDE";
             for (int index : indices) {
                 Attempt a = attempts.get(index);
-                // Include pool acquisition and the whole snapshot query. Only label a stage if even the
+                // Include pool acquisition and the whole snapshot query. Only label a stage if even
+                // the
                 // widest clock bounds place the entire observation inside that single stage.
                 long min = window.before - clock.latest(a.sourceEpochMs()) * MS;
                 long max = window.after - clock.earliest(a.sourceEpochMs()) * MS;

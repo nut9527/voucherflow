@@ -40,9 +40,15 @@ public class SecurityConfig {
             @Value("${voucherflow.runtime.role:store}") String role)
             throws Exception {
         if ("result".equals(role)) {
-            http.authorizeHttpRequests(auth -> auth
-                    .requestMatchers(HttpMethod.GET, "/api/me/claims/*", "/api/me/claims/*/wait").hasRole("USER")
-                    .requestMatchers("/api/**").denyAll());
+            http.authorizeHttpRequests(
+                    auth ->
+                            auth.requestMatchers(
+                                            HttpMethod.GET,
+                                            "/api/me/claims/*",
+                                            "/api/me/claims/*/wait")
+                                    .hasRole("USER")
+                                    .requestMatchers("/api/**")
+                                    .denyAll());
         }
         return http.authenticationProvider(provider)
                 // 先限流，再执行密码认证，减少登录高频请求占用认证资源。

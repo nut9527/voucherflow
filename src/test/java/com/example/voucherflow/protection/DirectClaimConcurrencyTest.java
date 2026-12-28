@@ -60,20 +60,31 @@ class DirectClaimConcurrencyTest {
             int total, int max, boolean transactionScoped, int waitMs, int limit) {
         var capacity = withStorePool(total, max, transactionScoped, waitMs);
         assertThat(metrics.get("vf.claim.direct.limit").gauge().value()).isEqualTo(limit);
-        withSlotsHeld(capacity, limit, () -> {
-            assertThatThrownBy(() -> capacity.execute(() -> 1)).isInstanceOf(AdmissionException.class);
-            return null;
-        });
+        withSlotsHeld(
+                capacity,
+                limit,
+                () -> {
+                    assertThatThrownBy(() -> capacity.execute(() -> 1))
+                            .isInstanceOf(AdmissionException.class);
+                    return null;
+                });
         assertThat(capacity.execute(() -> 42)).isEqualTo(42);
     }
 
-    private DirectClaimConcurrency withStorePool(int total, int max, boolean transactionScoped, int waitMs) {
+    private DirectClaimConcurrency withStorePool(
+            int total, int max, boolean transactionScoped, int waitMs) {
         try (var pool = new RedemptionPool(2)) {
             pool.setMaximumPoolSize(total);
             pool.afterPropertiesSet();
             var beans = new StaticListableBeanFactory();
             beans.addBean("dataSource", pool);
-            return new DirectClaimConcurrency(true, max, 0, metrics, transactionScoped, waitMs,
+            return new DirectClaimConcurrency(
+                    true,
+                    max,
+                    0,
+                    metrics,
+                    transactionScoped,
+                    waitMs,
                     beans.getBeanProvider(RedemptionPool.class));
         }
     }
@@ -88,8 +99,15 @@ class DirectClaimConcurrencyTest {
 
     @Test
     void absentStorePoolKeepsTheConfiguredLimit() {
-        var capacity = new DirectClaimConcurrency(true, 8, 0, metrics, true, 1,
-                new StaticListableBeanFactory().getBeanProvider(RedemptionPool.class));
+        var capacity =
+                new DirectClaimConcurrency(
+                        true,
+                        8,
+                        0,
+                        metrics,
+                        true,
+                        1,
+                        new StaticListableBeanFactory().getBeanProvider(RedemptionPool.class));
         assertThat(withSlotsHeld(capacity, 8, () -> 42)).isEqualTo(42);
         assertThat(metrics.get("vf.claim.direct.limit").gauge().value()).isEqualTo(8);
     }
@@ -101,36 +119,47 @@ class DirectClaimConcurrencyTest {
 
     @ParameterizedTest
     @CsvSource({"1,1,200", "8,6,200", "1,2,500", "8,16,500"})
-    void burstWaitBoundsTheQueueAndRejectsOverflowBeforeAnyWaiterTimesOut(int slots, int limit, int waitMs)
-            throws Exception {
-        assertQueueCapacity(new DirectClaimConcurrency(true, slots, 0, metrics, true, waitMs), slots, limit);
+    void burstWaitBoundsTheQueueAndRejectsOverflowBeforeAnyWaiterTimesOut(
+            int slots, int limit, int waitMs) throws Exception {
+        assertQueueCapacity(
+                new DirectClaimConcurrency(true, slots, 0, metrics, true, waitMs), slots, limit);
     }
 
-    private void assertQueueCapacity(DirectClaimConcurrency capacity, int slots, int limit) throws Exception {
+    private void assertQueueCapacity(DirectClaimConcurrency capacity, int slots, int limit)
+            throws Exception {
         var waiting = metrics.get("vf.claim.direct.waiting").gauge();
         var queued = new ArrayList<Future<Integer>>();
         try (var executor = Executors.newFixedThreadPool(limit)) {
-            var rejected = withSlotsHeld(capacity, slots, () -> {
-                for (int i = 0; i < limit; i++) queued.add(executor.submit(() -> capacity.execute(() -> 42)));
-                await().pollInSameThread().pollInterval(1, TimeUnit.MILLISECONDS)
-                        .atMost(2, TimeUnit.SECONDS).until(() -> waiting.value() == limit);
-                try {
-                    capacity.execute(() -> 0);
-                    throw new AssertionError("Overflow entered a transaction");
-                } catch (AdmissionException overflow) {
-                    return overflow;
-                }
-            });
+            var rejected =
+                    withSlotsHeld(
+                            capacity,
+                            slots,
+                            () -> {
+                                for (int i = 0; i < limit; i++)
+                                    queued.add(executor.submit(() -> capacity.execute(() -> 42)));
+                                await().pollInSameThread()
+                                        .pollInterval(1, TimeUnit.MILLISECONDS)
+                                        .atMost(2, TimeUnit.SECONDS)
+                                        .until(() -> waiting.value() == limit);
+                                try {
+                                    capacity.execute(() -> 0);
+                                    throw new AssertionError("Overflow entered a transaction");
+                                } catch (AdmissionException overflow) {
+                                    return overflow;
+                                }
+                            });
             assertThat(rejected.status()).isEqualTo(429);
             assertThat(rejected.scope()).isEqualTo("concurrency");
-            // If overflow also waited until the deadline, the original waiters could not all succeed.
+            // If overflow also waited until the deadline, the original waiters could not all
+            // succeed.
             for (var claim : queued) assertThat(claim.get(2, TimeUnit.SECONDS)).isEqualTo(42);
         }
         assertThat(waiting.value()).isZero();
         assertThat(metrics.get("vf.claim.direct.wait.granted").counter().count()).isEqualTo(limit);
     }
 
-    private static <T> T withSlotsHeld(DirectClaimConcurrency capacity, int remaining, Supplier<T> action) {
+    private static <T> T withSlotsHeld(
+            DirectClaimConcurrency capacity, int remaining, Supplier<T> action) {
         if (remaining == 0) return action.get();
         return capacity.execute(() -> withSlotsHeld(capacity, remaining - 1, action));
     }
@@ -139,12 +168,15 @@ class DirectClaimConcurrencyTest {
     void burstTimeoutReleasesItsQueueSlotWithoutGrantingAPermit() {
         var capacity = new DirectClaimConcurrency(true, 1, 0, metrics, true, 1);
         var waiting = metrics.get("vf.claim.direct.waiting").gauge();
-        capacity.execute(() -> {
-            assertThatThrownBy(() -> capacity.execute(() -> 1)).isInstanceOf(AdmissionException.class);
-            assertThat(waiting.value()).isZero();
-            assertThatThrownBy(() -> capacity.execute(() -> 1)).isInstanceOf(AdmissionException.class);
-            return null;
-        });
+        capacity.execute(
+                () -> {
+                    assertThatThrownBy(() -> capacity.execute(() -> 1))
+                            .isInstanceOf(AdmissionException.class);
+                    assertThat(waiting.value()).isZero();
+                    assertThatThrownBy(() -> capacity.execute(() -> 1))
+                            .isInstanceOf(AdmissionException.class);
+                    return null;
+                });
         assertThat(capacity.execute(() -> 42)).isEqualTo(42);
         assertThat(metrics.get("vf.claim.direct.wait.granted").counter().count()).isZero();
     }
@@ -154,16 +186,22 @@ class DirectClaimConcurrencyTest {
         var capacity = new DirectClaimConcurrency(true, 1, 0, metrics, true, 200);
         var waiting = metrics.get("vf.claim.direct.waiting").gauge();
         try (var executor = Executors.newSingleThreadExecutor()) {
-            capacity.execute(() -> {
-                var queued = executor.submit(() -> capacity.execute(() -> 1));
-                await().pollInSameThread().pollInterval(1, TimeUnit.MILLISECONDS)
-                        .atMost(2, TimeUnit.SECONDS).until(() -> waiting.value() == 1);
-                assertThat(queued.cancel(true)).isTrue();
-                await().pollInSameThread().pollInterval(1, TimeUnit.MILLISECONDS)
-                        .atMost(2, TimeUnit.SECONDS).until(() -> waiting.value() == 0);
-                assertThatThrownBy(() -> capacity.execute(() -> 1)).isInstanceOf(AdmissionException.class);
-                return null;
-            });
+            capacity.execute(
+                    () -> {
+                        var queued = executor.submit(() -> capacity.execute(() -> 1));
+                        await().pollInSameThread()
+                                .pollInterval(1, TimeUnit.MILLISECONDS)
+                                .atMost(2, TimeUnit.SECONDS)
+                                .until(() -> waiting.value() == 1);
+                        assertThat(queued.cancel(true)).isTrue();
+                        await().pollInSameThread()
+                                .pollInterval(1, TimeUnit.MILLISECONDS)
+                                .atMost(2, TimeUnit.SECONDS)
+                                .until(() -> waiting.value() == 0);
+                        assertThatThrownBy(() -> capacity.execute(() -> 1))
+                                .isInstanceOf(AdmissionException.class);
+                        return null;
+                    });
         }
         assertThat(capacity.execute(() -> 42)).isEqualTo(42);
         assertThat(metrics.get("vf.claim.direct.wait.granted").counter().count()).isZero();
@@ -173,16 +211,23 @@ class DirectClaimConcurrencyTest {
     void recoveryReadsKeepTheirShortDeadlineWhenBurstWaitingIsEnabled() {
         var capacity = new DirectClaimConcurrency(true, 1, 0, metrics, true, 200);
         BoundedSingleFlight<Integer, Integer> recovery = capacity.recoveryGate();
-        recovery.load(1, () -> recovery.load(2, () -> {
-            long start = System.nanoTime();
-            try {
-                recovery.load(3, () -> 3);
-                throw new AssertionError("Recovery exceeded its two database permits");
-            } catch (BusinessException rejected) {
-                assertThat(System.nanoTime() - start).isLessThan(TimeUnit.MILLISECONDS.toNanos(150));
-            }
-            return 2;
-        }));
+        recovery.load(
+                1,
+                () ->
+                        recovery.load(
+                                2,
+                                () -> {
+                                    long start = System.nanoTime();
+                                    try {
+                                        recovery.load(3, () -> 3);
+                                        throw new AssertionError(
+                                                "Recovery exceeded its two database permits");
+                                    } catch (BusinessException rejected) {
+                                        assertThat(System.nanoTime() - start)
+                                                .isLessThan(TimeUnit.MILLISECONDS.toNanos(150));
+                                    }
+                                    return 2;
+                                }));
         assertThat(recovery.load(3, () -> 3)).isEqualTo(3);
     }
 
@@ -194,20 +239,28 @@ class DirectClaimConcurrencyTest {
         var registry = mock(MeterRegistry.class);
         var counter = mock(Counter.class);
         when(registry.counter("vf.claim.direct.contended")).thenReturn(counter);
-        when(registry.counter("vf.claim.direct.wait.granted")).thenReturn(metrics.counter("vf.claim.direct.wait.granted"));
-        doAnswer(call -> {
-            contended.countDown();
-            assertThat(released.await(2, TimeUnit.SECONDS)).isTrue();
-            return null;
-        }).when(counter).increment();
+        when(registry.counter("vf.claim.direct.wait.granted"))
+                .thenReturn(metrics.counter("vf.claim.direct.wait.granted"));
+        doAnswer(
+                        call -> {
+                            contended.countDown();
+                            assertThat(released.await(2, TimeUnit.SECONDS)).isTrue();
+                            return null;
+                        })
+                .when(counter)
+                .increment();
         var capacity = new DirectClaimConcurrency(true, 1, 10, registry);
         try (var executor = Executors.newSingleThreadExecutor()) {
-            var waiting = capacity.execute(() -> {
-                var next = executor.submit(() -> capacity.execute(() -> 42));
-                org.awaitility.Awaitility.await().atMost(2, TimeUnit.SECONDS).until(() -> contended.getCount() == 0);
-                assertThat(next.isDone()).isFalse();
-                return next;
-            });
+            var waiting =
+                    capacity.execute(
+                            () -> {
+                                var next = executor.submit(() -> capacity.execute(() -> 42));
+                                org.awaitility.Awaitility.await()
+                                        .atMost(2, TimeUnit.SECONDS)
+                                        .until(() -> contended.getCount() == 0);
+                                assertThat(next.isDone()).isFalse();
+                                return next;
+                            });
             released.countDown();
             assertThat(waiting.get(2, TimeUnit.SECONDS)).isEqualTo(42);
             assertThat(metrics.get("vf.claim.direct.wait.granted").counter().count()).isEqualTo(1);
@@ -217,18 +270,22 @@ class DirectClaimConcurrencyTest {
     @Test
     void timeoutAndInterruptionDoNotStartAnExtraTransactionOrLeakAPermit() {
         var capacity = new DirectClaimConcurrency(true, 1, 5, metrics);
-        capacity.execute(() -> {
-            assertThatThrownBy(() -> capacity.execute(() -> 1)).isInstanceOf(AdmissionException.class);
-            Thread.currentThread().interrupt();
-            try {
-                assertThatThrownBy(() -> capacity.execute(() -> 1)).isInstanceOf(BusinessException.class);
-                assertThat(Thread.currentThread().isInterrupted()).isTrue();
-            } finally {
-                Thread.interrupted();
-            }
-            assertThatThrownBy(() -> capacity.execute(() -> 1)).isInstanceOf(AdmissionException.class);
-            return null;
-        });
+        capacity.execute(
+                () -> {
+                    assertThatThrownBy(() -> capacity.execute(() -> 1))
+                            .isInstanceOf(AdmissionException.class);
+                    Thread.currentThread().interrupt();
+                    try {
+                        assertThatThrownBy(() -> capacity.execute(() -> 1))
+                                .isInstanceOf(BusinessException.class);
+                        assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                    } finally {
+                        Thread.interrupted();
+                    }
+                    assertThatThrownBy(() -> capacity.execute(() -> 1))
+                            .isInstanceOf(AdmissionException.class);
+                    return null;
+                });
         assertThat(capacity.execute(() -> 2)).isEqualTo(2);
         assertThat(metrics.get("vf.claim.direct.wait.granted").counter().count()).isZero();
     }

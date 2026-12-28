@@ -34,15 +34,23 @@ import org.springframework.transaction.support.TransactionTemplate;
 class DirectClaimRecoveryTest {
     private final TransactionTemplate tx = mock(TransactionTemplate.class);
     private final OrderMapper orders = mock(OrderMapper.class);
-    private final DirectClaimConcurrency permits = spy(
-            new DirectClaimConcurrency(true, 1, 0, new SimpleMeterRegistry(), true));
+    private final DirectClaimConcurrency permits =
+            spy(new DirectClaimConcurrency(true, 1, 0, new SimpleMeterRegistry(), true));
     private final CurrentUser user = mock(CurrentUser.class);
     private final ClaimService service = claimService(permits);
 
     private ClaimService claimService(DirectClaimConcurrency gate) {
-        return new ClaimService(user, mock(CampaignMapper.class), orders,
-                mock(InventoryService.class), mock(LocalIssueWriter.class), tx, new FulfillmentProperties(),
-                mock(SupplierStore.class), gate, mock(StockUnitPool.class));
+        return new ClaimService(
+                user,
+                mock(CampaignMapper.class),
+                orders,
+                mock(InventoryService.class),
+                mock(LocalIssueWriter.class),
+                tx,
+                new FulfillmentProperties(),
+                mock(SupplierStore.class),
+                gate,
+                mock(StockUnitPool.class));
     }
 
     @Test
@@ -52,14 +60,18 @@ class DirectClaimRecoveryTest {
         var claims = claimService(gate);
         when(user.requireUserId()).thenReturn(42L);
 
-        gate.execute(() -> {
-            assertThatThrownBy(() -> claims.claim(1)).isInstanceOfSatisfying(AdmissionException.class, denied -> {
-                assertThat(denied.status()).isEqualTo(429);
-                assertThat(denied.scope()).isEqualTo("concurrency");
-            });
-            verifyNoInteractions(tx, orders);
-            return null;
-        });
+        gate.execute(
+                () -> {
+                    assertThatThrownBy(() -> claims.claim(1))
+                            .isInstanceOfSatisfying(
+                                    AdmissionException.class,
+                                    denied -> {
+                                        assertThat(denied.status()).isEqualTo(429);
+                                        assertThat(denied.scope()).isEqualTo("concurrency");
+                                    });
+                    verifyNoInteractions(tx, orders);
+                    return null;
+                });
 
         assertThat(metrics.get("vf.claim.direct.waiting").gauge().value()).isZero();
         assertThat(metrics.get("vf.claim.direct.contended").counter().count()).isOne();
@@ -70,15 +82,27 @@ class DirectClaimRecoveryTest {
     @Test
     void retryAcquiresAnotherPermitAndAmbiguousCommitReadsOutsideTheWritePermit() {
         when(user.requireUserId()).thenReturn(42L);
-        when(tx.execute(any())).thenThrow(new PessimisticLockingFailureException("first attempt rolled back"))
+        when(tx.execute(any()))
+                .thenThrow(new PessimisticLockingFailureException("first attempt rolled back"))
                 .thenThrow(new TransactionSystemException("lost connection during commit"));
-        var order = new OrderView(7, 1, 42, "local", FulfillmentStatus.FULFILLED, 9L,
-                Instant.MAX, Instant.EPOCH, Instant.EPOCH);
-        when(orders.findByCampaignAndUser(1, 42)).thenAnswer(call -> {
-            verify(permits, times(2)).execute(any());
-            // Even with just one write permit a different write can now proceed.
-            return permits.execute(() -> Optional.of(order));
-        });
+        var order =
+                new OrderView(
+                        7,
+                        1,
+                        42,
+                        "local",
+                        FulfillmentStatus.FULFILLED,
+                        9L,
+                        Instant.MAX,
+                        Instant.EPOCH,
+                        Instant.EPOCH);
+        when(orders.findByCampaignAndUser(1, 42))
+                .thenAnswer(
+                        call -> {
+                            verify(permits, times(2)).execute(any());
+                            // Even with just one write permit a different write can now proceed.
+                            return permits.execute(() -> Optional.of(order));
+                        });
 
         var result = service.claim(1);
         assertThat(result.replayed()).isTrue();
@@ -93,11 +117,22 @@ class DirectClaimRecoveryTest {
         when(user.requireUserId()).thenReturn(42L);
         when(tx.execute(any())).thenThrow(new TransactionSystemException("unknown commit"));
         var otherReads = permits.<Long, Object>recoveryGate();
-        otherReads.load(1L, () -> otherReads.load(2L, () -> {
-            assertThatThrownBy(() -> service.claim(1)).isInstanceOfSatisfying(BusinessException.class,
-                    failure -> assertThat(failure.code()).isEqualTo(ErrorCode.RESULT_UNKNOWN));
-            return null;
-        }));
+        otherReads.load(
+                1L,
+                () ->
+                        otherReads.load(
+                                2L,
+                                () -> {
+                                    assertThatThrownBy(() -> service.claim(1))
+                                            .isInstanceOfSatisfying(
+                                                    BusinessException.class,
+                                                    failure ->
+                                                            assertThat(failure.code())
+                                                                    .isEqualTo(
+                                                                            ErrorCode
+                                                                                    .RESULT_UNKNOWN));
+                                    return null;
+                                }));
         verify(tx).execute(any());
         verifyNoInteractions(orders);
         assertThat(permits.execute(() -> 1)).isOne();

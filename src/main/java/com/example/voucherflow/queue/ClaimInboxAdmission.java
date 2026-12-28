@@ -57,10 +57,19 @@ public final class ClaimInboxAdmission {
         }
     }
 
-    private record Pending(Key key, long queuedAt, CompletableFuture<UUID> outcome, InboxSignalTiming signal,
+    private record Pending(
+            Key key,
+            long queuedAt,
+            CompletableFuture<UUID> outcome,
+            InboxSignalTiming signal,
             HttpObservation.Trace trace) {
         Pending(Key key) {
-            this(key, System.nanoTime(), new CompletableFuture<>(), InboxSignalTiming.start(), HttpObservation.current());
+            this(
+                    key,
+                    System.nanoTime(),
+                    new CompletableFuture<>(),
+                    InboxSignalTiming.start(),
+                    HttpObservation.current());
         }
     }
 
@@ -108,16 +117,35 @@ public final class ClaimInboxAdmission {
     private volatile boolean stopping;
 
     @Autowired
-    public ClaimInboxAdmission(ClaimInboxAdmissionMapper inbox, CampaignMapper campaigns, CampaignPolicy policy,
-            PlatformTransactionManager transactions, ClaimQueueProperties config, Clock clock, MeterRegistry metrics,
+    public ClaimInboxAdmission(
+            ClaimInboxAdmissionMapper inbox,
+            CampaignMapper campaigns,
+            CampaignPolicy policy,
+            PlatformTransactionManager transactions,
+            ClaimQueueProperties config,
+            Clock clock,
+            MeterRegistry metrics,
             @Value("${voucherflow.messaging.inbox-producer-enabled:false}") boolean enabled,
             @Value("${voucherflow.messaging.inbox-admission-batch-size:16}") int batchSize,
-            @Value("${voucherflow.messaging.inbox-admission-batch-window-ms:5}") int batchWindowMillis,
+            @Value("${voucherflow.messaging.inbox-admission-batch-window-ms:5}")
+                    int batchWindowMillis,
             @Value("${voucherflow.messaging.inbox-batch-lookup:false}") boolean batchLookup,
             @Value("${voucherflow.messaging.integrated-claim-flow:false}") boolean integrated,
             @Value("${voucherflow.messaging.inbox-sellout-enabled:false}") boolean protectSellout) {
-        this(inbox, campaigns, policy, admissionTransaction(transactions), config, clock, metrics, enabled,
-                batchSize, batchWindowMillis, batchLookup, integrated, protectSellout);
+        this(
+                inbox,
+                campaigns,
+                policy,
+                admissionTransaction(transactions),
+                config,
+                clock,
+                metrics,
+                enabled,
+                batchSize,
+                batchWindowMillis,
+                batchLookup,
+                integrated,
+                protectSellout);
     }
 
     @Autowired(required = false)
@@ -125,48 +153,164 @@ public final class ClaimInboxAdmission {
         this.wakeup = wakeup;
     }
 
-    ClaimInboxAdmission(ClaimInboxAdmissionMapper inbox, CampaignMapper campaigns, CampaignPolicy policy,
-            PlatformTransactionManager transactions, ClaimQueueProperties config, Clock clock, MeterRegistry metrics,
-            boolean enabled, int batchSize, int batchWindowMillis, boolean batchLookup, boolean integrated) {
-        this(inbox, campaigns, policy, transactions, config, clock, metrics, enabled, batchSize, batchWindowMillis,
-                batchLookup, integrated, false);
+    ClaimInboxAdmission(
+            ClaimInboxAdmissionMapper inbox,
+            CampaignMapper campaigns,
+            CampaignPolicy policy,
+            PlatformTransactionManager transactions,
+            ClaimQueueProperties config,
+            Clock clock,
+            MeterRegistry metrics,
+            boolean enabled,
+            int batchSize,
+            int batchWindowMillis,
+            boolean batchLookup,
+            boolean integrated) {
+        this(
+                inbox,
+                campaigns,
+                policy,
+                transactions,
+                config,
+                clock,
+                metrics,
+                enabled,
+                batchSize,
+                batchWindowMillis,
+                batchLookup,
+                integrated,
+                false);
     }
 
-    ClaimInboxAdmission(ClaimInboxAdmissionMapper inbox, CampaignMapper campaigns, CampaignPolicy policy,
-            PlatformTransactionManager transactions, ClaimQueueProperties config, Clock clock, MeterRegistry metrics,
-            boolean enabled, int batchSize, int batchWindowMillis) {
-        this(inbox, campaigns, policy, transactions, config, clock, metrics, enabled, batchSize, batchWindowMillis, false, false);
+    ClaimInboxAdmission(
+            ClaimInboxAdmissionMapper inbox,
+            CampaignMapper campaigns,
+            CampaignPolicy policy,
+            PlatformTransactionManager transactions,
+            ClaimQueueProperties config,
+            Clock clock,
+            MeterRegistry metrics,
+            boolean enabled,
+            int batchSize,
+            int batchWindowMillis) {
+        this(
+                inbox,
+                campaigns,
+                policy,
+                transactions,
+                config,
+                clock,
+                metrics,
+                enabled,
+                batchSize,
+                batchWindowMillis,
+                false,
+                false);
     }
 
-    ClaimInboxAdmission(ClaimInboxAdmissionMapper inbox, CampaignMapper campaigns, CampaignPolicy policy,
-            TransactionTemplate tx, ClaimQueueProperties config, Clock clock, MeterRegistry metrics,
-            boolean enabled, int batchSize, int batchWindowMillis) {
-        this(inbox, campaigns, policy, tx, config, clock, metrics, enabled, batchSize, batchWindowMillis, false);
+    ClaimInboxAdmission(
+            ClaimInboxAdmissionMapper inbox,
+            CampaignMapper campaigns,
+            CampaignPolicy policy,
+            TransactionTemplate tx,
+            ClaimQueueProperties config,
+            Clock clock,
+            MeterRegistry metrics,
+            boolean enabled,
+            int batchSize,
+            int batchWindowMillis) {
+        this(
+                inbox,
+                campaigns,
+                policy,
+                tx,
+                config,
+                clock,
+                metrics,
+                enabled,
+                batchSize,
+                batchWindowMillis,
+                false);
     }
 
-    ClaimInboxAdmission(ClaimInboxAdmissionMapper inbox, CampaignMapper campaigns, CampaignPolicy policy,
-            TransactionTemplate tx, ClaimQueueProperties config, Clock clock, MeterRegistry metrics,
-            boolean enabled, int batchSize, int batchWindowMillis, boolean batchLookup) {
-        this(inbox, campaigns, policy, tx, config, clock, metrics, enabled, batchSize, batchWindowMillis, batchLookup, false);
+    ClaimInboxAdmission(
+            ClaimInboxAdmissionMapper inbox,
+            CampaignMapper campaigns,
+            CampaignPolicy policy,
+            TransactionTemplate tx,
+            ClaimQueueProperties config,
+            Clock clock,
+            MeterRegistry metrics,
+            boolean enabled,
+            int batchSize,
+            int batchWindowMillis,
+            boolean batchLookup) {
+        this(
+                inbox,
+                campaigns,
+                policy,
+                tx,
+                config,
+                clock,
+                metrics,
+                enabled,
+                batchSize,
+                batchWindowMillis,
+                batchLookup,
+                false);
     }
 
-    ClaimInboxAdmission(ClaimInboxAdmissionMapper inbox, CampaignMapper campaigns, CampaignPolicy policy,
-            TransactionTemplate tx, ClaimQueueProperties config, Clock clock, MeterRegistry metrics,
-            boolean enabled, int batchSize, int batchWindowMillis, boolean batchLookup, boolean integrated) {
-        this(inbox, campaigns, policy, tx, config, clock, metrics, enabled, batchSize, batchWindowMillis,
-                batchLookup, integrated, false);
+    ClaimInboxAdmission(
+            ClaimInboxAdmissionMapper inbox,
+            CampaignMapper campaigns,
+            CampaignPolicy policy,
+            TransactionTemplate tx,
+            ClaimQueueProperties config,
+            Clock clock,
+            MeterRegistry metrics,
+            boolean enabled,
+            int batchSize,
+            int batchWindowMillis,
+            boolean batchLookup,
+            boolean integrated) {
+        this(
+                inbox,
+                campaigns,
+                policy,
+                tx,
+                config,
+                clock,
+                metrics,
+                enabled,
+                batchSize,
+                batchWindowMillis,
+                batchLookup,
+                integrated,
+                false);
     }
 
-    private ClaimInboxAdmission(ClaimInboxAdmissionMapper inbox, CampaignMapper campaigns, CampaignPolicy policy,
-            TransactionTemplate tx, ClaimQueueProperties config, Clock clock, MeterRegistry metrics,
-            boolean enabled, int batchSize, int batchWindowMillis, boolean batchLookup, boolean integrated,
+    private ClaimInboxAdmission(
+            ClaimInboxAdmissionMapper inbox,
+            CampaignMapper campaigns,
+            CampaignPolicy policy,
+            TransactionTemplate tx,
+            ClaimQueueProperties config,
+            Clock clock,
+            MeterRegistry metrics,
+            boolean enabled,
+            int batchSize,
+            int batchWindowMillis,
+            boolean batchLookup,
+            boolean integrated,
             boolean protectSellout) {
         int limit = integrated ? BACKLOG_BATCH : REGULAR_BATCH;
         if (batchSize < 1 || batchSize > limit || batchWindowMillis < 0 || batchWindowMillis > 5) {
-            throw new IllegalArgumentException("Inbox admission batch must be 1–" + limit + " entries and 0–5 ms");
+            throw new IllegalArgumentException(
+                    "Inbox admission batch must be 1–" + limit + " entries and 0–5 ms");
         }
         if (enabled && config.ticketSecret().getBytes(StandardCharsets.UTF_8).length < 32) {
-            throw new IllegalArgumentException("VF_CLAIM_TICKET_SECRET requires at least 32 bytes for inbox admission");
+            throw new IllegalArgumentException(
+                    "VF_CLAIM_TICKET_SECRET requires at least 32 bytes for inbox admission");
         }
         this.inbox = inbox;
         this.campaigns = campaigns;
@@ -186,24 +330,35 @@ public final class ClaimInboxAdmission {
         freshBatches = metrics.counter("vf.claim.inbox.admission.fresh");
         joinedReplays = metrics.counter("vf.claim.inbox.admission.replay.joined");
         for (String reason : List.of("queue_full", "stopping", "slots_unavailable")) {
-            rejections.put(reason, metrics.counter("vf.claim.inbox.admission.rejected", "reason", reason));
+            rejections.put(
+                    reason, metrics.counter("vf.claim.inbox.admission.rejected", "reason", reason));
         }
         metrics.gauge("vf.claim.inbox.admission.queue.depth", queue, ArrayBlockingQueue::size);
         writerBorrow = new InboxBorrowTiming(metrics, "writer");
         sellouts = enabled && protectSellout ? new InboxSellouts(inbox, metrics) : null;
         soldOutRejections = metrics.counter("vf.claim.inbox.sellout.rejected");
         soldOutReplays = metrics.counter("vf.claim.inbox.sellout.replayed");
-        lookup = new InboxReceiptLookup(inbox, metrics, waitMillis, enabled && batchLookup, sellouts);
+        lookup =
+                new InboxReceiptLookup(
+                        inbox, metrics, waitMillis, enabled && batchLookup, sellouts);
         withdrawOnTimeout = enabled && batchLookup;
         withdrawn = metrics.counter("vf.claim.inbox.admission.withdrawn");
-        writers = enabled ? Executors.newFixedThreadPool(WRITER_THREADS,
-                Thread.ofPlatform().daemon().name("vf-inbox-admission-writer-", 0).factory()) : null;
+        writers =
+                enabled
+                        ? Executors.newFixedThreadPool(
+                                WRITER_THREADS,
+                                Thread.ofPlatform()
+                                        .daemon()
+                                        .name("vf-inbox-admission-writer-", 0)
+                                        .factory())
+                        : null;
         if (writers != null) {
             for (int i = 0; i < WRITER_THREADS; i++) writers.execute(this::writeBatches);
         }
     }
 
-    private static TransactionTemplate admissionTransaction(PlatformTransactionManager transactions) {
+    private static TransactionTemplate admissionTransaction(
+            PlatformTransactionManager transactions) {
         var tx = new TransactionTemplate(transactions);
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         return tx;
@@ -222,9 +377,12 @@ public final class ClaimInboxAdmission {
                 // Resolve the original receipt before waking callers that joined this submission.
                 RuntimeException failure = null;
                 try {
-                    boolean accepted = queued ? previouslyAccepted(campaignId, userId) : checkWhenFull(key);
+                    boolean accepted =
+                            queued ? previouslyAccepted(campaignId, userId) : checkWhenFull(key);
                     if (!accepted)
-                        failure = AdmissionException.throttled(1_000, queued ? "stopping" : "queue_full");
+                        failure =
+                                AdmissionException.throttled(
+                                        1_000, queued ? "stopping" : "queue_full");
                 } catch (RuntimeException unavailable) {
                     failure = unavailable;
                 }
@@ -262,7 +420,9 @@ public final class ClaimInboxAdmission {
             throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
         } catch (ExecutionException ex) {
             if (signal != null) {
-                boolean full = ex.getCause() instanceof AdmissionException error && "queue_full".equals(error.scope());
+                boolean full =
+                        ex.getCause() instanceof AdmissionException error
+                                && "queue_full".equals(error.scope());
                 signal.ignored(full ? "QUEUE_FULL" : "FAILED", System.nanoTime());
             }
             // Count each caller's final rejection after receipt recovery, including joined callers.
@@ -344,7 +504,9 @@ public final class ClaimInboxAdmission {
                 if (batch.isEmpty()) return;
                 var campaigns = new LinkedHashMap<Long, List<Pending>>();
                 for (var entry : batch) {
-                    campaigns.computeIfAbsent(entry.key.campaignId, ignored -> new ArrayList<>()).add(entry);
+                    campaigns
+                            .computeIfAbsent(entry.key.campaignId, ignored -> new ArrayList<>())
+                            .add(entry);
                 }
                 campaigns.values().forEach(entries -> persist(entries, true, take));
             }
@@ -356,7 +518,8 @@ public final class ClaimInboxAdmission {
     private InboxBatchTiming.Take takeBatch(List<Pending> batch) throws InterruptedException {
         synchronized (collector) {
             var first = queue.poll();
-            // Let a closing service drain queued work while inactive writers exit within one idle poll.
+            // Let a closing service drain queued work while inactive writers exit within one idle
+            // poll.
             while (first == null && !stopping) first = queue.poll(50, TimeUnit.MILLISECONDS);
             if (first == null) return null;
             var take = InboxBatchTiming.take(queue);
@@ -388,19 +551,32 @@ public final class ClaimInboxAdmission {
         String outcome = "error";
         try {
             Stored result;
-            try (timing; var batch = HttpObservation.batch()) {
+            try (timing;
+                    var batch = HttpObservation.batch()) {
                 try {
-                    result = commitTime.record(() -> writerBorrow.measure(() -> tx.execute(status -> {
-                        if (timing != null) timing.began();
-                        var stored = accept(entries, timing);
-                        if (timing != null) timing.beforeCommit();
-                        return stored;
-                    })));
+                    result =
+                            commitTime.record(
+                                    () ->
+                                            writerBorrow.measure(
+                                                    () ->
+                                                            tx.execute(
+                                                                    status -> {
+                                                                        if (timing != null)
+                                                                            timing.began();
+                                                                        var stored =
+                                                                                accept(
+                                                                                        entries,
+                                                                                        timing);
+                                                                        if (timing != null)
+                                                                            timing.beforeCommit();
+                                                                        return stored;
+                                                                    })));
                 } finally {
                     for (var entry : entries) batch.copyTo(entry.trace);
                 }
             }
-            if (result == null) throw new IllegalStateException("Inbox admission transaction returned no outcome");
+            if (result == null)
+                throw new IllegalStateException("Inbox admission transaction returned no outcome");
             if (timing != null) timing.committed();
             outcome = "ok";
             admitted.increment(result.inserted);
@@ -418,14 +594,16 @@ public final class ClaimInboxAdmission {
                 }
             }
             if (!unaccepted.isEmpty()) {
-                failUnresolved(unaccepted, AdmissionException.throttled(1_000, "slots_unavailable"));
+                failUnresolved(
+                        unaccepted, AdmissionException.throttled(1_000, "slots_unavailable"));
             }
         } catch (DuplicateKeyException ex) {
             outcome = "duplicate";
             retryRolledBack(entries, canRetry);
         } catch (PessimisticLockingFailureException ex) {
             // MySQL 1213 rolls back the whole victim transaction, including occupied slots.
-            if (ex.getMostSpecificCause() instanceof SQLException sql && sql.getErrorCode() == 1213) {
+            if (ex.getMostSpecificCause() instanceof SQLException sql
+                    && sql.getErrorCode() == 1213) {
                 outcome = "deadlock";
                 retryRolledBack(entries, canRetry);
             } else {
@@ -444,8 +622,14 @@ public final class ClaimInboxAdmission {
                     waits.add(Long.toString(start - entry.queuedAt));
                     claims.add(entry.key.claimId.toString());
                 }
-                timing.write(entries.getFirst().key.campaignId, canRetry ? 1 : 2, outcome, entries.size(),
-                        waits.toString(), claims.toString(), take);
+                timing.write(
+                        entries.getFirst().key.campaignId,
+                        canRetry ? 1 : 2,
+                        outcome,
+                        entries.size(),
+                        waits.toString(),
+                        claims.toString(),
+                        take);
             }
         }
     }
@@ -454,7 +638,9 @@ public final class ClaimInboxAdmission {
         var remaining = recover(entries);
         if (remaining.isEmpty()) return;
         if (canRetry) persist(remaining, false, null);
-        else for (var entry : remaining) complete(entry, new BusinessException(ErrorCode.RESULT_UNKNOWN));
+        else
+            for (var entry : remaining)
+                complete(entry, new BusinessException(ErrorCode.RESULT_UNKNOWN));
     }
 
     private void resolveSellout(List<Pending> entries) {
@@ -464,7 +650,9 @@ public final class ClaimInboxAdmission {
         var exact = snapshot != null && snapshot.complete();
         Set<UUID> accepted = exact ? Set.of() : existing(entries);
         for (var entry : entries) {
-            if (exact ? snapshot.accepted(entry.key.userId) : accepted.contains(entry.key.claimId)) {
+            if (exact
+                    ? snapshot.accepted(entry.key.userId)
+                    : accepted.contains(entry.key.claimId)) {
                 soldOutReplays.increment();
                 complete(entry, null);
             } else {
@@ -481,8 +669,10 @@ public final class ClaimInboxAdmission {
         if (integrated) {
             var users = entries.stream().map(entry -> entry.key.userId).toList();
             combinedLookups.increment();
-            var lookup = campaigns.shareForInbox(campaignId, users)
-                    .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+            var lookup =
+                    campaigns
+                            .shareForInbox(campaignId, users)
+                            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
             campaign = lookup.campaign();
             if (lookup.receiptExists()) {
                 accepted = existing(entries);
@@ -494,12 +684,19 @@ public final class ClaimInboxAdmission {
             accepted = existing(entries);
         }
         if (timing != null) timing.checkedExisting();
-        var missing = accepted.isEmpty() ? entries
-                : entries.stream().filter(entry -> !accepted.contains(entry.key.claimId)).toList();
+        var missing =
+                accepted.isEmpty()
+                        ? entries
+                        : entries.stream()
+                                .filter(entry -> !accepted.contains(entry.key.claimId))
+                                .toList();
         // 全批回放无须重新验证活动状态。并发新增仍由唯一键和回滚后的原号回查处理。
         if (missing.isEmpty()) return new Stored(accepted, 0);
         if (campaign == null) {
-            campaign = campaigns.shareById(campaignId).orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+            campaign =
+                    campaigns
+                            .shareById(campaignId)
+                            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         }
         checkCampaign(campaign);
         if (timing != null) timing.checkedCampaign();
@@ -525,27 +722,31 @@ public final class ClaimInboxAdmission {
             try {
                 inserted = inbox.insert(campaignId, rows);
             } finally {
-                // A deadlock can end the statement before it returns a row count. Exclude rollback time.
+                // A deadlock can end the statement before it returns a row count. Exclude rollback
+                // time.
                 if (timing != null) timing.inserted();
             }
         }
         if (inserted != slots.size()) {
-            throw new IllegalStateException("Inbox admission did not write every reserved slot and row");
+            throw new IllegalStateException(
+                    "Inbox admission did not write every reserved slot and row");
         }
         return new Stored(accepted, slots.size());
     }
 
     private void checkCampaign(CampaignRow campaign) {
-        if (campaign.getClaimDispatch() != ClaimDispatch.SQL_INBOX || campaign.getStatus() == CampaignStatus.DRAFT) {
+        if (campaign.getClaimDispatch() != ClaimDispatch.SQL_INBOX
+                || campaign.getStatus() == CampaignStatus.DRAFT) {
             throw new BusinessException(ErrorCode.INVALID_CAMPAIGN_STATE);
         }
         CampaignPhase phase = policy.phase(campaign, clock.instant());
         if (phase != CampaignPhase.CLAIMABLE) {
-            throw new BusinessException(switch (phase) {
-                case NOT_STARTED -> ErrorCode.CAMPAIGN_NOT_STARTED;
-                case DISABLED -> ErrorCode.CAMPAIGN_DISABLED;
-                default -> ErrorCode.CAMPAIGN_ENDED;
-            });
+            throw new BusinessException(
+                    switch (phase) {
+                        case NOT_STARTED -> ErrorCode.CAMPAIGN_NOT_STARTED;
+                        case DISABLED -> ErrorCode.CAMPAIGN_DISABLED;
+                        default -> ErrorCode.CAMPAIGN_ENDED;
+                    });
         }
     }
 
@@ -566,18 +767,24 @@ public final class ClaimInboxAdmission {
         try {
             return finishAccepted(entries, existing(entries), null, false);
         } catch (RuntimeException ex) {
-            log.warn("Inbox admission commit could not be verified: {}", ex.getClass().getSimpleName());
+            log.warn(
+                    "Inbox admission commit could not be verified: {}",
+                    ex.getClass().getSimpleName());
             return entries;
         }
     }
 
-    private List<Pending> finishAccepted(List<Pending> entries, Set<UUID> accepted,
-            InboxBatchTiming timing, boolean retried) {
+    private List<Pending> finishAccepted(
+            List<Pending> entries, Set<UUID> accepted, InboxBatchTiming timing, boolean retried) {
         var remaining = new ArrayList<Pending>();
         for (var entry : entries) {
             if (accepted.contains(entry.key.claimId)) {
                 if (timing != null && entry.signal != null) {
-                    entry.signal.signaling(timing.totalNanos(), retried, timing.commitReturnedAt(), System.nanoTime());
+                    entry.signal.signaling(
+                            timing.totalNanos(),
+                            retried,
+                            timing.commitReturnedAt(),
+                            System.nanoTime());
                 }
                 complete(entry, null);
             } else remaining.add(entry);
@@ -607,7 +814,8 @@ public final class ClaimInboxAdmission {
             writers.shutdownNow();
             Thread.currentThread().interrupt();
         } finally {
-            for (var entry : pending.values()) complete(entry, new BusinessException(ErrorCode.RESULT_UNKNOWN));
+            for (var entry : pending.values())
+                complete(entry, new BusinessException(ErrorCode.RESULT_UNKNOWN));
             queue.clear();
         }
     }

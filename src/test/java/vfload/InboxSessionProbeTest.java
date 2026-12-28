@@ -55,7 +55,9 @@ class InboxSessionProbeTest {
             timings.when(ClaimIngressTiming::timingReceipt).thenReturn(true);
             saveNewSession(repository);
             timings.verify(() -> ClaimIngressTiming.sessionSaved(anyLong()));
-            timings.verify(() -> ClaimIngressTiming.sessionSaveFailed(any(), any(), anyLong(), anyLong()), never());
+            timings.verify(
+                    () -> ClaimIngressTiming.sessionSaveFailed(any(), any(), anyLong(), anyLong()),
+                    never());
         }
         verify(hashes, times(2)).putAll(anyString(), anyMap());
     }
@@ -68,8 +70,10 @@ class InboxSessionProbeTest {
         try (var timings = mockStatic(ClaimIngressTiming.class)) {
             timings.when(ClaimIngressTiming::timingReceipt).thenReturn(true);
             assertThatThrownBy(() -> saveNewSession(repository)).isSameAs(failure);
-            timings.verify(() -> ClaimIngressTiming.sessionSaveFailed(isNull(), eq(SessionFailure.OTHER),
-                    eq(0L), anyLong()));
+            timings.verify(
+                    () ->
+                            ClaimIngressTiming.sessionSaveFailed(
+                                    isNull(), eq(SessionFailure.OTHER), eq(0L), anyLong()));
             timings.verify(() -> ClaimIngressTiming.sessionSaved(anyLong()));
         }
         verify(redis).opsForHash();
@@ -82,32 +86,50 @@ class InboxSessionProbeTest {
         var keys = mock(RedisKeyCommands.class);
         when(factory.getConnection()).thenReturn(connection);
         when(connection.keyCommands()).thenReturn(keys);
-        var failure = new QueryTimeoutException("private", new RedisCommandTimeoutException("private"));
+        var failure =
+                new QueryTimeoutException("private", new RedisCommandTimeoutException("private"));
         when(keys.exists(any(byte[].class))).thenThrow(failure);
         var template = new RedisTemplate<String, Object>();
         template.setConnectionFactory(factory);
         template.afterPropertiesSet();
         var probe = InboxTimingProbe.inboxSessionTiming();
-        probe.postProcessAfterInitialization(new RedisSessionRepository(template), "redisSessionRepository");
-        var sessions = new MapSessionRepository(new HashMap<>()) {
-            @Override public void save(MapSession session) {
-                try {
-                    template.getRequiredConnectionFactory().getConnection().keyCommands().exists(new byte[0]);
-                } catch (QueryTimeoutException timeout) {
-                    if (session.getAttribute("recovered") == null) throw new IllegalStateException("wrapper", timeout);
-                    throw new IllegalStateException("Session was invalidated");
-                }
-            }
-        };
-        var repository = (SessionRepository<?>) probe.postProcessAfterInitialization(sessions, "sessionRepository");
+        probe.postProcessAfterInitialization(
+                new RedisSessionRepository(template), "redisSessionRepository");
+        var sessions =
+                new MapSessionRepository(new HashMap<>()) {
+                    @Override
+                    public void save(MapSession session) {
+                        try {
+                            template.getRequiredConnectionFactory()
+                                    .getConnection()
+                                    .keyCommands()
+                                    .exists(new byte[0]);
+                        } catch (QueryTimeoutException timeout) {
+                            if (session.getAttribute("recovered") == null)
+                                throw new IllegalStateException("wrapper", timeout);
+                            throw new IllegalStateException("Session was invalidated");
+                        }
+                    }
+                };
+        var repository =
+                (SessionRepository<?>)
+                        probe.postProcessAfterInitialization(sessions, "sessionRepository");
         try (var timings = mockStatic(ClaimIngressTiming.class)) {
             timings.when(ClaimIngressTiming::timingReceipt).thenReturn(true);
             assertThatThrownBy(() -> saveNewSession(repository)).hasCause(failure);
-            timings.verify(() -> ClaimIngressTiming.sessionSaveFailed(eq(SessionOperation.EXISTS),
-                    eq(SessionFailure.TIMEOUT), anyLong(), anyLong()));
-            assertThatThrownBy(() -> saveRecoveredSession(repository)).hasMessage("Session was invalidated");
-            timings.verify(() -> ClaimIngressTiming.sessionSaveFailed(isNull(), eq(SessionFailure.INVALIDATED),
-                    eq(0L), anyLong()));
+            timings.verify(
+                    () ->
+                            ClaimIngressTiming.sessionSaveFailed(
+                                    eq(SessionOperation.EXISTS),
+                                    eq(SessionFailure.TIMEOUT),
+                                    anyLong(),
+                                    anyLong()));
+            assertThatThrownBy(() -> saveRecoveredSession(repository))
+                    .hasMessage("Session was invalidated");
+            timings.verify(
+                    () ->
+                            ClaimIngressTiming.sessionSaveFailed(
+                                    isNull(), eq(SessionFailure.INVALIDATED), eq(0L), anyLong()));
         }
     }
 
@@ -118,25 +140,42 @@ class InboxSessionProbeTest {
         var hashes = mock(RedisHashCommands.class);
         when(factory.getConnection()).thenReturn(connection);
         when(connection.hashCommands()).thenReturn(hashes);
-        var failure = new QueryTimeoutException("private", new RedisCommandTimeoutException("private"));
+        var failure =
+                new QueryTimeoutException("private", new RedisCommandTimeoutException("private"));
         doThrow(failure).when(hashes).hMSet(any(byte[].class), anyMap());
         var template = new RedisTemplate<String, Object>();
         template.setConnectionFactory(factory);
         template.afterPropertiesSet();
         var probe = InboxTimingProbe.inboxSessionTiming();
-        probe.postProcessAfterInitialization(new RedisSessionRepository(template), "redisSessionRepository");
-        var sessions = new MapSessionRepository(new HashMap<>()) {
-            @Override public void save(MapSession session) {
-                template.getRequiredConnectionFactory().getConnection().hashCommands().hMSet(new byte[0], Map.of());
-            }
-        };
-        var repository = (SessionRepository<?>) probe.postProcessAfterInitialization(sessions, "sessionRepository");
+        probe.postProcessAfterInitialization(
+                new RedisSessionRepository(template), "redisSessionRepository");
+        var sessions =
+                new MapSessionRepository(new HashMap<>()) {
+                    @Override
+                    public void save(MapSession session) {
+                        template.getRequiredConnectionFactory()
+                                .getConnection()
+                                .hashCommands()
+                                .hMSet(new byte[0], Map.of());
+                    }
+                };
+        var repository =
+                (SessionRepository<?>)
+                        probe.postProcessAfterInitialization(sessions, "sessionRepository");
         try (var timings = mockStatic(ClaimIngressTiming.class)) {
             timings.when(ClaimIngressTiming::timingReceipt).thenReturn(true);
             assertThatThrownBy(() -> saveNewSession(repository)).isSameAs(failure);
-            timings.verify(() -> ClaimIngressTiming.hashWrite(anyLong(), eq(0L), eq(0L), anyLong(), eq(true)));
-            timings.verify(() -> ClaimIngressTiming.sessionSaveFailed(eq(SessionOperation.HASH_WRITE),
-                    eq(SessionFailure.TIMEOUT), anyLong(), anyLong()));
+            timings.verify(
+                    () ->
+                            ClaimIngressTiming.hashWrite(
+                                    anyLong(), eq(0L), eq(0L), anyLong(), eq(true)));
+            timings.verify(
+                    () ->
+                            ClaimIngressTiming.sessionSaveFailed(
+                                    eq(SessionOperation.HASH_WRITE),
+                                    eq(SessionFailure.TIMEOUT),
+                                    anyLong(),
+                                    anyLong()));
             assertThat(SessionCommandProbe.current()).isNull();
         }
     }
@@ -149,13 +188,21 @@ class InboxSessionProbeTest {
         var template = new RedisTemplate<String, Object>();
         template.setConnectionFactory(factory);
         template.afterPropertiesSet();
-        var repository = (RedisSessionRepository) InboxTimingProbe.inboxSessionTiming()
-                .postProcessAfterInitialization(new RedisSessionRepository(template), "sessionRepository");
+        var repository =
+                (RedisSessionRepository)
+                        InboxTimingProbe.inboxSessionTiming()
+                                .postProcessAfterInitialization(
+                                        new RedisSessionRepository(template), "sessionRepository");
         try (var timings = mockStatic(ClaimIngressTiming.class)) {
             timings.when(ClaimIngressTiming::timingReceipt).thenReturn(true);
             assertThatThrownBy(() -> saveNewSession(repository)).isSameAs(failure);
-            timings.verify(() -> ClaimIngressTiming.sessionSaveFailed(eq(SessionOperation.ACQUIRE),
-                    eq(SessionFailure.CONNECTION), anyLong(), anyLong()));
+            timings.verify(
+                    () ->
+                            ClaimIngressTiming.sessionSaveFailed(
+                                    eq(SessionOperation.ACQUIRE),
+                                    eq(SessionFailure.CONNECTION),
+                                    anyLong(),
+                                    anyLong()));
         }
     }
 
@@ -166,8 +213,10 @@ class InboxSessionProbeTest {
     }
 
     private RedisSessionRepository instrumentedRepository() {
-        return (RedisSessionRepository) InboxTimingProbe.inboxSessionTiming()
-                .postProcessAfterInitialization(new RedisSessionRepository(redis), "sessionRepository");
+        return (RedisSessionRepository)
+                InboxTimingProbe.inboxSessionTiming()
+                        .postProcessAfterInitialization(
+                                new RedisSessionRepository(redis), "sessionRepository");
     }
 
     private static <S extends Session> void saveNewSession(SessionRepository<S> repository) {

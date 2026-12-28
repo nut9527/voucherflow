@@ -21,12 +21,14 @@ class ClockDiagnosticsTest {
         d.redis(AFTER, 1_100_000_000L, 1_101_000_000L, 1_098_000L, false);
 
         var report = d.report(REDIS, 1_000);
-        assertThat(report.readings()).extracting(r -> r.relativeMs())
+        assertThat(report.readings())
+                .extracting(r -> r.relativeMs())
                 .containsExactly(-10L, 0L, 10L, 20L, 30L, 100L);
         assertThat(report.bounds().valid()).isFalse();
         assertThat(report.bounds().lowerClientOffsetMs()).isNull();
         assertThat(report.bounds().upperClientOffsetMs()).isNull();
-        // The first incompatible intervals are [-1, 1] and [7, 9]. A later jump must not replace them.
+        // The first incompatible intervals are [-1, 1] and [7, 9]. A later jump must not replace
+        // them.
         assertThat(report.firstConflict().lowerIndex()).isEqualTo(3);
         assertThat(report.firstConflict().upperIndex()).isEqualTo(1);
         assertThat(report.firstConflict().gapMs()).isEqualTo(6);
@@ -46,7 +48,8 @@ class ClockDiagnosticsTest {
         d.redis(AFTER, 1_300_000_000L, 1_301_000_000L, 1_300_000L, false);
 
         var report = d.report(REDIS, 1_000);
-        assertThat(report.readings()).extracting(r -> r.reason())
+        assertThat(report.readings())
+                .extracting(r -> r.reason())
                 .containsExactly(null, "TOO_SLOW", "NO_TIME", "ERROR", null);
         assertThat(report.readings().get(1).durationNanos()).isEqualTo(50_000_001L);
         assertThat(report.phases()).containsOnlyKeys(BEFORE, AFTER);
@@ -65,8 +68,8 @@ class ClockDiagnosticsTest {
         var report = d.report(REDIS, 1_000);
         assertThat(report.firstConflict()).isNull();
         assertThat(report.readings().get(1).reason()).isNull();
-        assertThat(report.bounds()).isEqualTo(new CommitClockEvidence.Bounds(
-                true, REDIS, 3, 1, 1, 1, 0L, 51L));
+        assertThat(report.bounds())
+                .isEqualTo(new CommitClockEvidence.Bounds(true, REDIS, 3, 1, 1, 1, 0L, 51L));
     }
 
     @Test
@@ -79,8 +82,9 @@ class ClockDiagnosticsTest {
         var report = d.report("client-host", 1_000);
         assertThat(report.readings().get(0).lowerOffsetMs()).isEqualTo(-1);
         assertThat(report.readings().get(0).upperOffsetMs()).isEqualTo(1);
-        assertThat(report.bounds()).isEqualTo(new CommitClockEvidence.Bounds(
-                true, "client-host", 3, 1, 1, 1, -2L, 1L));
+        assertThat(report.bounds())
+                .isEqualTo(
+                        new CommitClockEvidence.Bounds(true, "client-host", 3, 1, 1, 1, -2L, 1L));
         assertThat(report.firstConflict()).isNull();
     }
 }

@@ -37,7 +37,8 @@ public class StoreAdministration {
             String reason,
             Instant createdAt) {}
 
-    private static final String AUDIT = """
+    private static final String AUDIT =
+            """
             SELECT id,clerk_id,operator_id,action,from_store_id,to_store_id,reason,created_at
             FROM clerk_assignment_audit
             """;
@@ -59,7 +60,13 @@ public class StoreAdministration {
         this.insertChange =
                 new SimpleJdbcInsert(jdbc)
                         .withTableName("clerk_assignment_audit")
-                        .usingColumns("clerk_id", "operator_id", "action", "from_store_id", "to_store_id", "reason")
+                        .usingColumns(
+                                "clerk_id",
+                                "operator_id",
+                                "action",
+                                "from_store_id",
+                                "to_store_id",
+                                "reason")
                         .usingGeneratedKeyColumns("id");
         this.currentUser = currentUser;
         this.users = users;
@@ -118,40 +125,51 @@ public class StoreAdministration {
                 jdbc.query(
                         AUDIT + " WHERE clerk_id=? AND id>? ORDER BY id LIMIT ?",
                         StoreAdministration::change,
-                        clerkId, page.afterId(), page.size() + 1),
+                        clerkId,
+                        page.afterId(),
+                        page.size() + 1),
                 page.size(),
                 Change::id);
     }
 
     private void requireStore(long storeId) {
-        if (!Boolean.TRUE.equals(jdbc.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM stores WHERE id=?)", Boolean.class, storeId))) {
+        if (!Boolean.TRUE.equals(
+                jdbc.queryForObject(
+                        "SELECT EXISTS(SELECT 1 FROM stores WHERE id=?)",
+                        Boolean.class,
+                        storeId))) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
     }
 
     // 核销和交班以共享锁读取同一行。等待锁后重新核对原门店，防止并发管理请求覆盖已提交的调店。
     private void lockActiveClerk(long storeId, long clerkId) {
-        var active = jdbc.query(
-                """
+        var active =
+                jdbc.query(
+                        """
                 SELECT store_id,clerk_disabled_at FROM users WHERE id=? AND role='CLERK' FOR UPDATE
                 """,
-                (r, n) -> r.getLong("store_id") == storeId && r.getObject("clerk_disabled_at") == null,
-                clerkId);
+                        (r, n) ->
+                                r.getLong("store_id") == storeId
+                                        && r.getObject("clerk_disabled_at") == null,
+                        clerkId);
         if (active.isEmpty()) throw new BusinessException(ErrorCode.NOT_FOUND);
         if (!active.getFirst()) throw new BusinessException(ErrorCode.REVISION_CONFLICT);
     }
 
-    private Change recordChange(long clerk, long operator, String action, long from, Long to, String reason) {
-        var values = new MapSqlParameterSource()
-                .addValue("clerk_id", clerk)
-                .addValue("operator_id", operator)
-                .addValue("action", action)
-                .addValue("from_store_id", from)
-                .addValue("to_store_id", to)
-                .addValue("reason", reason.strip());
+    private Change recordChange(
+            long clerk, long operator, String action, long from, Long to, String reason) {
+        var values =
+                new MapSqlParameterSource()
+                        .addValue("clerk_id", clerk)
+                        .addValue("operator_id", operator)
+                        .addValue("action", action)
+                        .addValue("from_store_id", from)
+                        .addValue("to_store_id", to)
+                        .addValue("reason", reason.strip());
         long id = insertChange.executeAndReturnKey(values).longValue();
-        return Objects.requireNonNull(jdbc.queryForObject(AUDIT + " WHERE id=?", StoreAdministration::change, id));
+        return Objects.requireNonNull(
+                jdbc.queryForObject(AUDIT + " WHERE id=?", StoreAdministration::change, id));
     }
 
     private static Change change(ResultSet r, int row) throws SQLException {

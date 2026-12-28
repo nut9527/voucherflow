@@ -78,7 +78,8 @@ public class LocalReconciliationService {
         differences.put("issuedOrders", issued - orders.fulfilled());
         differences.put("issuedVouchers", issued - vouchers.vouchers());
         differences.put(
-                "availableLedger", available - (total - ledger.reserves() - ledger.localIssues() + ledger.releases()));
+                "availableLedger",
+                available - (total - ledger.reserves() - ledger.localIssues() + ledger.releases()));
         differences.put(
                 "reservedLedger",
                 reserved - (ledger.reserves() - ledger.confirms() - ledger.releases()));

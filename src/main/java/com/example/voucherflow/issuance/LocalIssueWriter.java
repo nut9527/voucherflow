@@ -20,7 +20,8 @@ public class LocalIssueWriter {
     private final boolean values;
     private final boolean integrated;
 
-    public LocalIssueWriter(LocalIssueMapper mapper,
+    public LocalIssueWriter(
+            LocalIssueMapper mapper,
             @Value("${voucherflow.messaging.issue-values:false}") boolean values,
             @Value("${voucherflow.messaging.integrated-claim-flow:false}") boolean integrated) {
         this.mapper = mapper;
@@ -31,7 +32,9 @@ public class LocalIssueWriter {
     @Transactional(propagation = Propagation.MANDATORY)
     public long issueOrder(CampaignRow campaign, OrderRow order) {
         if (!values) return issue(campaign, List.of(order.getUserId()));
-        return write(campaign, List.of(new IssuedOrder(order.getId(), order.getUserId(), order.getStockBucket())));
+        return write(
+                campaign,
+                List.of(new IssuedOrder(order.getId(), order.getUserId(), order.getStockBucket())));
     }
 
     public boolean usesValues() {
@@ -59,13 +62,17 @@ public class LocalIssueWriter {
         } else {
             checkRows(mapper.insertVouchers(campaign, users), size);
         }
-        checkRows(mapper.insertNotifications(campaign, users, NotificationService.ISSUED_CONTENT), size);
+        checkRows(
+                mapper.insertNotifications(campaign, users, NotificationService.ISSUED_CONTENT),
+                size);
         return voucherId;
     }
 
     private Long write(CampaignRow campaign, List<IssuedOrder> orders) {
         int size = orders.size();
-        checkRows(mapper.writeLedger(campaign, orders), size * (campaign.getLocalLedgerVersion() == 2 ? 1 : 2));
+        checkRows(
+                mapper.writeLedger(campaign, orders),
+                size * (campaign.getLocalLedgerVersion() == 2 ? 1 : 2));
         List<IssuedVoucher> vouchers;
         if (size == 1) {
             var voucher = new VoucherRow();
@@ -76,17 +83,24 @@ public class LocalIssueWriter {
             checkRows(mapper.writeVouchers(campaign, orders), size);
             if (integrated) {
                 // 多单只需通知关联真实券号，领取决定仍由 issueInbox 返回的订单生成。
-                checkRows(mapper.writeInboxNotifications(campaign, orders, NotificationService.ISSUED_CONTENT), size);
+                checkRows(
+                        mapper.writeInboxNotifications(
+                                campaign, orders, NotificationService.ISSUED_CONTENT),
+                        size);
                 return null;
             }
             vouchers = mapper.issuedVouchers(orders);
             checkRows(vouchers.size(), size);
         }
-        checkRows(mapper.writeNotifications(campaign, vouchers, NotificationService.ISSUED_CONTENT), size);
+        checkRows(
+                mapper.writeNotifications(campaign, vouchers, NotificationService.ISSUED_CONTENT),
+                size);
         return size == 1 ? vouchers.getFirst().id() : null;
     }
 
     private static void checkRows(int actual, int expected) {
-        if (actual != expected) throw new IllegalStateException("Expected " + expected + " local issue rows, got " + actual);
+        if (actual != expected)
+            throw new IllegalStateException(
+                    "Expected " + expected + " local issue rows, got " + actual);
     }
 }

@@ -17,9 +17,12 @@ class InboxDeadlockMonitorTest {
     @Test
     void excludesBaselineAndDoesNotInventCyclesOverwrittenBetweenPolls() {
         var jdbc = mock(JdbcTemplate.class);
-        when(jdbc.queryForObject(InboxDeadlockMonitor.COUNT, Long.class)).thenReturn(7L, 7L, 10L, 11L);
+        when(jdbc.queryForObject(InboxDeadlockMonitor.COUNT, Long.class))
+                .thenReturn(7L, 7L, 10L, 11L);
         var partial = new Report("2026-12-14 10:00:00", null, false, List.of());
-        when(jdbc.query(eq(InboxDeadlockMonitor.STATUS), ArgumentMatchers.<ResultSetExtractor<Report>>any()))
+        when(jdbc.query(
+                        eq(InboxDeadlockMonitor.STATUS),
+                        ArgumentMatchers.<ResultSetExtractor<Report>>any()))
                 .thenReturn(partial);
         var monitor = new InboxDeadlockMonitor(jdbc);
         monitor.sample();
@@ -37,8 +40,12 @@ class InboxDeadlockMonitorTest {
         var jdbc = mock(JdbcTemplate.class);
         var denied = new PermissionDeniedDataAccessException("sensitive test data", null);
         when(jdbc.queryForObject(InboxDeadlockMonitor.COUNT, Long.class))
-                .thenReturn(5L).thenThrow(denied).thenReturn(0L, 1L);
-        when(jdbc.query(eq(InboxDeadlockMonitor.STATUS), ArgumentMatchers.<ResultSetExtractor<Report>>any()))
+                .thenReturn(5L)
+                .thenThrow(denied)
+                .thenReturn(0L, 1L);
+        when(jdbc.query(
+                        eq(InboxDeadlockMonitor.STATUS),
+                        ArgumentMatchers.<ResultSetExtractor<Report>>any()))
                 .thenThrow(denied);
         var monitor = new InboxDeadlockMonitor(jdbc);
         monitor.sample();

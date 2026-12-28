@@ -4,7 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
 
-public record ClaimCommand(long campaignId, long userId, Instant submittedAt, Integer engineVersion) {
+public record ClaimCommand(
+        long campaignId, long userId, Instant submittedAt, Integer engineVersion) {
     public static final int COUNTER = 1;
     public static final int UNIT_POOL = 2;
 

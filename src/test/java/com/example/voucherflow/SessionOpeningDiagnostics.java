@@ -10,15 +10,29 @@ import java.util.regex.Pattern;
 
 /** Group by actual client send time, including failures with no controller trace. */
 final class SessionOpeningDiagnostics {
-    private static final Pattern FAILURE = Pattern.compile(
-            "(?<!\\S)VF_SESSION_FAILURE (SESSION_BEFORE_FLUSH|SESSION_AFTER_FLUSH) "
-            + "(ACQUIRE|EXISTS|HASH_WRITE|EXPIRE|SCRIPT|UNKNOWN) "
-            + "(TIMEOUT|CONNECTION|INVALIDATED|DATA_ACCESS|OTHER) (\\d+) (\\d+) $");
+    private static final Pattern FAILURE =
+            Pattern.compile(
+                    "(?<!\\S)VF_SESSION_FAILURE (SESSION_BEFORE_FLUSH|SESSION_AFTER_FLUSH) "
+                            + "(ACQUIRE|EXISTS|HASH_WRITE|EXPIRE|SCRIPT|UNKNOWN) "
+                            + "(TIMEOUT|CONNECTION|INVALIDATED|DATA_ACCESS|OTHER) (\\d+) (\\d+) $");
 
     record FailureTiming(Timings operation, Timings save) {}
-    record Second(int sent, int forbidden, int csrfInvalid, int other403, int rateLimitUnavailable, int rateLimited,
-            Timings successfulBeforeFlush, Timings successfulAfterFlush, Map<String, Integer> failedSaves) {}
-    record Report(Map<Long, Second> bySendSecond, Map<String, FailureTiming> failedSaves, int missingFailureDetails) {}
+
+    record Second(
+            int sent,
+            int forbidden,
+            int csrfInvalid,
+            int other403,
+            int rateLimitUnavailable,
+            int rateLimited,
+            Timings successfulBeforeFlush,
+            Timings successfulAfterFlush,
+            Map<String, Integer> failedSaves) {}
+
+    record Report(
+            Map<Long, Second> bySendSecond,
+            Map<String, FailureTiming> failedSaves,
+            int missingFailureDetails) {}
 
     private static final class Bucket {
         int sent, forbidden, csrf, other403, unavailable, limited;
@@ -63,7 +77,8 @@ final class SessionOpeningDiagnostics {
     }
 
     void failure(Sample sample, String line, int end, String firstStage) {
-        // There can be one failure on each side of the first flush, including a second save in finally.
+        // There can be one failure on each side of the first flush, including a second save in
+        // finally.
         var b = bucket(sample);
         boolean foundFirst = !firstStage.startsWith("SESSION_");
         String previous = null;
@@ -91,10 +106,25 @@ final class SessionOpeningDiagnostics {
 
     Report report() {
         var seconds = new TreeMap<Long, Second>();
-        opening.forEach((s, b) -> seconds.put(s, new Second(b.sent, b.forbidden, b.csrf, b.other403, b.unavailable, b.limited,
-                Timings.of(b.before), Timings.of(b.after), b.failures)));
+        opening.forEach(
+                (s, b) ->
+                        seconds.put(
+                                s,
+                                new Second(
+                                        b.sent,
+                                        b.forbidden,
+                                        b.csrf,
+                                        b.other403,
+                                        b.unavailable,
+                                        b.limited,
+                                        Timings.of(b.before),
+                                        Timings.of(b.after),
+                                        b.failures)));
         var totals = new TreeMap<String, FailureTiming>();
-        failures.forEach((k, d) -> totals.put(k, new FailureTiming(Timings.of(d.operation), Timings.of(d.save))));
+        failures.forEach(
+                (k, d) ->
+                        totals.put(
+                                k, new FailureTiming(Timings.of(d.operation), Timings.of(d.save))));
         return new Report(seconds, totals, missing);
     }
 }

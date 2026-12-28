@@ -46,21 +46,21 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 先打包主应用，再启动此专项。网关和两个 API 只监听本机，数据库、会话与限流窗口均为本轮独占。
- * 同一组门店账号分别从同一地址和不同地址真实登录，另以顾客身份从普通入口登录、热门入口领券。
+ * 先打包主应用，再启动此专项。网关和两个 API 只监听本机，数据库、会话与限流窗口均为本轮独占。 同一组门店账号分别从同一地址和不同地址真实登录，另以顾客身份从普通入口登录、热门入口领券。
  */
-@TestPropertySource(properties = {
-    "server.address=127.0.0.1",
-    "server.forward-headers-strategy=native",
-    "server.tomcat.remoteip.internal-proxies=127.0.0.1/32",
-    "voucherflow.rate-limit.enabled=true",
-    "voucherflow.session-store=redis",
-    "voucherflow.redis-session-atomic-touch=true",
-    "voucherflow.inventory.unit-pool-publication-enabled=true",
-    "voucherflow.messaging.inbox-route-enabled=true",
-    "voucherflow.messaging.inbox-worker-enabled=true",
-    "voucherflow.messaging.inbox-capacity-per-campaign=4"
-})
+@TestPropertySource(
+        properties = {
+            "server.address=127.0.0.1",
+            "server.forward-headers-strategy=native",
+            "server.tomcat.remoteip.internal-proxies=127.0.0.1/32",
+            "voucherflow.rate-limit.enabled=true",
+            "voucherflow.session-store=redis",
+            "voucherflow.redis-session-atomic-touch=true",
+            "voucherflow.inventory.unit-pool-publication-enabled=true",
+            "voucherflow.messaging.inbox-route-enabled=true",
+            "voucherflow.messaging.inbox-worker-enabled=true",
+            "voucherflow.messaging.inbox-capacity-per-campaign=4"
+        })
 class LoginRecoveryCheck extends MySqlIntegrationTest {
     @TestConfiguration(proxyBeanMethods = false)
     static class Peers {
@@ -77,34 +77,50 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
     private static final String KEY = "vf:limit:login:";
 
     @Autowired private MySQLContainer mysql;
-    @Autowired @Qualifier("redis") private GenericContainer<?> redis;
+
+    @Autowired
+    @Qualifier("redis")
+    private GenericContainer<?> redis;
+
     @Autowired private StringRedisTemplate cache;
     @Autowired private RateLimitProperties limits;
     @Autowired private ObjectMapper json;
-    @Value("${voucherflow.demo-users.user-password}") private String password;
-    @Value("${voucherflow.demo-users.admin-password}") private String adminPassword;
+
+    @Value("${voucherflow.demo-users.user-password}")
+    private String password;
+
+    @Value("${voucherflow.demo-users.admin-password}")
+    private String adminPassword;
 
     private String gateway;
 
     @Test
     @Timeout(190)
-    void sharedStoreOpeningKeepsPerAccountAndSourceLimitsAndLogoutRevokesBothEntries() throws Exception {
+    void sharedStoreOpeningKeepsPerAccountAndSourceLimitsAndLogoutRevokesBothEntries()
+            throws Exception {
         var jar = Path.of("target/voucherflow.jar");
-        assertThat(jar).as("Run Maven -DskipTests package before LoginRecoveryCheck").isRegularFile();
-        assertThat(Path.of("deploy/gateway/host.mjs")).as("Node gateway requires host.mjs and server.mjs")
+        assertThat(jar)
+                .as("Run Maven -DskipTests package before LoginRecoveryCheck")
+                .isRegularFile();
+        assertThat(Path.of("deploy/gateway/host.mjs"))
+                .as("Node gateway requires host.mjs and server.mjs")
                 .isRegularFile();
         int hot;
         try (var socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             hot = socket.getLocalPort();
         }
-        try (var api = launchHot(jar, hot); var node = launchGateway(hot)) {
+        try (var api = launchHot(jar, hot);
+                var node = launchGateway(hot)) {
             gateway = ORIGIN + node.port();
             long store = testStoreId();
             for (int i = 0; i < STAFF; i++) {
-                jdbc.update("""
+                jdbc.update(
+                        """
                         INSERT INTO users(username,password_hash,role,store_id)
                         SELECT ?,password_hash,'CLERK',? FROM users WHERE username='user-demo'
-                        """, "login-clerk-" + i, store);
+                        """,
+                        "login-clerk-" + i,
+                        store);
             }
             var same = opening(true);
             var different = opening(false);
@@ -138,11 +154,13 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
             report.put("hotClaimRecoveredAfterLogin", true);
             report.put("logoutRevokedBoth", true);
             var directory = Files.createDirectories(Path.of("target/login-recovery"));
-            json.writerWithDefaultPrettyPrinter().writeValue(directory.resolve("result.json").toFile(), report);
+            json.writerWithDefaultPrettyPrinter()
+                    .writeValue(directory.resolve("result.json").toFile(), report);
         }
     }
 
     private record Login(int status, long millis) {}
+
     private record Sample(int attempts, int success, int limited, long successP95Ms) {}
 
     private Map<String, Object> checkBoundaries() throws Exception {
@@ -150,7 +168,8 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
         assertThat(limits.loginAccountLimit()).isEqualTo(10);
         var address = "127.0.0.30";
         var sourceKey = KEY + address;
-        try (var first = new Browser(gateway, address); var other = new Browser(gateway, address);
+        try (var first = new Browser(gateway, address);
+                var other = new Browser(gateway, address);
                 var separate = new Browser(gateway, "127.0.0.31")) {
             data(first.login("login-clerk-0", first.csrf(), "192.0.2.1"), 200);
             // 独占测试库只预置窗口边界，随后通过真实网关验证限流、键的作用范围和恢复。
@@ -158,29 +177,45 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
             assertThat(accountKeys).hasSize(1);
             var accountKey = accountKeys.iterator().next();
             assertThat(accountKey).doesNotContain("login-clerk");
-            cache.opsForValue().set(accountKey, String.valueOf(limits.loginAccountLimit()), limits.loginWindow());
+            cache.opsForValue()
+                    .set(
+                            accountKey,
+                            String.valueOf(limits.loginAccountLimit()),
+                            limits.loginWindow());
             var account = first.login("  LOGIN-CLERK-0  ", first.csrf(), "192.0.2.2");
             checkLimited(account);
             assertThat(cache.opsForValue().get(sourceKey)).isEqualTo("1");
             data(other.login("login-clerk-1", other.csrf(), "192.0.2.3"), 200);
             data(separate.login("login-clerk-0", separate.csrf(), "192.0.2.4"), 200);
-            cache.opsForValue().set(sourceKey, String.valueOf(limits.loginLimit()), limits.loginWindow());
+            cache.opsForValue()
+                    .set(sourceKey, String.valueOf(limits.loginLimit()), limits.loginWindow());
             var source = first.login("login-clerk-2", first.csrf(), "192.0.2.5");
             checkLimited(source);
             assertThat(cache.keys(KEY + "{" + sourceKey + "}:*")).hasSize(2);
             cache.expire(sourceKey, Duration.ofMillis(100));
             cache.expire(accountKey, Duration.ofMillis(100));
-            await().atMost(Duration.ofSeconds(5)).until(() -> !cache.hasKey(sourceKey) && !cache.hasKey(accountKey));
+            await().atMost(Duration.ofSeconds(5))
+                    .until(() -> !cache.hasKey(sourceKey) && !cache.hasKey(accountKey));
             data(first.login("login-clerk-0", first.csrf(), "192.0.2.6"), 200);
-            return Map.of("accountStatus", account.statusCode(), "sourceStatus", source.statusCode(),
-                    "otherAccountAllowed", true, "otherSourceAllowed", true, "afterExpiryAllowed", true);
+            return Map.of(
+                    "accountStatus",
+                    account.statusCode(),
+                    "sourceStatus",
+                    source.statusCode(),
+                    "otherAccountAllowed",
+                    true,
+                    "otherSourceAllowed",
+                    true,
+                    "afterExpiryAllowed",
+                    true);
         }
     }
 
     private void checkLimited(HttpResponse<String> response) {
         assertThat(response.statusCode()).isEqualTo(429);
         assertThat(response.headers().firstValueAsLong("Retry-After").orElse(0)).isBetween(1L, 60L);
-        assertThat(json.readTree(response.body()).path("code").asString()).isEqualTo("RATE_LIMITED");
+        assertThat(json.readTree(response.body()).path("code").asString())
+                .isEqualTo("RATE_LIMITED");
     }
 
     private Sample opening(boolean shared) throws Exception {
@@ -191,22 +226,39 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
             var results = new ArrayList<java.util.concurrent.Future<Login>>();
             for (int i = 0; i < STAFF; i++) {
                 int index = i;
-                results.add(pool.submit(() -> {
-                    try (var client = new Browser(gateway, "127.0.0." + (shared ? 2 : 10 + index))) {
-                        var token = client.csrf();
-                        gate.await(20, TimeUnit.SECONDS);
-                        long started = System.nanoTime();
-                        var response = client.login("login-clerk-" + index, token, "192.0.2." + (index + 1));
-                        long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-                        assertThat(response.headers().firstValue("X-VF-Route")).contains("normal");
-                        if (response.statusCode() == 429) {
-                            assertThat(response.headers().firstValueAsLong("Retry-After").orElse(0)).isPositive();
-                        } else {
-                            assertThat(data(response, 200).path("role").asString()).isEqualTo("CLERK");
-                        }
-                        return new Login(response.statusCode(), elapsed);
-                    }
-                }));
+                results.add(
+                        pool.submit(
+                                () -> {
+                                    try (var client =
+                                            new Browser(
+                                                    gateway,
+                                                    "127.0.0." + (shared ? 2 : 10 + index))) {
+                                        var token = client.csrf();
+                                        gate.await(20, TimeUnit.SECONDS);
+                                        long started = System.nanoTime();
+                                        var response =
+                                                client.login(
+                                                        "login-clerk-" + index,
+                                                        token,
+                                                        "192.0.2." + (index + 1));
+                                        long elapsed =
+                                                TimeUnit.NANOSECONDS.toMillis(
+                                                        System.nanoTime() - started);
+                                        assertThat(response.headers().firstValue("X-VF-Route"))
+                                                .contains("normal");
+                                        if (response.statusCode() == 429) {
+                                            assertThat(
+                                                            response.headers()
+                                                                    .firstValueAsLong("Retry-After")
+                                                                    .orElse(0))
+                                                    .isPositive();
+                                        } else {
+                                            assertThat(data(response, 200).path("role").asString())
+                                                    .isEqualTo("CLERK");
+                                        }
+                                        return new Login(response.statusCode(), elapsed);
+                                    }
+                                }));
             }
             for (var result : results) {
                 var login = result.get(55, TimeUnit.SECONDS);
@@ -216,17 +268,30 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
         }
         assertThat(latencies).isNotEmpty();
         latencies.sort(Long::compareTo);
-        return new Sample(STAFF, latencies.size(), limited, latencies.get((int) Math.ceil(.95 * latencies.size()) - 1));
+        return new Sample(
+                STAFF,
+                latencies.size(),
+                limited,
+                latencies.get((int) Math.ceil(.95 * latencies.size()) - 1));
     }
 
     private void crossEntry(long store) throws Exception {
         var admin = new SessionApi(gateway, "admin-demo", adminPassword);
         var now = Instant.now();
-        var draft = json.createObjectNode().put("name", "跨入口找回").put("totalStock", 1)
-                .put("startAt", now.minusSeconds(5).toString()).put("endAt", now.plusSeconds(300).toString())
-                .put("redeemEndAt", now.plusSeconds(600).toString()).put("storeId", store)
-                .put("redeemableItem", "饮品").put("usageRules", "到店兑换").put("fulfillmentMode", "LOCAL")
-                .put("claimMode", "QUEUED").put("claimEngineVersion", 2).put("claimDispatch", "SQL_INBOX");
+        var draft =
+                json.createObjectNode()
+                        .put("name", "跨入口找回")
+                        .put("totalStock", 1)
+                        .put("startAt", now.minusSeconds(5).toString())
+                        .put("endAt", now.plusSeconds(300).toString())
+                        .put("redeemEndAt", now.plusSeconds(600).toString())
+                        .put("storeId", store)
+                        .put("redeemableItem", "饮品")
+                        .put("usageRules", "到店兑换")
+                        .put("fulfillmentMode", "LOCAL")
+                        .put("claimMode", "QUEUED")
+                        .put("claimEngineVersion", 2)
+                        .put("claimDispatch", "SQL_INBOX");
         var id = admin.call("POST", "/api/admin/campaigns", draft, 201).path("id").asString();
         admin.call("POST", "/api/admin/campaigns/" + id + "/publish", null, 200);
         try (var user = new Browser(gateway, "127.0.0.3")) {
@@ -235,11 +300,19 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
             var token = user.csrf();
             var stale = user.post("/api/auth/logout", before);
             assertThat(stale.statusCode()).isEqualTo(403);
-            assertThat(json.readTree(stale.body()).path("code").asString()).isEqualTo("CSRF_INVALID");
+            assertThat(json.readTree(stale.body()).path("code").asString())
+                    .isEqualTo("CSRF_INVALID");
 
-            var cookie = user.cookies.getCookieStore().getCookies().stream()
-                    .filter(c -> c.getName().equals("SESSION")).findFirst().orElseThrow().getValue();
-            String session = "vf:session:sessions:" + new String(Base64.getDecoder().decode(cookie), StandardCharsets.UTF_8);
+            var cookie =
+                    user.cookies.getCookieStore().getCookies().stream()
+                            .filter(c -> c.getName().equals("SESSION"))
+                            .findFirst()
+                            .orElseThrow()
+                            .getValue();
+            String session =
+                    "vf:session:sessions:"
+                            + new String(
+                                    Base64.getDecoder().decode(cookie), StandardCharsets.UTF_8);
             // 仅缩短本测试会话的 Redis 生存期，校验热门入口在登录跨进程后实际续期。
             assertThat(cache.expire(session, Duration.ofSeconds(30))).isTrue();
             var claim = user.post("/api/campaigns/" + id + "/claim", token);
@@ -247,7 +320,8 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
             var receipt = data(claim, 202);
             assertThat(cache.getExpire(session)).isGreaterThan(60L);
             String status = receipt.path("statusUrl").asString();
-            assertThat(status).isEqualTo("/hot/api/me/claims/" + receipt.path("claimId").asString());
+            assertThat(status)
+                    .isEqualTo("/hot/api/me/claims/" + receipt.path("claimId").asString());
             TimeUnit.SECONDS.sleep(claim.headers().firstValueAsLong("Retry-After").orElseThrow());
             var view = data(user.get(status), 200);
             assertThat(view.path("claimId")).isEqualTo(receipt.path("claimId"));
@@ -256,8 +330,13 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
             // 显式重送登出前的 Cookie，避免仅验证浏览器本地删除了 Cookie。
             try (var old = HttpClient.newHttpClient()) {
                 for (String path : new String[] {"/api/auth/me", status}) {
-                    var request = request(gateway + path).header("Cookie", "SESSION=" + cookie).GET().build();
-                    assertThat(old.send(request, BodyHandlers.discarding()).statusCode()).isEqualTo(401);
+                    var request =
+                            request(gateway + path)
+                                    .header("Cookie", "SESSION=" + cookie)
+                                    .GET()
+                                    .build();
+                    assertThat(old.send(request, BodyHandlers.discarding()).statusCode())
+                            .isEqualTo(401);
                 }
             }
             data(user.login("user-demo", user.csrf(), "192.0.2.41"), 200);
@@ -283,7 +362,11 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
 
         Browser(String origin, String address) throws IOException {
             this.origin = origin;
-            http = HttpClient.newBuilder().localAddress(InetAddress.getByName(address)).cookieHandler(cookies).build();
+            http =
+                    HttpClient.newBuilder()
+                            .localAddress(InetAddress.getByName(address))
+                            .cookieHandler(cookies)
+                            .build();
         }
 
         HttpResponse<String> get(String path) throws Exception {
@@ -295,17 +378,30 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
         }
 
         HttpResponse<String> login(String user, String csrf, String untrusted) throws Exception {
-            var form = "username=" + URLEncoder.encode(user, StandardCharsets.UTF_8)
-                    + "&password=" + URLEncoder.encode(password, StandardCharsets.UTF_8);
-            return http.send(request(origin + LOGIN).header("Content-Type", "application/x-www-form-urlencoded")
-                    .header("X-CSRF-TOKEN", csrf).header("X-Forwarded-For", untrusted)
-                    .header("Forwarded", "for=" + untrusted).header("X-Real-IP", untrusted)
-                    .POST(HttpRequest.BodyPublishers.ofString(form)).build(), BodyHandlers.ofString());
+            var form =
+                    "username="
+                            + URLEncoder.encode(user, StandardCharsets.UTF_8)
+                            + "&password="
+                            + URLEncoder.encode(password, StandardCharsets.UTF_8);
+            return http.send(
+                    request(origin + LOGIN)
+                            .header("Content-Type", "application/x-www-form-urlencoded")
+                            .header("X-CSRF-TOKEN", csrf)
+                            .header("X-Forwarded-For", untrusted)
+                            .header("Forwarded", "for=" + untrusted)
+                            .header("X-Real-IP", untrusted)
+                            .POST(HttpRequest.BodyPublishers.ofString(form))
+                            .build(),
+                    BodyHandlers.ofString());
         }
 
         HttpResponse<String> post(String path, String csrf) throws Exception {
-            return http.send(request(origin + path).header("X-CSRF-TOKEN", csrf)
-                    .POST(HttpRequest.BodyPublishers.noBody()).build(), BodyHandlers.ofString());
+            return http.send(
+                    request(origin + path)
+                            .header("X-CSRF-TOKEN", csrf)
+                            .POST(HttpRequest.BodyPublishers.noBody())
+                            .build(),
+                    BodyHandlers.ofString());
         }
 
         @Override
@@ -315,14 +411,21 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
     }
 
     private Peer launchHot(Path jar, int hot) throws Exception {
-        var builder = new ProcessBuilder(
-                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-Duser.home=" + System.getProperty("user.home"),
-                "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"),
-                "-jar", jar.toString(), "--server.address=127.0.0.1", "--server.port=" + hot,
-                "--server.servlet.session.cookie.secure=false", "--server.forward-headers-strategy=native",
-                "--server.tomcat.remoteip.internal-proxies=127.0.0.1/32", "--voucherflow.runtime.role=hot",
-                "--voucherflow.redis-session-atomic-touch=true", "--voucherflow.demo-users.enabled=false");
+        var builder =
+                new ProcessBuilder(
+                        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                        "-Duser.home=" + System.getProperty("user.home"),
+                        "-Djava.io.tmpdir=" + System.getProperty("java.io.tmpdir"),
+                        "-jar",
+                        jar.toString(),
+                        "--server.address=127.0.0.1",
+                        "--server.port=" + hot,
+                        "--server.servlet.session.cookie.secure=false",
+                        "--server.forward-headers-strategy=native",
+                        "--server.tomcat.remoteip.internal-proxies=127.0.0.1/32",
+                        "--voucherflow.runtime.role=hot",
+                        "--voucherflow.redis-session-atomic-touch=true",
+                        "--voucherflow.demo-users.enabled=false");
         var env = builder.environment();
         env.keySet().removeIf(key -> key.startsWith("VF_") || key.startsWith("SPRING_"));
         env.put("VF_DB_HOST", mysql.getHost());
@@ -336,14 +439,30 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
         env.put("VF_CLAIM_INBOX_PRODUCER_ENABLED", "true");
         env.put("VF_CLAIM_TICKET_SECRET", UUID.randomUUID().toString());
         env.put("VF_RATE_LIMIT_ENABLED", "true");
-        var peer = new Peer(builder.redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD).start(), hot);
+        var peer =
+                new Peer(
+                        builder.redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                                .redirectError(ProcessBuilder.Redirect.DISCARD)
+                                .start(),
+                        hot);
         try (var http = HttpClient.newHttpClient()) {
-            await().atMost(Duration.ofSeconds(80)).failFast("Hot API exited", () -> !peer.process().isAlive())
-                    .ignoreExceptionsInstanceOf(IOException.class).until(() -> http.send(
-                            HttpRequest.newBuilder(URI.create(ORIGIN + hot + "/actuator/health/readiness"))
-                                    .timeout(Duration.ofSeconds(2)).GET().build(),
-                            BodyHandlers.discarding()).statusCode() == 200);
+            await().atMost(Duration.ofSeconds(80))
+                    .failFast("Hot API exited", () -> !peer.process().isAlive())
+                    .ignoreExceptionsInstanceOf(IOException.class)
+                    .until(
+                            () ->
+                                    http.send(
+                                                            HttpRequest.newBuilder(
+                                                                            URI.create(
+                                                                                    ORIGIN
+                                                                                            + hot
+                                                                                            + "/actuator/health/readiness"))
+                                                                    .timeout(Duration.ofSeconds(2))
+                                                                    .GET()
+                                                                    .build(),
+                                                            BodyHandlers.discarding())
+                                                    .statusCode()
+                                            == 200);
             return peer;
         } catch (Throwable failure) {
             peer.close();
@@ -352,9 +471,15 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
     }
 
     private Peer launchGateway(int hot) throws Exception {
-        var process = new ProcessBuilder("node", "deploy/gateway/host.mjs", "--bench",
-                Integer.toString(port), Integer.toString(hot))
-                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        var process =
+                new ProcessBuilder(
+                                "node",
+                                "deploy/gateway/host.mjs",
+                                "--bench",
+                                Integer.toString(port),
+                                Integer.toString(hot))
+                        .redirectError(ProcessBuilder.Redirect.DISCARD)
+                        .start();
         try {
             var input = process.inputReader();
             await().atMost(Duration.ofSeconds(10)).until(() -> input.ready() || !process.isAlive());
@@ -371,7 +496,8 @@ class LoginRecoveryCheck extends MySqlIntegrationTest {
         @Override
         public void close() throws Exception {
             process.destroy();
-            if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
+            if (!process.waitFor(5, TimeUnit.SECONDS))
+                process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
         }
     }
 }

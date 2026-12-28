@@ -15,7 +15,10 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.session.data.redis.RedisSessionRepository;
 import org.springframework.session.data.redis.config.annotation.SpringSessionRedisConnectionFactory;
 
-/** Only imported by the benchmark hot API. Redis data, client settings and command sampling stay shared. */
+/**
+ * Only imported by the benchmark hot API. Redis data, client settings and command sampling stay
+ * shared.
+ */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "voucherflow.session-store", havingValue = "redis")
 public class IsolatedSessionRedis {
@@ -23,13 +26,18 @@ public class IsolatedSessionRedis {
     @Bean(defaultCandidate = false)
     @SpringSessionRedisConnectionFactory
     @ConditionalOnProperty(name = "voucherflow.load.isolated-session-redis", havingValue = "true")
-    LettuceConnectionFactory isolatedSessionConnectionFactory(LettuceConnectionFactory business,
+    LettuceConnectionFactory isolatedSessionConnectionFactory(
+            LettuceConnectionFactory business,
             @Value("${spring.threads.virtual.enabled:false}") boolean virtualThreads) {
-        if (business.isClusterAware() || business.isRedisSentinelAware() || !business.getShareNativeConnection()) {
-            throw new IllegalStateException("Session connection experiment requires standalone shared Lettuce");
+        if (business.isClusterAware()
+                || business.isRedisSentinelAware()
+                || !business.getShareNativeConnection()) {
+            throw new IllegalStateException(
+                    "Session connection experiment requires standalone shared Lettuce");
         }
-        var sessions = new LettuceConnectionFactory(business.getStandaloneConfiguration(),
-                business.getClientConfiguration());
+        var sessions =
+                new LettuceConnectionFactory(
+                        business.getStandaloneConfiguration(), business.getClientConfiguration());
         sessions.setValidateConnection(business.getValidateConnection());
         sessions.setConvertPipelineAndTxResults(business.getConvertPipelineAndTxResults());
         if (virtualThreads) {
@@ -41,23 +49,33 @@ public class IsolatedSessionRedis {
     }
 
     @Bean
-    SmartInitializingSingleton verifySessionConnection(StringRedisTemplate business, RedisSessionRepository repository,
+    SmartInitializingSingleton verifySessionConnection(
+            StringRedisTemplate business,
+            RedisSessionRepository repository,
             @Value("${voucherflow.load.isolated-session-redis:false}") boolean isolated) {
         return () -> {
-            // Verify the actual template after session instrumentation, before warmup. Never log client IDs.
+            // Verify the actual template after session instrumentation, before warmup. Never log
+            // client IDs.
             var sessions = repository.getSessionRedisOperations();
             long businessId = clientId(business);
             long sessionId = clientId(sessions);
-            if ((businessId != sessionId) != isolated || businessId != clientId(business) || sessionId != clientId(sessions))
-                throw new IllegalStateException("Redis session connection mode or reuse did not match the experiment");
-            LoggerFactory.getLogger(IsolatedSessionRedis.class).info("VF_SESSION_REDIS {}", isolated ? "ISOLATED" : "SHARED");
+            if ((businessId != sessionId) != isolated
+                    || businessId != clientId(business)
+                    || sessionId != clientId(sessions))
+                throw new IllegalStateException(
+                        "Redis session connection mode or reuse did not match the experiment");
+            LoggerFactory.getLogger(IsolatedSessionRedis.class)
+                    .info("VF_SESSION_REDIS {}", isolated ? "ISOLATED" : "SHARED");
         };
     }
 
     private static long clientId(RedisOperations<?, ?> template) {
-        return template.execute((RedisCallback<Long>) connection -> {
-            var commands = (RedisAsyncCommands<?, ?>) connection.getNativeConnection();
-            return commands.getStatefulConnection().sync().clientId();
-        });
+        return template.execute(
+                (RedisCallback<Long>)
+                        connection -> {
+                            var commands =
+                                    (RedisAsyncCommands<?, ?>) connection.getNativeConnection();
+                            return commands.getStatefulConnection().sync().clientId();
+                        });
     }
 }

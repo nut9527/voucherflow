@@ -39,10 +39,11 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import tools.jackson.databind.ObjectMapper;
 
 /** 两个扫描者争用同一主库。真实 JVM 中断由 test-reconciliation-takeover.ps1 另行验证。 */
-@TestPropertySource(properties = {
-    "voucherflow.reconciliation.interval-ms=3600000",
-    "voucherflow.reconciliation.batch-size=12"
-})
+@TestPropertySource(
+        properties = {
+            "voucherflow.reconciliation.interval-ms=3600000",
+            "voucherflow.reconciliation.batch-size=12"
+        })
 class ReconciliationContentionIT extends MySqlIntegrationTest {
     private static final int PAGE = 12;
     private static final int ORDERS = 4 * PAGE;
@@ -67,7 +68,9 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
         // 另一条数据库连接在申请租约的短事务内锁住队首，其他扫描者仍可取得下一项。
         try (var owner = jdbc.getDataSource().getConnection()) {
             owner.setAutoCommit(false);
-            try (var lock = owner.prepareStatement("SELECT id FROM reconciliation_runs WHERE id=? FOR UPDATE")) {
+            try (var lock =
+                    owner.prepareStatement(
+                            "SELECT id FROM reconciliation_runs WHERE id=? FOR UPDATE")) {
                 lock.setLong(1, first);
                 try (var row = lock.executeQuery()) {
                     assertThat(row.next()).isTrue();
@@ -96,29 +99,42 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
         for (int i = 1; i <= ORDERS; i++) orders.add(issue(large, "large-" + i));
         issue(small, "small-1");
         issue(small, "small-2");
-        jdbc.update("INSERT INTO users(username,password_hash,role,store_id) VALUES('shift','unused','CLERK',?)",
+        jdbc.update(
+                "INSERT INTO users(username,password_hash,role,store_id) VALUES('shift','unused','CLERK',?)",
                 testStoreId());
-        List<String> codes = jdbc.queryForList(
-                "SELECT redemption_code FROM user_vouchers WHERE campaign_id=? ORDER BY id LIMIT 8",
-                String.class, large);
+        List<String> codes =
+                jdbc.queryForList(
+                        "SELECT redemption_code FROM user_vouchers WHERE campaign_id=? ORDER BY id LIMIT 8",
+                        String.class,
+                        large);
         assertThat(codes).hasSize(8);
 
-        doAnswer(call -> {
-            Lease lease = call.getArgument(0);
-            boolean renewed = (boolean) call.callRealMethod();
-            if (renewed) renewals.computeIfAbsent(lease.id(), key -> new AtomicInteger()).incrementAndGet();
-            return renewed;
-        }).when(store).renew(any(Lease.class));
+        doAnswer(
+                        call -> {
+                            Lease lease = call.getArgument(0);
+                            boolean renewed = (boolean) call.callRealMethod();
+                            if (renewed)
+                                renewals.computeIfAbsent(lease.id(), key -> new AtomicInteger())
+                                        .incrementAndGet();
+                            return renewed;
+                        })
+                .when(store)
+                .renew(any(Lease.class));
 
         var pool = jdbc.getDataSource().unwrap(HikariDataSource.class).getHikariPoolMXBean();
         var peakActive = new AtomicInteger();
         var peakWaiting = new AtomicInteger();
         var measurements = new ConcurrentHashMap<String, Object>();
         try (var sampler = Executors.newSingleThreadScheduledExecutor()) {
-            sampler.scheduleAtFixedRate(() -> {
-                peakActive.accumulateAndGet(pool.getActiveConnections(), Math::max);
-                peakWaiting.accumulateAndGet(pool.getThreadsAwaitingConnection(), Math::max);
-            }, 0, 2, MILLISECONDS);
+            sampler.scheduleAtFixedRate(
+                    () -> {
+                        peakActive.accumulateAndGet(pool.getActiveConnections(), Math::max);
+                        peakWaiting.accumulateAndGet(
+                                pool.getThreadsAwaitingConnection(), Math::max);
+                    },
+                    0,
+                    2,
+                    MILLISECONDS);
             measurements.put("parallel", parallel(large, small, orders, codes));
             measurements.put("singleScanner", serial(large, small, 0));
             measurements.put("pacedScanner", serial(large, small, DEFAULT_INTERVAL_MS));
@@ -135,11 +151,12 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
         measurements.put("peakWaitingSample", peakWaiting.get());
         var report = Path.of("target/reconciliation-contention/result.json");
         Files.createDirectories(report.getParent());
-        Files.writeString(report, json.writerWithDefaultPrettyPrinter().writeValueAsString(measurements));
+        Files.writeString(
+                report, json.writerWithDefaultPrettyPrinter().writeValueAsString(measurements));
     }
 
-    private Map<String, Object> parallel(long large, long small, List<Long> orders, List<String> codes)
-            throws Exception {
+    private Map<String, Object> parallel(
+            long large, long small, List<Long> orders, List<String> codes) throws Exception {
         var largeRun = new TimedRun(large);
         largeRun.scan(store.claim().orElseThrow());
         var checkpoint = store.run(largeRun.id);
@@ -151,14 +168,17 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
         var blocked = new CountDownLatch(1);
         var resume = new CountDownLatch(1);
         var pauseOnce = new AtomicBoolean(true);
-        doAnswer(call -> {
-            var row = call.callRealMethod();
-            if (pauseOnce.getAndSet(false)) {
-                blocked.countDown();
-                assertThat(resume.await(30, SECONDS)).isTrue();
-            }
-            return row;
-        }).when(store).localOrders(org.mockito.ArgumentMatchers.anyList());
+        doAnswer(
+                        call -> {
+                            var row = call.callRealMethod();
+                            if (pauseOnce.getAndSet(false)) {
+                                blocked.countDown();
+                                assertThat(resume.await(30, SECONDS)).isTrue();
+                            }
+                            return row;
+                        })
+                .when(store)
+                .localOrders(org.mockito.ArgumentMatchers.anyList());
 
         TimedRun smallRun;
         List<Long> redemptionTimes;
@@ -176,10 +196,15 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
                 assertThat(store.run(largeRun.id).scannedCount()).isEqualTo(PAGE);
 
                 takeoverStarted = System.nanoTime();
-                assertThat(jdbc.update("""
+                assertThat(
+                                jdbc.update(
+                                        """
                         UPDATE reconciliation_runs SET lease_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND
                         WHERE id=? AND lease_token=? AND state='RUNNING'
-                        """, stale.id(), stale.token())).isOne();
+                        """,
+                                        stale.id(),
+                                        stale.token()))
+                        .isOne();
                 Lease next = store.claim().orElseThrow();
                 assertThat(next.id()).isEqualTo(stale.id());
                 assertThat(next.token()).isNotEqualTo(stale.token());
@@ -187,7 +212,10 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
                 assertThat(next.upperOrderId()).isEqualTo(stale.upperOrderId());
                 assertThat(next.accounting()).isEqualTo(stale.accounting());
                 assertThat(store.renew(stale)).isFalse();
-                assertThat(store.saveAccounting(stale, new ReconciliationStore.Accounting(false, store.now())))
+                assertThat(
+                                store.saveAccounting(
+                                        stale,
+                                        new ReconciliationStore.Accounting(false, store.now())))
                         .isFalse();
                 assertThatThrownBy(() -> store.advance(stale, stale.upperOrderId(), ORDERS, true))
                         .isInstanceOf(IllegalStateException.class);
@@ -203,13 +231,24 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
         long resumedMs = elapsed(takeoverStarted);
         assertThat(store.run(largeRun.id).cutoffAt()).isEqualTo(checkpoint.cutoffAt());
         assertThat(store.run(largeRun.id).upperOrderId()).isEqualTo(checkpoint.upperOrderId());
-        return Map.of("large", largeRun.summary(ORDERS), "small", smallRun.summary(2),
-                "redemptionMs", redemptionTimes, "expiredLeaseToCompletionMs", resumedMs,
-                "staleWriteRejected", true, "committedBeforeHandoff", checkpoint.scannedCount());
+        return Map.of(
+                "large",
+                largeRun.summary(ORDERS),
+                "small",
+                smallRun.summary(2),
+                "redemptionMs",
+                redemptionTimes,
+                "expiredLeaseToCompletionMs",
+                resumedMs,
+                "staleWriteRejected",
+                true,
+                "committedBeforeHandoff",
+                checkpoint.scannedCount());
     }
 
     // 同一批 49+2 单分别连续触发、按默认批间隔触发。只断言调度顺序，不把宿主机耗时设为门槛。
-    private Map<String, Object> serial(long large, long small, int delayMs) throws InterruptedException {
+    private Map<String, Object> serial(long large, long small, int delayMs)
+            throws InterruptedException {
         var largeRun = new TimedRun(large);
         largeRun.scan(store.claim().orElseThrow());
         var smallRun = new TimedRun(small);
@@ -223,20 +262,36 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
         }
         // 插入时大任务已重新排队，因此先扫它的一批，下一轮必须轮到小任务。
         assertThat(sequence).containsExactly("large", "small", "large", "large", "large");
-        return Map.of("large", largeRun.summary(ORDERS + 1), "small", smallRun.summary(2),
-                "afterSmallSubmission", sequence, "batchesAheadOfSmall", sequence.indexOf("small"),
-                "delayMs", delayMs);
+        return Map.of(
+                "large",
+                largeRun.summary(ORDERS + 1),
+                "small",
+                smallRun.summary(2),
+                "afterSmallSubmission",
+                sequence,
+                "batchesAheadOfSmall",
+                sequence.indexOf("small"),
+                "delayMs",
+                delayMs);
     }
 
     // 首次同一微秒入队，此后每次大任务让出队列都追加小任务。优先首扫会饿死续扫，固定 id 则相反。
     private Map<String, Object> arrivals(long large, long small) {
         var largeRun = new TimedRun(large);
         var waiting = new TimedRun(small);
-        assertThat(jdbc.update("""
+        assertThat(
+                        jdbc.update(
+                                """
                 UPDATE reconciliation_runs SET queued_at=UTC_TIMESTAMP(6)-INTERVAL 1 SECOND WHERE id IN (?,?)
-                """, largeRun.id, waiting.id)).isEqualTo(2);
-        var plan = jdbc.queryForList("EXPLAIN " + ReconciliationStore.CLAIM_SQL, true).stream()
-                .filter(row -> "r".equals(row.get("table"))).findFirst().orElseThrow();
+                """,
+                                largeRun.id,
+                                waiting.id))
+                .isEqualTo(2);
+        var plan =
+                jdbc.queryForList("EXPLAIN " + ReconciliationStore.CLAIM_SQL, true).stream()
+                        .filter(row -> "r".equals(row.get("table")))
+                        .findFirst()
+                        .orElseThrow();
         assertThat(plan.get("key")).isEqualTo("ix_reconciliation_claimable");
         assertThat(String.valueOf(plan.get("Extra"))).doesNotContain("Using filesort");
         var sequence = new ArrayList<String>();
@@ -249,8 +304,15 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
             sequence.add("small");
             waiting = newer;
         }
-        return Map.of("large", largeRun.summary(ORDERS + 1), "order", sequence,
-                "index", plan.get("key"), "smallRuns", sequence.size() / 2);
+        return Map.of(
+                "large",
+                largeRun.summary(ORDERS + 1),
+                "order",
+                sequence,
+                "index",
+                plan.get("key"),
+                "smallRuns",
+                sequence.size() / 2);
     }
 
     private final class TimedRun {
@@ -277,42 +339,76 @@ class ReconciliationContentionIT extends MySqlIntegrationTest {
             assertThat(result.lastSeenId()).isEqualTo(result.upperOrderId());
             assertThat(store.diffs(id, 0, 1)).isEmpty();
             assertThat(finishedMs).isGreaterThanOrEqualTo(firstMs);
-            return Map.of("firstScanMs", firstMs, "completionMs", finishedMs, "rows", result.scannedCount(),
-                    "successfulRenewals", renewals.get(id).get());
+            return Map.of(
+                    "firstScanMs",
+                    firstMs,
+                    "completionMs",
+                    finishedMs,
+                    "rows",
+                    result.scannedCount(),
+                    "successfulRenewals",
+                    renewals.get(id).get());
         }
     }
 
     private List<Long> redeem(List<String> codes) {
-        return as("shift", Role.CLERK, () -> codes.stream().map(code -> {
-            long started = System.nanoTime();
-            var receipt = redemptions.redeemByCode(code);
-            assertThat(receipt.replayed()).isFalse();
-            return elapsed(started);
-        }).toList());
+        return as(
+                "shift",
+                Role.CLERK,
+                () ->
+                        codes.stream()
+                                .map(
+                                        code -> {
+                                            long started = System.nanoTime();
+                                            var receipt = redemptions.redeemByCode(code);
+                                            assertThat(receipt.replayed()).isFalse();
+                                            return elapsed(started);
+                                        })
+                                .toList());
     }
 
     private long publish(int stock) {
-        return as("admin-demo", Role.ADMIN, () -> {
-            var now = Instant.now();
-            var draft = campaigns.create(new DraftRequest("对账交接", "", stock, now.minusSeconds(1),
-                    now.plusSeconds(600), now.plusSeconds(1200), FulfillmentMode.LOCAL, null, null, null,
-                    testStoreId(), "饮品", "到店兑换", ClaimMode.DIRECT));
-            long id = Long.parseLong(draft.id());
-            campaigns.publish(id);
-            return id;
-        });
+        return as(
+                "admin-demo",
+                Role.ADMIN,
+                () -> {
+                    var now = Instant.now();
+                    var draft =
+                            campaigns.create(
+                                    new DraftRequest(
+                                            "对账交接",
+                                            "",
+                                            stock,
+                                            now.minusSeconds(1),
+                                            now.plusSeconds(600),
+                                            now.plusSeconds(1200),
+                                            FulfillmentMode.LOCAL,
+                                            null,
+                                            null,
+                                            null,
+                                            testStoreId(),
+                                            "饮品",
+                                            "到店兑换",
+                                            ClaimMode.DIRECT));
+                    long id = Long.parseLong(draft.id());
+                    campaigns.publish(id);
+                    return id;
+                });
     }
 
     private long issue(long campaign, String name) {
-        jdbc.update("INSERT INTO users(username,password_hash,role) VALUES(?,'unused','USER')", name);
+        jdbc.update(
+                "INSERT INTO users(username,password_hash,role) VALUES(?,'unused','USER')", name);
         return as(name, Role.USER, () -> Long.parseLong(claims.claim(campaign).orderId()));
     }
 
     private <T> T as(String name, Role role, Supplier<T> operation) {
         var id = jdbc.queryForObject("SELECT id FROM users WHERE username=?", Long.class, name);
         var principal = new LoginPrincipal(id, name, role, null);
-        SecurityContextHolder.getContext().setAuthentication(
-                UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities()));
+        SecurityContextHolder.getContext()
+                .setAuthentication(
+                        UsernamePasswordAuthenticationToken.authenticated(
+                                principal, null, principal.getAuthorities()));
         try {
             return operation.get();
         } finally {

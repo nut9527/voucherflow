@@ -1,5 +1,10 @@
 package com.example.voucherflow.infrastructure;
 
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.LongTaskTimer;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
@@ -12,7 +17,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -23,12 +27,6 @@ import org.springframework.context.event.EventListener;
 import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
-
-import io.micrometer.core.instrument.Gauge;
-import io.micrometer.core.instrument.LongTaskTimer;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.Timer;
-import jakarta.annotation.PreDestroy;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.ObjectWriter;
 import tools.jackson.databind.SerializationFeature;
@@ -38,22 +36,45 @@ import tools.jackson.databind.SerializationFeature;
 @ConditionalOnProperty(name = "voucherflow.load.resource-sampling", havingValue = "true")
 final class ClaimLoadResourceSampler {
     private static final Logger log = LoggerFactory.getLogger(ClaimLoadResourceSampler.class);
-    private static final List<String> WORKER_COUNTERS = List.of(
-            "received", "queued", "dequeued", "scans", "scanned", "hint.empty", "hint.batches", "hint.rows",
-            "scan.empty", "scan.batches", "scan.rows", "misses", "full", "directed", "broadcast", "errors");
+    private static final List<String> WORKER_COUNTERS =
+            List.of(
+                    "received",
+                    "queued",
+                    "dequeued",
+                    "scans",
+                    "scanned",
+                    "hint.empty",
+                    "hint.batches",
+                    "hint.rows",
+                    "scan.empty",
+                    "scan.batches",
+                    "scan.rows",
+                    "misses",
+                    "full",
+                    "directed",
+                    "broadcast",
+                    "errors");
     private final MeterRegistry metrics;
     private final ClaimLoadRedisCommands redis;
     private final StringRedisTemplate clockRedis;
     private final ObjectWriter json;
-    private final ScheduledExecutorService sampler = Executors.newSingleThreadScheduledExecutor(
-            Thread.ofPlatform().daemon().name("vf-load-resources").factory());
+    private final ScheduledExecutorService sampler =
+            Executors.newSingleThreadScheduledExecutor(
+                    Thread.ofPlatform().daemon().name("vf-load-resources").factory());
     private final Path cpuStat = cpuStatPath();
-    private final Map<String, Object> compilerOptions = readCompilerOptions(
-            () -> ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class));
+    private final Map<String, Object> compilerOptions =
+            readCompilerOptions(
+                    () ->
+                            ManagementFactory.getPlatformMXBean(
+                                    com.sun.management.HotSpotDiagnosticMXBean.class));
     private long nextSampleNanos;
 
-    ClaimLoadResourceSampler(MeterRegistry metrics, ObjectMapper mapper, ObjectProvider<RedemptionPool> pools,
-            ClaimLoadRedisCommands redis, StringRedisTemplate template,
+    ClaimLoadResourceSampler(
+            MeterRegistry metrics,
+            ObjectMapper mapper,
+            ObjectProvider<RedemptionPool> pools,
+            ClaimLoadRedisCommands redis,
+            StringRedisTemplate template,
             @Value("${voucherflow.load.peer-clock:false}") boolean peerClockEnabled) {
         this.metrics = metrics;
         this.redis = redis;
@@ -87,19 +108,26 @@ final class ClaimLoadResourceSampler {
 
     Map<String, Object> snapshot() {
         var sample = new LinkedHashMap<String, Object>();
-        var gc = ManagementFactory.getGarbageCollectorMXBeans().stream()
-                .mapToLong(GarbageCollectorMXBean::getCollectionTime)
-                .filter(value -> value >= 0)
-                .reduce(Long::sum);
+        var gc =
+                ManagementFactory.getGarbageCollectorMXBeans().stream()
+                        .mapToLong(GarbageCollectorMXBean::getCollectionTime)
+                        .filter(value -> value >= 0)
+                        .reduce(Long::sum);
         gc.ifPresent(ms -> sample.put("gcMs", ms));
         // Micrometer 根据 JVM 的 GC 通知分组，累加所有原因，避免将并发收集时间当作停顿。
         var pauses = metrics.find("jvm.gc.pause").timers();
         if (!pauses.isEmpty()) {
-            sample.put("gcPause", Map.of(
-                    "count", pauses.stream().mapToLong(Timer::count).sum(),
-                    "totalMs", pauses.stream().mapToDouble(t -> t.totalTime(TimeUnit.MILLISECONDS)).sum()));
+            sample.put(
+                    "gcPause",
+                    Map.of(
+                            "count", pauses.stream().mapToLong(Timer::count).sum(),
+                            "totalMs",
+                                    pauses.stream()
+                                            .mapToDouble(t -> t.totalTime(TimeUnit.MILLISECONDS))
+                                            .sum()));
         }
-        if (ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os) {
+        if (ManagementFactory.getOperatingSystemMXBean()
+                instanceof com.sun.management.OperatingSystemMXBean os) {
             long cpuTime = os.getProcessCpuTime();
             if (cpuTime >= 0) sample.put("processCpuMs", cpuTime / 1_000_000.0);
         }
@@ -121,8 +149,7 @@ final class ClaimLoadResourceSampler {
         if (!busy.isEmpty())
             gauge(sample, "httpBusy", busy.stream().mapToDouble(Gauge::value).sum());
         var depth = metrics.find("vf.claim.inbox.admission.queue.depth").gauge();
-        if (depth != null)
-            gauge(sample, "inboxDepth", depth.value());
+        if (depth != null) gauge(sample, "inboxDepth", depth.value());
         timer(sample, "inboxQueue", metrics.find("vf.claim.inbox.admission.queue.time").timer());
         timer(sample, "inboxCommit", metrics.find("vf.claim.inbox.admission.commit.time").timer());
         timer(sample, "redisAdmission", metrics.find("vf.claim.queue.admission.time").timer());
@@ -140,14 +167,15 @@ final class ClaimLoadResourceSampler {
         var pools = new LinkedHashMap<String, Object>();
         for (var active : metrics.find("hikaricp.connections.active").gauges()) {
             String pool = active.getId().getTag("pool");
-            if (pool == null)
-                continue;
+            if (pool == null) continue;
             var values = new LinkedHashMap<String, Object>();
             gauge(values, "active", active.value());
             var pending = metrics.find("hikaricp.connections.pending").tag("pool", pool).gauge();
-            if (pending != null)
-                gauge(values, "pending", pending.value());
-            timer(values, "acquire", metrics.find("hikaricp.connections.acquire").tag("pool", pool).timer());
+            if (pending != null) gauge(values, "pending", pending.value());
+            timer(
+                    values,
+                    "acquire",
+                    metrics.find("hikaricp.connections.acquire").tag("pool", pool).timer());
             pools.put(pool, values);
         }
         sample.put("pools", pools);
@@ -155,10 +183,18 @@ final class ClaimLoadResourceSampler {
         return sample;
     }
 
-    enum ClockFailure { NO_TIME, ERROR }
+    enum ClockFailure {
+        NO_TIME,
+        ERROR
+    }
 
-    record PeerClock(long startNanos, long endNanos, long beforeMs, long afterMs,
-            Long redisMicros, ClockFailure reason) {}
+    record PeerClock(
+            long startNanos,
+            long endNanos,
+            long beforeMs,
+            long afterMs,
+            Long redisMicros,
+            ClockFailure reason) {}
 
     private PeerClock readPeerClock() {
         Long micros = null;
@@ -166,27 +202,35 @@ final class ClaimLoadResourceSampler {
         long startNanos = System.nanoTime();
         long beforeMs = System.currentTimeMillis();
         try {
-            micros = clockRedis.execute((RedisCallback<Long>)
-                    connection -> connection.serverCommands().time(TimeUnit.MICROSECONDS));
+            micros =
+                    clockRedis.execute(
+                            (RedisCallback<Long>)
+                                    connection ->
+                                            connection
+                                                    .serverCommands()
+                                                    .time(TimeUnit.MICROSECONDS));
         } catch (RuntimeException unavailable) {
             // 只记录失败类型，保留本轮资源指标，不重试。
             failed = true;
         }
         long afterMs = System.currentTimeMillis();
         long endNanos = System.nanoTime();
-        ClockFailure reason = failed ? ClockFailure.ERROR : micros == null ? ClockFailure.NO_TIME : null;
+        ClockFailure reason =
+                failed ? ClockFailure.ERROR : micros == null ? ClockFailure.NO_TIME : null;
         return new PeerClock(startNanos, endNanos, beforeMs, afterMs, micros, reason);
     }
 
     // 只读取两个实际生效的选项。缺少证据时不推测 JVM 默认值，也不输出启动参数。
-    static Map<String, Object> readCompilerOptions(Supplier<com.sun.management.HotSpotDiagnosticMXBean> source) {
+    static Map<String, Object> readCompilerOptions(
+            Supplier<com.sun.management.HotSpotDiagnosticMXBean> source) {
         try {
             var bean = source.get();
             if (bean == null) return Map.of();
             int level = Integer.parseInt(bean.getVMOption("TieredStopAtLevel").getValue());
             String enabled = bean.getVMOption("TieredCompilation").getValue();
             if (level < 0 || !("true".equals(enabled) || "false".equals(enabled))) return Map.of();
-            return Map.of("tieredStopAtLevel", level, "tieredCompilation", Boolean.valueOf(enabled));
+            return Map.of(
+                    "tieredStopAtLevel", level, "tieredCompilation", Boolean.valueOf(enabled));
         } catch (RuntimeException | LinkageError unavailable) {
             return Map.of();
         }
@@ -217,7 +261,10 @@ final class ClaimLoadResourceSampler {
                     case "nr_periods" -> cpu.put("periods", Long.parseLong(parts[1]));
                     case "nr_throttled" -> cpu.put("throttledPeriods", Long.parseLong(parts[1]));
                     case "throttled_usec" -> cpu.put("throttledMicros", Long.parseLong(parts[1]));
-                    case "throttled_time" -> cpu.put("throttledMicros", TimeUnit.NANOSECONDS.toMicros(Long.parseLong(parts[1])));
+                    case "throttled_time" ->
+                            cpu.put(
+                                    "throttledMicros",
+                                    TimeUnit.NANOSECONDS.toMicros(Long.parseLong(parts[1])));
                 }
             }
         } catch (IOException | SecurityException | NumberFormatException ignored) {
@@ -227,13 +274,18 @@ final class ClaimLoadResourceSampler {
     }
 
     private static void gauge(Map<String, Object> sample, String key, double value) {
-        if (Double.isFinite(value))
-            sample.put(key, (long) value);
+        if (Double.isFinite(value)) sample.put(key, (long) value);
     }
 
     private static void timer(Map<String, Object> sample, String key, Timer timer) {
         if (timer != null) {
-            sample.put(key, Map.of("count", timer.count(), "totalMs", timer.totalTime(TimeUnit.MILLISECONDS)));
+            sample.put(
+                    key,
+                    Map.of(
+                            "count",
+                            timer.count(),
+                            "totalMs",
+                            timer.totalTime(TimeUnit.MILLISECONDS)));
         }
     }
 

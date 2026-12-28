@@ -3,13 +3,13 @@ param([ValidateSet('Core', 'Messaging', 'Recovery', 'Repair', 'BusinessDay', 'Lo
     'SqlRecovery', 'SqlArchive', 'BrokerRecovery', 'BrokerLoad', 'StoredUpgrade', 'SupplierBacklog', 'Reconciliation')][string]$Suite = 'Core')
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'project-runtime.ps1')
-$projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'lib/project-runtime.ps1')
+$projectRoot = Get-VfProjectRoot
 
 if ($Suite -eq 'SqlArchive') {
-    $retention = & (Join-Path $PSScriptRoot 'test-backup-policy.ps1')
+    $retention = & (Join-Path $PSScriptRoot 'checks/test-backup-policy.ps1')
     if ($retention.result -ne 'PASS') { throw 'Retention checks failed.' }
-    $report = & (Join-Path $PSScriptRoot 'test-sql-offsite.ps1')
+    $report = & (Join-Path $PSScriptRoot 'checks/test-sql-offsite.ps1')
     if ($report.result -ne 'PASS' -or $report.offsite.result -ne 'PASS' -or !$report.timing) { throw 'Archive drill failed.' }
     $report | Add-Member -NotePropertyName retention -NotePropertyValue $retention
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot 'target')
@@ -48,7 +48,7 @@ if ($Suite -eq 'Recovery') {
     }
 }
 if ($Suite -eq 'BusinessDay') {
-    & (Join-Path $PSScriptRoot 'test-claim-lookup.ps1')
+    & (Join-Path $PSScriptRoot 'checks/test-claim-lookup.ps1')
 }
 if ($Suite -in 'Login','Reconciliation') {
     $exitCode = Invoke-ProjectMaven -MavenArguments @('-DskipTests', 'package')
@@ -87,17 +87,17 @@ if ($Suite -ne 'Core') {
     }
     if ($Suite -in 'SqlRecovery','Reconciliation','BrokerRecovery') {
         if ($Suite -eq 'BrokerRecovery') {
-            $report = & (Join-Path $PSScriptRoot 'test-broker-inventory.ps1')
+            $report = & (Join-Path $PSScriptRoot 'checks/test-broker-inventory.ps1')
             $path = Join-Path $projectRoot 'target/broker-inventory.json'
         } elseif ($Suite -eq 'SqlRecovery') {
-            $drill = Join-Path $PSScriptRoot 'test-sql-log-recovery.ps1'
+            $drill = Join-Path $PSScriptRoot 'checks/test-sql-log-recovery.ps1'
             $report = @(
                 & $drill -SingleSegment
                 & $drill
             )
             $path = Join-Path $projectRoot 'target/sql-inbox-recovery/commands.json'
         } else {
-            $report = & (Join-Path $PSScriptRoot 'test-reconciliation-takeover.ps1')
+            $report = & (Join-Path $PSScriptRoot 'checks/test-reconciliation-takeover.ps1')
             $path = Join-Path $projectRoot 'target/reconciliation-takeover.json'
         }
         if (!$report -or $report.result -ne 'PASS') { throw "$Suite drill failed." }
@@ -107,7 +107,7 @@ if ($Suite -ne 'Core') {
     exit 0
 }
 
-& (Join-Path $PSScriptRoot 'verify-load-records.ps1')
+& (Join-Path $PSScriptRoot 'checks/verify-load-records.ps1')
 $total = 0
 foreach ($module in @('.', 'supplier-simulator')) {
     $started = [datetime]::UtcNow

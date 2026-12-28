@@ -9,7 +9,11 @@ import tools.jackson.databind.ObjectMapper;
 
 /** 注册缓存、限流配置及由安全过滤器链管理的登录限流过滤器。 */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties({CacheProperties.class, RateLimitProperties.class, SqlAdmissionProperties.class})
+@EnableConfigurationProperties({
+    CacheProperties.class,
+    RateLimitProperties.class,
+    SqlAdmissionProperties.class
+})
 public class ProtectionConfiguration {
     @Bean
     LoginRateLimitFilter loginRateLimitFilter(

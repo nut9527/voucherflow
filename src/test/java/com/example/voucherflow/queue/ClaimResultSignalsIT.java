@@ -35,7 +35,8 @@ class ClaimResultSignalsIT {
     @BeforeAll
     static void connect() {
         connections =
-                new LettuceConnectionFactory(redisContainer.getHost(), redisContainer.getMappedPort(6379));
+                new LettuceConnectionFactory(
+                        redisContainer.getHost(), redisContainer.getMappedPort(6379));
         connections.afterPropertiesSet();
         connections.start();
     }
@@ -49,13 +50,15 @@ class ClaimResultSignalsIT {
     void subscribe() {
         var redis = new StringRedisTemplate(connections);
         var publisherMetrics = new SimpleMeterRegistry();
-        publisher = new ClaimResultSignals(
-                redis, new ClaimResultWaiters(3, publisherMetrics), true, publisherMetrics);
+        publisher =
+                new ClaimResultSignals(
+                        redis, new ClaimResultWaiters(3, publisherMetrics), true, publisherMetrics);
         var remoteMetrics = new SimpleMeterRegistry();
         remoteWaiters = new ClaimResultWaiters(3, remoteMetrics);
         var subscriber = new ClaimResultSignals(redis, remoteWaiters, true, remoteMetrics);
-        subscription = new ClaimResultSignals.SubscriptionConfiguration()
-                .claimResultSubscription(connections, subscriber, remoteMetrics);
+        subscription =
+                new ClaimResultSignals.SubscriptionConfiguration()
+                        .claimResultSubscription(connections, subscriber, remoteMetrics);
         subscription.afterPropertiesSet();
         subscription.start();
     }

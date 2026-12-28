@@ -1,5 +1,13 @@
 package com.example.voucherflow.queue;
 
+import com.example.voucherflow.common.BusinessException;
+import com.example.voucherflow.common.ErrorCode;
+import com.example.voucherflow.infrastructure.RocketMqRuntime;
+import com.example.voucherflow.protection.AdmissionException;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.util.Optional;
 import java.util.UUID;
@@ -10,7 +18,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -20,21 +27,13 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
-import com.example.voucherflow.common.BusinessException;
-import com.example.voucherflow.common.ErrorCode;
-import com.example.voucherflow.infrastructure.RocketMqRuntime;
-import com.example.voucherflow.protection.AdmissionException;
-import com.fasterxml.jackson.annotation.JsonInclude;
-
-import io.micrometer.core.instrument.Counter;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.Timer;
-
 @Service
 public class ClaimQueueGateway {
-    public record Receipt(String claimId, String status, String ticket,
-            @JsonInclude(JsonInclude.Include.NON_NULL) String resultWaitUrl) {
-    }
+    public record Receipt(
+            String claimId,
+            String status,
+            String ticket,
+            @JsonInclude(JsonInclude.Include.NON_NULL) String resultWaitUrl) {}
 
     public record Submission(Receipt receipt, int retryAfterSeconds) {}
 
@@ -83,7 +82,18 @@ public class ClaimQueueGateway {
             Clock clock,
             MeterRegistry metrics,
             boolean resultWaitEnabled) {
-        this(broker, admissions, budget, tickets, pollDelay, clock, metrics, resultWaitEnabled, 200, 16, 64);
+        this(
+                broker,
+                admissions,
+                budget,
+                tickets,
+                pollDelay,
+                clock,
+                metrics,
+                resultWaitEnabled,
+                200,
+                16,
+                64);
     }
 
     @Autowired
@@ -99,8 +109,14 @@ public class ClaimQueueGateway {
             @Value("${voucherflow.messaging.broker-share-wait-ms:200}") int waitMillis,
             @Value("${voucherflow.messaging.broker-share-per-claim:16}") int perClaim,
             @Value("${voucherflow.messaging.broker-share-total:64}") int total) {
-        if (waitMillis < 0 || waitMillis > 1000 || perClaim < 1 || perClaim > 64 || total < 1 || total > 1024) {
-            throw new IllegalArgumentException("Broker sharing requires 0..1000 ms, 1..64 per claim and 1..1024 total");
+        if (waitMillis < 0
+                || waitMillis > 1000
+                || perClaim < 1
+                || perClaim > 64
+                || total < 1
+                || total > 1024) {
+            throw new IllegalArgumentException(
+                    "Broker sharing requires 0..1000 ms, 1..64 per claim and 1..1024 total");
         }
         this.waitMillis = waitMillis;
         this.perClaim = perClaim;
@@ -128,14 +144,18 @@ public class ClaimQueueGateway {
         // 空事务同步也会把意向写入所借的连接绑定到发送结束。入口必须在事务外调用。
         if (TransactionSynchronizationManager.isSynchronizationActive()
                 || TransactionSynchronizationManager.isActualTransactionActive()) {
-            throw new IllegalStateException("Broker submission requires an independent connection per write");
+            throw new IllegalStateException(
+                    "Broker submission requires an independent connection per write");
         }
         var command = new ClaimCommand(campaignId, userId, clock.instant(), engineVersion);
         var sender = broker.getIfAvailable();
-        if (sender == null || !sender.ready()
-                || (command.engineVersion() == ClaimCommand.UNIT_POOL && !sender.unitPoolProducerEnabled())) {
+        if (sender == null
+                || !sender.ready()
+                || (command.engineVersion() == ClaimCommand.UNIT_POOL
+                        && !sender.unitPoolProducerEnabled())) {
             if (sender == null) throw new BusinessException(ErrorCode.SYSTEM_BUSY);
-            return previous(campaignId, userId).orElseThrow(() -> new BusinessException(ErrorCode.SYSTEM_BUSY));
+            return previous(campaignId, userId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.SYSTEM_BUSY));
         }
         UUID id = command.claimId();
         // 只有本轮发起者操作 Redis 预约和主库清单。不同进程仍由清单租约仲裁。
@@ -143,7 +163,8 @@ public class ClaimQueueGateway {
         var active = sending.get(id);
         if (active != null && active.until > now) return awaitReceipt(active, command);
         var mine = new Attempt(command, now + admissions.leaseMillis(), perClaim);
-        var current = sending.compute(id, (key, old) -> old == null || old.until <= now ? mine : old);
+        var current =
+                sending.compute(id, (key, old) -> old == null || old.until <= now ? mine : old);
         if (current != mine) return awaitReceipt(current, command);
         try {
             var submission = submitOnce(sender, command, id);
@@ -160,7 +181,8 @@ public class ClaimQueueGateway {
 
     private Submission awaitReceipt(Attempt current, ClaimCommand command) {
         var owner = current.owner;
-        if (owner.campaignId() != command.campaignId() || owner.userId() != command.userId()
+        if (owner.campaignId() != command.campaignId()
+                || owner.userId() != command.userId()
                 || !owner.engineVersion().equals(command.engineVersion())) {
             throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
         }
@@ -228,22 +250,35 @@ public class ClaimQueueGateway {
                     budget.completed(campaignId, id);
                     return receipt(id, userId, retryAfter);
                 }
-                long rank = confirmTime.record(
-                        () -> budget.confirmed(campaignId, id, reservation.get(), pollDelay.initialBackoffEnabled()));
+                long rank =
+                        confirmTime.record(
+                                () ->
+                                        budget.confirmed(
+                                                campaignId,
+                                                id,
+                                                reservation.get(),
+                                                pollDelay.initialBackoffEnabled()));
                 retryAfter = pollDelay.firstSeconds(id, rank);
             } catch (DataAccessException ex) {
                 log.warn("Queue admission accounting unavailable after send, claimId={}", id);
             }
             ClaimIngressTiming.mark(ClaimIngressTiming.Stage.CONFIRMED);
             if (trace && action == BrokerClaimAdmissions.Action.SEND) {
-                ingressLog.debug("VF_CLAIM_ACCEPTED {} {} {} {} {} {}", campaignId, userId,
-                        command.submittedAt().toEpochMilli(), reservedAt, confirmedAt, clock.millis());
+                ingressLog.debug(
+                        "VF_CLAIM_ACCEPTED {} {} {} {} {} {}",
+                        campaignId,
+                        userId,
+                        command.submittedAt().toEpochMilli(),
+                        reservedAt,
+                        confirmedAt,
+                        clock.millis());
             }
         }
         return receipt(id, userId, retryAfter);
     }
 
-    private BrokerClaimAdmissions.Action sendOnce(RocketMqRuntime sender, ClaimCommand command, UUID id, UUID token) {
+    private BrokerClaimAdmissions.Action sendOnce(
+            RocketMqRuntime sender, ClaimCommand command, UUID id, UUID token) {
         BrokerClaimAdmissions.Action action;
         try {
             action = admissions.begin(command, token);
@@ -277,8 +312,10 @@ public class ClaimQueueGateway {
     public Optional<Submission> previous(long campaignId, long userId) {
         UUID id = ClaimCommand.idFor(campaignId, userId);
         try {
-            return budget.previouslyAccepted(campaignId, id) || admissions.previouslyConfirmed(campaignId, userId, id)
-                    ? Optional.of(receipt(id, userId, 1)) : Optional.empty();
+            return budget.previouslyAccepted(campaignId, id)
+                            || admissions.previouslyConfirmed(campaignId, userId, id)
+                    ? Optional.of(receipt(id, userId, 1))
+                    : Optional.empty();
         } catch (DataAccessException ex) {
             throw new BusinessException(ErrorCode.RESULT_UNKNOWN);
         }
@@ -290,7 +327,10 @@ public class ClaimQueueGateway {
     }
 
     private Submission receipt(UUID id, long userId, int retryAfter) {
-        String waitUrl = resultWaitEnabled ? ClaimResultController.PATH.replace("{claimId}", id.toString()) : null;
+        String waitUrl =
+                resultWaitEnabled
+                        ? ClaimResultController.PATH.replace("{claimId}", id.toString())
+                        : null;
         var timing = ClaimIngressTiming.receipt();
         long start = timing != null ? System.nanoTime() : 0;
         String ticket = tickets.sign(id, userId);

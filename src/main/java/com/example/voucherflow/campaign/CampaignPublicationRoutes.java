@@ -21,7 +21,8 @@ public final class CampaignPublicationRoutes {
                 config.getProperty(
                         "voucherflow.inventory.unit-pool-publication-enabled",
                         Boolean.class,
-                        config.getProperty("VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED", Boolean.class, false));
+                        config.getProperty(
+                                "VF_CLAIM_UNIT_POOL_PUBLICATION_ENABLED", Boolean.class, false));
 
         // 未声明跨进程能力时，只有同一进程同时配置了生产和对应的消费角色才允许发布。
         boolean broker =
@@ -41,13 +42,17 @@ public final class CampaignPublicationRoutes {
                         broker
                                 && "UNIT_POOL".equalsIgnoreCase(worker)
                                 && config.getProperty(
-                                        MESSAGING + "unit-pool-producer-enabled", Boolean.class, false));
+                                        MESSAGING + "unit-pool-producer-enabled",
+                                        Boolean.class,
+                                        false));
         inbox =
                 config.getProperty(
                         MESSAGING + "inbox-route-enabled",
                         Boolean.class,
-                        config.getProperty(MESSAGING + "inbox-producer-enabled", Boolean.class, false)
-                                && config.getProperty(MESSAGING + "inbox-worker-enabled", Boolean.class, false));
+                        config.getProperty(
+                                        MESSAGING + "inbox-producer-enabled", Boolean.class, false)
+                                && config.getProperty(
+                                        MESSAGING + "inbox-worker-enabled", Boolean.class, false));
     }
 
     String issue(CampaignRow row) {

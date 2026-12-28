@@ -30,7 +30,8 @@ public class VoucherQueryController {
 
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<VoucherDtos.Detail>> detail(@PathVariable long id) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate())
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore().cachePrivate())
                 .body(ApiResponse.ok(service.ownedDetail(id)));
     }
 }

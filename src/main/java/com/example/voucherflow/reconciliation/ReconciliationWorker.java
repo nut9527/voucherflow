@@ -64,7 +64,8 @@ public class ReconciliationWorker {
         try {
             // 每批重新从队首竞争，不延长原租约，也不绕过等待中的小任务。
             for (int batch = 0; batch < properties.getMaxBatchesPerTick(); batch++) {
-                if (Thread.currentThread().isInterrupted() || (batch > 0 && !store.hasScanHeadroom())) return;
+                if (Thread.currentThread().isInterrupted()
+                        || (batch > 0 && !store.hasScanHeadroom())) return;
                 var lease = store.claim();
                 if (lease.isEmpty() || !scan(lease.get())) return;
             }
@@ -92,7 +93,8 @@ public class ReconciliationWorker {
         var page = store.page(lease);
         var boundary = store.reviewBoundary(page);
         var localPage = page.stream().filter(order -> order.mode().equals("LOCAL")).toList();
-        Map<Long, Observation> localAfter = localPage.isEmpty() ? Map.of() : store.localOrders(localPage);
+        Map<Long, Observation> localAfter =
+                localPage.isEmpty() ? Map.of() : store.localOrders(localPage);
         var findings = new ArrayList<Finding>();
         var verified = new ArrayList<Observation>();
         int processed = 0;
@@ -112,9 +114,12 @@ public class ReconciliationWorker {
             } else {
                 after = localAfter.get(before.id());
             }
-            if (after == null || after.id() != before.id() || after.campaignId() != lease.campaignId()
+            if (after == null
+                    || after.id() != before.id()
+                    || after.campaignId() != lease.campaignId()
                     || !after.mode().equals(before.mode())) {
-                throw new IllegalStateException("Reconciliation order missing or changed ownership");
+                throw new IllegalStateException(
+                        "Reconciliation order missing or changed ownership");
             }
             var result = classifier.classify(before, remote, after, accounting.valid());
             if (result != null) {
@@ -123,7 +128,8 @@ public class ReconciliationWorker {
                 snapshot.put("accountingValid", accounting.valid());
                 snapshot.put("accountingObservedAt", accounting.observedAt().toString());
                 snapshot.put("observedAt", clock.instant().toString());
-                if (voucher != null) snapshot.put("voucherFingerprint", SupplierProtocol.fingerprint(voucher));
+                if (voucher != null)
+                    snapshot.put("voucherFingerprint", SupplierProtocol.fingerprint(voucher));
                 findings.add(
                         new Finding(
                                 after,
@@ -144,26 +150,31 @@ public class ReconciliationWorker {
                 cursor >= lease.upperOrderId()
                         || (count == page.size() && page.size() < properties.getBatchSize());
         // 差异与游标原子提交，执行中断后可从最后成功的批次继续。
-        boolean committed = tx.execute(
-                status -> {
-                    // 查询期间产生的发现仍只在内存中；租约已失效就整批丢弃，由接管者从旧游标重扫。
-                    if (!store.owns(lease)) return false;
-                    for (var finding : findings) {
-                        store.insertDiff(
-                                lease,
-                                finding.order(),
-                                finding.classification(),
-                                finding.version(),
-                                finding.evidence());
-                    }
-                    for (var order : verified) {
-                        store.reviewTerminal(order.id(), order.revision(), boundary.get(order.id()));
-                    }
-                    store.advance(lease, cursor, count, completed);
-                    return true;
-                });
+        boolean committed =
+                tx.execute(
+                        status -> {
+                            // 查询期间产生的发现仍只在内存中；租约已失效就整批丢弃，由接管者从旧游标重扫。
+                            if (!store.owns(lease)) return false;
+                            for (var finding : findings) {
+                                store.insertDiff(
+                                        lease,
+                                        finding.order(),
+                                        finding.classification(),
+                                        finding.version(),
+                                        finding.evidence());
+                            }
+                            for (var order : verified) {
+                                store.reviewTerminal(
+                                        order.id(), order.revision(), boundary.get(order.id()));
+                            }
+                            store.advance(lease, cursor, count, completed);
+                            return true;
+                        });
         // 外呼、长批次、失去租约时回到正常调度节奏。
-        return committed && count > 0 && count == localPage.size() && count == page.size()
+        return committed
+                && count > 0
+                && count == localPage.size()
+                && count == page.size()
                 && clock.instant().isBefore(deadline);
     }
 }

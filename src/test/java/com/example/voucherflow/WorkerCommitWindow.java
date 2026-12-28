@@ -12,8 +12,14 @@ final class WorkerCommitWindow {
 
     private WorkerCommitWindow() {}
 
-    record Result(int confirmed, int possible, int before, int after, int crossBoundary,
-            List<Integer> perSecond, int peakPerSecond) {}
+    record Result(
+            int confirmed,
+            int possible,
+            int before,
+            int after,
+            int crossBoundary,
+            List<Integer> perSecond,
+            int peakPerSecond) {}
 
     static Result summarize(long startMs, Collection<CommitWindow> windows) {
         if (startMs <= 0 || startMs > (Long.MAX_VALUE - SECONDS * SECOND_US) / 1000)
@@ -23,7 +29,9 @@ final class WorkerCommitWindow {
         int[] counts = new int[SECONDS];
         int confirmed = 0, before = 0, after = 0, peak = 0;
         for (var window : windows) {
-            if (window.beforeUs() <= 0 || window.afterUs() < window.beforeUs() || window.afterUs() == Long.MAX_VALUE)
+            if (window.beforeUs() <= 0
+                    || window.afterUs() < window.beforeUs()
+                    || window.afterUs() == Long.MAX_VALUE)
                 throw new IllegalArgumentException("Invalid worker commit timestamps");
             // The probe truncates timestamps to microseconds. Round the upper bound outwards.
             long upper = window.afterUs() + 1;
@@ -38,7 +46,13 @@ final class WorkerCommitWindow {
             }
         }
         int possible = windows.size() - before - after;
-        return new Result(confirmed, possible, before, after, possible - confirmed,
-                Arrays.stream(counts).boxed().toList(), peak);
+        return new Result(
+                confirmed,
+                possible,
+                before,
+                after,
+                possible - confirmed,
+                Arrays.stream(counts).boxed().toList(),
+                peak);
     }
 }

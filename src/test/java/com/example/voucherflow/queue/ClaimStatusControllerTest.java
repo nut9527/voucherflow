@@ -9,9 +9,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.example.voucherflow.common.BusinessException;
+import com.example.voucherflow.common.ErrorCode;
+import com.example.voucherflow.identity.CurrentUser;
+import com.example.voucherflow.redemption.VoucherDtos;
+import com.example.voucherflow.redemption.VoucherQueryService;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.Optional;
 import java.util.UUID;
-
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,30 +27,16 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import com.example.voucherflow.common.BusinessException;
-import com.example.voucherflow.common.ErrorCode;
-import com.example.voucherflow.identity.CurrentUser;
-import com.example.voucherflow.redemption.VoucherDtos;
-import com.example.voucherflow.redemption.VoucherQueryService;
-
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
-
 @ExtendWith(MockitoExtension.class)
 class ClaimStatusControllerTest {
     private static final UUID ID = new UUID(0, 2);
     private static final long OWNER = 21;
-    @Mock
-    CurrentUser user;
-    @Mock
-    ClaimQueueProperties config;
-    @Mock
-    ClaimDecisions decisions;
-    @Mock
-    VoucherQueryService vouchers;
-    @Mock
-    StringRedisTemplate redis;
-    @Mock
-    ZSetOperations<String, String> ranks;
+    @Mock CurrentUser user;
+    @Mock ClaimQueueProperties config;
+    @Mock ClaimDecisions decisions;
+    @Mock VoucherQueryService vouchers;
+    @Mock StringRedisTemplate redis;
+    @Mock ZSetOperations<String, String> ranks;
     private ClaimTickets tickets;
     private ClaimStatusController controller;
 
@@ -54,8 +45,15 @@ class ClaimStatusControllerTest {
         tickets = new ClaimTickets(config);
         var metrics = new SimpleMeterRegistry();
         var cache = new ClaimStatusCache(redis, null, metrics, false, 4);
-        controller = new ClaimStatusController(user, decisions, tickets, new ClaimPollDelay(redis, config, true, false),
-                cache, new ClaimResultDetails(cache, vouchers, metrics, 1), Optional.empty());
+        controller =
+                new ClaimStatusController(
+                        user,
+                        decisions,
+                        tickets,
+                        new ClaimPollDelay(redis, config, true, false),
+                        cache,
+                        new ClaimResultDetails(cache, vouchers, metrics, 1),
+                        Optional.empty());
     }
 
     @Test
@@ -72,8 +70,10 @@ class ClaimStatusControllerTest {
         var queued = controller.get(ID, tickets.sign(ID, OWNER), false);
         assertThat(queued.getBody().data().status()).isEqualTo("QUEUED");
         assertThat(queued.getHeaders().getFirst("Retry-After")).isEqualTo("5");
-        assertThat(controller.get(ID, null, false).getBody().data()).isEqualTo(new ClaimResultView(processing, null));
-        assertThat(controller.get(ID, null, false).getBody().data()).isEqualTo(new ClaimResultView(issued, null));
+        assertThat(controller.get(ID, null, false).getBody().data())
+                .isEqualTo(new ClaimResultView(processing, null));
+        assertThat(controller.get(ID, null, false).getBody().data())
+                .isEqualTo(new ClaimResultView(issued, null));
         verifyNoInteractions(vouchers);
     }
 
@@ -83,7 +83,8 @@ class ClaimStatusControllerTest {
         when(user.requireUserId()).thenReturn(OWNER + 1);
         String ticket = tickets.sign(ID, OWNER);
         assertThatThrownBy(() -> controller.get(ID, ticket, true))
-                .isInstanceOfSatisfying(BusinessException.class,
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
                         ex -> assertThat(ex.code()).isEqualTo(ErrorCode.NOT_FOUND));
         verifyNoInteractions(redis, vouchers);
     }
@@ -93,12 +94,19 @@ class ClaimStatusControllerTest {
         long campaign = 33;
         UUID claim = ClaimCommand.idFor(campaign, OWNER);
         when(user.requireUserId()).thenReturn(OWNER);
-        when(decisions.find(claim, OWNER)).thenReturn(Optional.of(
-                new ClaimDecisions.Result(claim.toString(), "FULFILLED", "12", "23", null)));
-        when(vouchers.ownedDetailForUser(23, OWNER)).thenReturn(new VoucherDtos.Detail("23", "12", "33", "event",
-                "UNUSED", null, null, null, "4", "shop", "item", "rules", "code"));
+        when(decisions.find(claim, OWNER))
+                .thenReturn(
+                        Optional.of(
+                                new ClaimDecisions.Result(
+                                        claim.toString(), "FULFILLED", "12", "23", null)));
+        when(vouchers.ownedDetailForUser(23, OWNER))
+                .thenReturn(
+                        new VoucherDtos.Detail(
+                                "23", "12", "33", "event", "UNUSED", null, null, null, "4", "shop",
+                                "item", "rules", "code"));
 
-        MockMvcBuilders.standaloneSetup(controller).build()
+        MockMvcBuilders.standaloneSetup(controller)
+                .build()
                 .perform(get("/api/me/claims/{claimId}", claim).param("includeVoucher", "true"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store, private"))
@@ -110,16 +118,24 @@ class ClaimStatusControllerTest {
     void mismatchedCampaignCannotReturnTheVoucherCode() {
         UUID claim = ClaimCommand.idFor(31, OWNER);
         when(user.requireUserId()).thenReturn(OWNER);
-        when(decisions.find(claim, OWNER)).thenReturn(Optional.of(
-                new ClaimDecisions.Result(claim.toString(), "FULFILLED", "12", "23", null)));
-        when(vouchers.ownedDetailForUser(23, OWNER)).thenReturn(new VoucherDtos.Detail("23", "12", "33", "event",
-                "UNUSED", null, null, null, "4", "shop", "item", "rules", "code"));
+        when(decisions.find(claim, OWNER))
+                .thenReturn(
+                        Optional.of(
+                                new ClaimDecisions.Result(
+                                        claim.toString(), "FULFILLED", "12", "23", null)));
+        when(vouchers.ownedDetailForUser(23, OWNER))
+                .thenReturn(
+                        new VoucherDtos.Detail(
+                                "23", "12", "33", "event", "UNUSED", null, null, null, "4", "shop",
+                                "item", "rules", "code"));
 
         assertThatThrownBy(() -> controller.get(claim, null, true))
-                .isInstanceOfSatisfying(BusinessException.class,
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
                         ex -> assertThat(ex.code()).isEqualTo(ErrorCode.NOT_FOUND));
         assertThatThrownBy(() -> controller.byCampaign(31, true))
-                .isInstanceOfSatisfying(BusinessException.class,
+                .isInstanceOfSatisfying(
+                        BusinessException.class,
                         ex -> assertThat(ex.code()).isEqualTo(ErrorCode.NOT_FOUND));
     }
 

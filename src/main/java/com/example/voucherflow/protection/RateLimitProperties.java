@@ -1,7 +1,6 @@
 package com.example.voucherflow.protection;
 
 import java.time.Duration;
-
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.ConstructorBinding;
 import org.springframework.boot.context.properties.bind.DefaultValue;
@@ -34,8 +33,24 @@ public record RateLimitProperties(
         }
     }
 
-    public RateLimitProperties(boolean enabled, int userLimit, int campaignLimit, int loginLimit,
-            Duration window, Duration loginWindow, int queuedRate, int queuedBurst) {
-        this(enabled, userLimit, campaignLimit, loginLimit, window, loginWindow, queuedRate, queuedBurst, 10);
+    public RateLimitProperties(
+            boolean enabled,
+            int userLimit,
+            int campaignLimit,
+            int loginLimit,
+            Duration window,
+            Duration loginWindow,
+            int queuedRate,
+            int queuedBurst) {
+        this(
+                enabled,
+                userLimit,
+                campaignLimit,
+                loginLimit,
+                window,
+                loginWindow,
+                queuedRate,
+                queuedBurst,
+                10);
     }
 }

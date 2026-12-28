@@ -56,7 +56,8 @@ import tools.jackson.databind.ObjectMapper;
 @Testcontainers
 class BrokerRecoveryCheck extends MySqlIntegrationTest {
     @Container
-    static final GenericContainer<?> REDIS = new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379);
+    static final GenericContainer<?> REDIS =
+            new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379);
 
     static final IsolatedRocketMq MQ = new IsolatedRocketMq();
     private static final String QUEUE = "vf:{claim-queue}:";
@@ -71,7 +72,9 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
         p.add("voucherflow.messaging.enabled", () -> true);
         p.add("voucherflow.messaging.counter-route-enabled", () -> true);
         p.add("voucherflow.messaging.consumer-enabled", () -> false);
-        p.add("voucherflow.messaging.ticket-secret", () -> "isolated-broker-recovery-test-only-32-bytes");
+        p.add(
+                "voucherflow.messaging.ticket-secret",
+                () -> "isolated-broker-recovery-test-only-32-bytes");
         p.add("voucherflow.inventory.single-ledger", () -> true);
     }
 
@@ -102,20 +105,23 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
         volatile long started;
         volatile long outageNanos;
 
-        RegistrationFailure(StringRedisTemplate redis, ClaimQueueProperties config, MeterRegistry metrics) {
+        RegistrationFailure(
+                StringRedisTemplate redis, ClaimQueueProperties config, MeterRegistry metrics) {
             super(redis, config, metrics);
             this.redis = redis;
         }
 
         @Override
         public long confirmed(long campaign, UUID id, String token, boolean rank) {
-            if (!armed.compareAndSet(true, false)) return super.confirmed(campaign, id, token, rank);
+            if (!armed.compareAndSet(true, false))
+                return super.confirmed(campaign, id, token, rank);
             started = System.nanoTime();
             requireReplicas("1");
             try {
                 return super.confirmed(campaign, id, token, rank);
             } catch (DataAccessException failure) {
-                if (failure.getMostSpecificCause().toString().contains("NOREPLICAS")) unregistered = id;
+                if (failure.getMostSpecificCause().toString().contains("NOREPLICAS"))
+                    unregistered = id;
                 throw failure;
             } finally {
                 requireReplicas("0");
@@ -124,10 +130,14 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
         }
 
         private void requireReplicas(String count) {
-            redis.execute((RedisCallback<Void>) connection -> {
-                connection.serverCommands().setConfig("min-replicas-to-write", count);
-                return null;
-            });
+            redis.execute(
+                    (RedisCallback<Void>)
+                            connection -> {
+                                connection
+                                        .serverCommands()
+                                        .setConfig("min-replicas-to-write", count);
+                                return null;
+                            });
         }
     }
 
@@ -137,8 +147,13 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired StringRedisTemplate redis;
 
-    private record ClientRecord(String customer, long campaign, boolean sent, String response,
-                                String claimId, Instant completedAt) {}
+    private record ClientRecord(
+            String customer,
+            long campaign,
+            boolean sent,
+            String response,
+            String claimId,
+            Instant completedAt) {}
 
     @Test
     @Timeout(175)
@@ -157,17 +172,23 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
         assertThat(runtime.ready()).isTrue();
 
         try (var consumer = consumer()) {
-            var a = new ClientRecord("A", campaign, true, "202", claim(first, submit), Instant.now());
+            var a =
+                    new ClientRecord(
+                            "A", campaign, true, "202", claim(first, submit), Instant.now());
             assertThat(fault.unregistered).isEqualTo(UUID.fromString(a.claimId()));
             long start = fault.started;
-            var b = new ClientRecord("B", campaign, true, "202", claim(second, submit), Instant.now());
+            var b =
+                    new ClientRecord(
+                            "B", campaign, true, "202", claim(second, submit), Instant.now());
             long newClaimMs = elapsed(start);
             // 服务端已受理，客户端主动丢弃响应体，后续只能按活动找回。
-            var discarded = lost.exchange("POST", submit, null, Map.of(), BodyHandlers.discarding());
+            var discarded =
+                    lost.exchange("POST", submit, null, Map.of(), BodyHandlers.discarding());
             assertThat(discarded.statusCode()).isEqualTo(202);
             var c = new ClientRecord("C", campaign, true, "BODY_DISCARDED", null, Instant.now());
             var directory = Files.createDirectories(Path.of("target", "broker-recovery"));
-            Files.writeString(directory.resolve("clients.json"), json.writeValueAsString(List.of(a, b, c)));
+            Files.writeString(
+                    directory.resolve("clients.json"), json.writeValueAsString(List.of(a, b, c)));
 
             Set<String> confirmed = Set.of(a.claimId(), b.claimId());
             // 不参考 Redis 或客户端回执构建 SQL 清单。成功受理不代表已经出券。
@@ -175,13 +196,19 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
             assertThat(manifest).hasSize(3).containsAll(confirmed);
             assertThat(decided(campaign)).isEmpty();
             for (String id : confirmed) {
-                var trace = admin.call("GET", "/api/admin/claims/" + id + "?includeUnconfirmed=true", null, 200);
+                var trace =
+                        admin.call(
+                                "GET",
+                                "/api/admin/claims/" + id + "?includeUnconfirmed=true",
+                                null,
+                                200);
                 assertThat(trace.path("status").asString()).isEqualTo("QUEUED");
                 assertThat(trace.path("orderId").isNull()).isTrue();
             }
             var found = lost.call("GET", byCampaign, null, 200);
             assertThat(found.path("status").asString()).isEqualTo("QUEUED");
-            assertThat(first.call("GET", byCampaign, null, 200).path("claimId").asString()).isEqualTo(a.claimId());
+            assertThat(first.call("GET", byCampaign, null, 200).path("claimId").asString())
+                    .isEqualTo(a.claimId());
             second.call("GET", "/api/me/claims/" + a.claimId(), null, 404);
             var accepted = redis.opsForZSet().range(QUEUE + "accepted", 0, -1);
             assertThat(accepted).contains(b.claimId()).doesNotContain(a.claimId()).hasSize(2);
@@ -196,10 +223,15 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
             }
             assertThat(manifest).containsExactlyInAnyOrderElementsOf(deliveries.keySet());
             var missingIndex = manifest.stream().filter(id -> !accepted.contains(id)).toList();
-            var missingMessage = manifest.stream().filter(id -> !deliveries.containsKey(id)).toList();
+            var missingMessage =
+                    manifest.stream().filter(id -> !deliveries.containsKey(id)).toList();
             assertThat(missingIndex).containsExactly(a.claimId());
             assertThat(missingMessage).isEmpty();
-            String orphan = deliveries.keySet().stream().filter(id -> !confirmed.contains(id)).findFirst().orElseThrow();
+            String orphan =
+                    deliveries.keySet().stream()
+                            .filter(id -> !confirmed.contains(id))
+                            .findFirst()
+                            .orElseThrow();
             assertThat(accepted).contains(orphan);
             assertThat(found.path("claimId").asString()).isEqualTo(orphan);
             // 首次确认写 Redis 失败。同号重试从已落库的受理事实找回，不再向 Broker 发消息。
@@ -218,7 +250,8 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
             assertThat(command(retry)).isEqualTo(command(committed));
             assertThat(retry.getDeliveryAttempt()).isGreaterThan(1);
             runtime.process(consumer, retry);
-            assertThat(redis.opsForZSet().range(QUEUE + "accepted", 0, -1)).containsExactly(b.claimId());
+            assertThat(redis.opsForZSet().range(QUEUE + "accepted", 0, -1))
+                    .containsExactly(b.claimId());
             assertThat(decided(campaign)).containsExactlyInAnyOrder(a.claimId(), orphan);
             replayArchived(body(failed));
             var replay = receive(consumer);
@@ -229,7 +262,12 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
             verifyFound(second, byCampaign, b.claimId());
             verifyFound(lost, byCampaign, orphan);
             for (String id : deliveries.keySet()) {
-                var trace = admin.call("GET", "/api/admin/claims/" + id + "?includeUnconfirmed=true", null, 200);
+                var trace =
+                        admin.call(
+                                "GET",
+                                "/api/admin/claims/" + id + "?includeUnconfirmed=true",
+                                null,
+                                200);
                 assertThat(trace.path("status").asString()).isEqualTo("FULFILLED");
                 assertThat(trace.path("orderId").asString()).isNotBlank();
             }
@@ -237,21 +275,43 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
             var results = decided(campaign);
             assertThat(results).containsExactlyInAnyOrderElementsOf(deliveries.keySet());
             assertThat(unresolved(campaign)).isEmpty();
-            assertThat(jdbc.queryForList("""
+            assertThat(
+                            jdbc.queryForList(
+                                    """
                     SELECT claim_id FROM broker_claim_admissions
                     WHERE campaign_id=? AND engine_version=1 AND confirmed_at IS NOT NULL
-                    """, String.class, campaign)).containsExactlyInAnyOrderElementsOf(results);
+                    """,
+                                    String.class,
+                                    campaign))
+                    .containsExactlyInAnyOrderElementsOf(results);
             verifyAccounting(admin, campaign);
             for (String prefix : List.of(QUEUE, localQueue)) {
                 assertThat(redis.opsForZSet().size(prefix + "accepted")).isZero();
                 assertThat(redis.opsForZSet().size(prefix + "sending")).isZero();
             }
-            var summary = new LinkedHashMap<String, Object>(Map.of(
-                    "missingIndex", missingIndex, "missingMessage", missingMessage,
-                    "recoveredWithoutResponse", orphan, "decisions", results,
-                    "deliveryAttempt", retry.getDeliveryAttempt(), "deadLettersReplayed", 1,
-                    "redisWriteOutageMicros", TimeUnit.NANOSECONDS.toMicros(fault.outageNanos),
-                    "newClaimMs", newClaimMs, "allReceiptsMs", receiptsMs, "accountingMs", elapsed(start)));
+            var summary =
+                    new LinkedHashMap<String, Object>(
+                            Map.of(
+                                    "missingIndex",
+                                    missingIndex,
+                                    "missingMessage",
+                                    missingMessage,
+                                    "recoveredWithoutResponse",
+                                    orphan,
+                                    "decisions",
+                                    results,
+                                    "deliveryAttempt",
+                                    retry.getDeliveryAttempt(),
+                                    "deadLettersReplayed",
+                                    1,
+                                    "redisWriteOutageMicros",
+                                    TimeUnit.NANOSECONDS.toMicros(fault.outageNanos),
+                                    "newClaimMs",
+                                    newClaimMs,
+                                    "allReceiptsMs",
+                                    receiptsMs,
+                                    "accountingMs",
+                                    elapsed(start)));
             summary.put("confirmedBeforeConsumption", manifest);
             summary.put("redisIndexedBeforeRetry", accepted.size());
             summary.put("unresolvedAfterRecovery", unresolved(campaign).size());
@@ -266,21 +326,45 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
 
     private SessionApi customer(String base) throws Exception {
         String login = "customer-" + UUID.randomUUID();
-        jdbc.update("""
+        jdbc.update(
+                """
                 INSERT INTO users(username,password_hash,role)
                 SELECT ?,password_hash,'USER' FROM users WHERE username='user-demo'
-                """, login);
+                """,
+                login);
         return new SessionApi(base, login, PASSWORD);
     }
 
     private long publish(SessionApi admin) throws Exception {
         Instant now = Instant.now();
-        long campaign = admin.call("POST", "/api/admin/campaigns", Map.of(
-                "storeId", testStoreId(), "name", "Broker recovery", "totalStock", 3,
-                "claimMode", "QUEUED", "fulfillmentMode", "LOCAL",
-                "redeemableItem", "Coffee", "usageRules", "In store",
-                "startAt", now.minusSeconds(60).toString(), "endAt", now.plusSeconds(1800).toString(),
-                "redeemEndAt", now.plusSeconds(3600).toString()), 201).path("id").asLong();
+        long campaign =
+                admin.call(
+                                "POST",
+                                "/api/admin/campaigns",
+                                Map.of(
+                                        "storeId",
+                                        testStoreId(),
+                                        "name",
+                                        "Broker recovery",
+                                        "totalStock",
+                                        3,
+                                        "claimMode",
+                                        "QUEUED",
+                                        "fulfillmentMode",
+                                        "LOCAL",
+                                        "redeemableItem",
+                                        "Coffee",
+                                        "usageRules",
+                                        "In store",
+                                        "startAt",
+                                        now.minusSeconds(60).toString(),
+                                        "endAt",
+                                        now.plusSeconds(1800).toString(),
+                                        "redeemEndAt",
+                                        now.plusSeconds(3600).toString()),
+                                201)
+                        .path("id")
+                        .asLong();
         var active = admin.call("POST", "/api/admin/campaigns/" + campaign + "/publish", null, 200);
         assertThat(active.path("claimDispatch").asString()).isEqualTo("BROKER");
         return campaign;
@@ -297,39 +381,62 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
     }
 
     private List<String> decided(long campaign) {
-        return jdbc.queryForList("SELECT claim_id FROM claim_results WHERE campaign_id=?", String.class, campaign);
+        return jdbc.queryForList(
+                "SELECT claim_id FROM claim_results WHERE campaign_id=?", String.class, campaign);
     }
 
     private List<String> unresolved(long campaign) {
-        return jdbc.queryForList("""
+        return jdbc.queryForList(
+                """
                 SELECT a.claim_id FROM broker_claim_admissions a
                 LEFT JOIN claim_results r ON r.claim_id=a.claim_id AND r.campaign_id=a.campaign_id AND r.user_id=a.user_id
                 LEFT JOIN fulfillment_orders o ON o.id=r.order_id AND o.user_id=a.user_id AND o.campaign_id=a.campaign_id
                 WHERE a.campaign_id=? AND a.confirmed_at IS NOT NULL AND o.id IS NULL AND r.rejection IS NULL
-                """, String.class, campaign);
+                """,
+                String.class,
+                campaign);
     }
 
     private void verifyAccounting(SessionApi admin, long campaign) throws Exception {
-        var stats = admin.call("GET", "/api/admin/campaigns/" + campaign + "/stats/diagnostics", null, 200);
+        var stats =
+                admin.call(
+                        "GET",
+                        "/api/admin/campaigns/" + campaign + "/stats/diagnostics",
+                        null,
+                        200);
         assertThat(stats.path("consistent").asBoolean()).isTrue();
-        assertThat(jdbc.queryForList("""
+        assertThat(
+                        jdbc.queryForList(
+                                """
                 SELECT d.claim_id FROM claim_results d
                 JOIN fulfillment_orders o ON o.id=d.order_id AND o.user_id=d.user_id AND o.campaign_id=d.campaign_id
                 JOIN stock_ledger l ON l.order_id=o.id AND l.entry_type='LOCAL_ISSUE'
                 JOIN user_vouchers v ON v.order_id=o.id AND v.user_id=o.user_id
                 JOIN notifications n ON n.order_id=o.id AND n.voucher_id=v.id AND n.user_id=o.user_id
                 WHERE d.campaign_id=? AND o.status='FULFILLED' AND v.status='UNUSED' AND n.channel='IN_APP'
-                """, String.class, campaign)).containsExactlyInAnyOrderElementsOf(decided(campaign));
+                """,
+                                String.class,
+                                campaign))
+                .containsExactlyInAnyOrderElementsOf(decided(campaign));
         for (String table : List.of("fulfillment_orders", "user_vouchers", "stock_ledger")) {
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE campaign_id=?",
-                    Long.class, campaign)).as(table).isEqualTo(3);
+            assertThat(
+                            jdbc.queryForObject(
+                                    "SELECT COUNT(*) FROM " + table + " WHERE campaign_id=?",
+                                    Long.class,
+                                    campaign))
+                    .as(table)
+                    .isEqualTo(3);
         }
     }
 
     private SimpleConsumer consumer() throws Exception {
-        return ClientServiceProvider.loadService().newSimpleConsumerBuilder()
-                .setClientConfiguration(ClientConfiguration.newBuilder()
-                        .setEndpoints(MQ.endpoint()).enableSsl(false).build())
+        return ClientServiceProvider.loadService()
+                .newSimpleConsumerBuilder()
+                .setClientConfiguration(
+                        ClientConfiguration.newBuilder()
+                                .setEndpoints(MQ.endpoint())
+                                .enableSsl(false)
+                                .build())
                 .setConsumerGroup(GROUP)
                 .setAwaitDuration(Duration.ofSeconds(5))
                 .setSubscriptionExpressions(Map.of(TOPIC, FilterExpression.SUB_ALL))
@@ -354,19 +461,24 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
     }
 
     // SimpleConsumer 不提供主动转死信接口。隔离测试使用同一 SDK 的原生 RPC，沿用收到的真实句柄。
-    private static void sendToDeadLetter(SimpleConsumer consumer, MessageView message) throws Exception {
+    private static void sendToDeadLetter(SimpleConsumer consumer, MessageView message)
+            throws Exception {
         var view = (MessageViewImpl) message;
-        var request = ForwardMessageToDeadLetterQueueRequest.newBuilder()
-                .setGroup(Resource.newBuilder().setName(GROUP))
-                .setTopic(Resource.newBuilder().setName(TOPIC))
-                .setReceiptHandle(view.getReceiptHandle())
-                .setMessageId(view.getMessageId().toString())
-                .setDeliveryAttempt(view.getDeliveryAttempt())
-                .setMaxDeliveryAttempts(view.getDeliveryAttempt())
-                .build();
-        var response = ((ClientImpl) consumer).getClientManager()
-                .forwardMessageToDeadLetterQueue(view.getEndpoints(), request, Duration.ofSeconds(5))
-                .get(8, TimeUnit.SECONDS);
+        var request =
+                ForwardMessageToDeadLetterQueueRequest.newBuilder()
+                        .setGroup(Resource.newBuilder().setName(GROUP))
+                        .setTopic(Resource.newBuilder().setName(TOPIC))
+                        .setReceiptHandle(view.getReceiptHandle())
+                        .setMessageId(view.getMessageId().toString())
+                        .setDeliveryAttempt(view.getDeliveryAttempt())
+                        .setMaxDeliveryAttempts(view.getDeliveryAttempt())
+                        .build();
+        var response =
+                ((ClientImpl) consumer)
+                        .getClientManager()
+                        .forwardMessageToDeadLetterQueue(
+                                view.getEndpoints(), request, Duration.ofSeconds(5))
+                        .get(8, TimeUnit.SECONDS);
         assertThat(response.getStatus().getCode()).isEqualTo(Code.OK);
     }
 
@@ -384,14 +496,25 @@ class BrokerRecoveryCheck extends MySqlIntegrationTest {
                 Thread.sleep(1000);
                 continue;
             }
-            var bodies = output.lines().filter(line -> line.startsWith("MSGID: ") && line.contains(" BODY: "))
-                    .map(line -> line.substring(line.indexOf(" BODY: ") + 7).trim()).toList();
+            var bodies =
+                    output.lines()
+                            .filter(line -> line.startsWith("MSGID: ") && line.contains(" BODY: "))
+                            .map(line -> line.substring(line.indexOf(" BODY: ") + 7).trim())
+                            .toList();
             if (bodies.isEmpty() && System.nanoTime() < until) {
                 Thread.sleep(1000);
                 continue;
             }
             assertThat(bodies).containsExactly(expected);
-            String result = MQ.admin("sendMessage", "-n", "namesrv:9876", "-t", TOPIC, "-p", bodies.getFirst());
+            String result =
+                    MQ.admin(
+                            "sendMessage",
+                            "-n",
+                            "namesrv:9876",
+                            "-t",
+                            TOPIC,
+                            "-p",
+                            bodies.getFirst());
             assertThat(result).contains("SEND_OK");
             return;
         }

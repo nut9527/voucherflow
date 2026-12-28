@@ -46,7 +46,10 @@ final class ClaimResultWait {
     private final Counter readyReads;
     private final Counter detailTimeout;
 
-    ClaimResultWait(ClaimDecisions decisions, ClaimStatusCache cache, ClaimResultWaiters waiters,
+    ClaimResultWait(
+            ClaimDecisions decisions,
+            ClaimStatusCache cache,
+            ClaimResultWaiters waiters,
             ClaimResultDetails details,
             MeterRegistry metrics,
             @Value("${voucherflow.messaging.result-wait-read-threads:8}") int threads,
@@ -55,10 +58,18 @@ final class ClaimResultWait {
         this.cache = cache;
         this.waiters = waiters;
         this.details = details;
-        this.reads = new ThreadPoolExecutor(threads, threads, 0, MILLISECONDS,
-                new ArrayBlockingQueue<>(queueSize), Thread.ofPlatform().daemon().name("claim-result-read-", 0).factory());
-        this.deadlines = new ScheduledThreadPoolExecutor(1,
-                Thread.ofPlatform().daemon().name("claim-result-deadline-", 0).factory());
+        this.reads =
+                new ThreadPoolExecutor(
+                        threads,
+                        threads,
+                        0,
+                        MILLISECONDS,
+                        new ArrayBlockingQueue<>(queueSize),
+                        Thread.ofPlatform().daemon().name("claim-result-read-", 0).factory());
+        this.deadlines =
+                new ScheduledThreadPoolExecutor(
+                        1,
+                        Thread.ofPlatform().daemon().name("claim-result-deadline-", 0).factory());
         deadlines.setRemoveOnCancelPolicy(true);
         this.saturated = metrics.counter("vf.claim.result.wait.read.saturated");
         this.originUnavailable = metrics.counter("vf.claim.result.wait.origin.unavailable");
@@ -68,19 +79,27 @@ final class ClaimResultWait {
         this.rechecks = metrics.counter("vf.claim.result.wait.recheck");
         this.readyReads = metrics.counter("vf.claim.result.wait.inline");
         this.detailTimeout = metrics.counter("vf.claim.result.wait.detail.timeout");
-        metrics.gauge("vf.claim.result.wait.read.active", reads, ThreadPoolExecutor::getActiveCount);
-        metrics.gauge("vf.claim.result.wait.read.queued", reads, executor -> executor.getQueue().size());
+        metrics.gauge(
+                "vf.claim.result.wait.read.active", reads, ThreadPoolExecutor::getActiveCount);
+        metrics.gauge(
+                "vf.claim.result.wait.read.queued", reads, executor -> executor.getQueue().size());
     }
 
     Optional<ClaimResultView> ready(UUID id, long userId, boolean includeVoucher) {
-        return cache.cachedTerminal(id, userId).map(decision -> {
-            var value = details.response(id, userId, decision, includeVoucher);
-            readyReads.increment();
-            return value;
-        });
+        return cache.cachedTerminal(id, userId)
+                .map(
+                        decision -> {
+                            var value = details.response(id, userId, decision, includeVoucher);
+                            readyReads.increment();
+                            return value;
+                        });
     }
 
-    Request request(UUID claimId, long userId, boolean includeVoucher, Consumer<ClaimResultView> result,
+    Request request(
+            UUID claimId,
+            long userId,
+            boolean includeVoucher,
+            Consumer<ClaimResultView> result,
             Consumer<RuntimeException> error) {
         return new Request(claimId, userId, includeVoucher, result, error);
     }
@@ -113,7 +132,11 @@ final class ClaimResultWait {
         private ScheduledFuture<?> deadline;
         private CompletableFuture<ClaimResultView> pendingDetail;
 
-        Request(UUID id, long userId, boolean includeVoucher, Consumer<ClaimResultView> result,
+        Request(
+                UUID id,
+                long userId,
+                boolean includeVoucher,
+                Consumer<ClaimResultView> result,
                 Consumer<RuntimeException> error) {
             this.id = id;
             this.userId = userId;
@@ -143,11 +166,16 @@ final class ClaimResultWait {
                 registered = waiters.register(id, () -> enqueue(() -> check(true))).orElse(null);
                 registration = registered;
                 if (registered != null) {
-                    deadline = deadlines.schedule(() -> enqueue(() -> {
-                        rechecks.increment();
-                        check(true);
-                    }),
-                            Math.max(0, recheckAt - System.nanoTime()), NANOSECONDS);
+                    deadline =
+                            deadlines.schedule(
+                                    () ->
+                                            enqueue(
+                                                    () -> {
+                                                        rechecks.increment();
+                                                        check(true);
+                                                    }),
+                                    Math.max(0, recheckAt - System.nanoTime()),
+                                    NANOSECONDS);
                 }
             }
             if (registered == null) {
@@ -170,7 +198,9 @@ final class ClaimResultWait {
                 return false;
             }
             if (completing.compareAndSet(false, true)) {
-                if (includeVoucher && details.asyncWait() && "FULFILLED".equals(found.get().status())) {
+                if (includeVoucher
+                        && details.asyncWait()
+                        && "FULFILLED".equals(found.get().status())) {
                     readDetail(found.get());
                 } else {
                     finish(details.response(id, userId, found.get(), includeVoucher));
@@ -189,21 +219,28 @@ final class ClaimResultWait {
         private void onDetail(ClaimResultView value, Throwable failure) {
             if (closed) return;
             long queuedAt = System.nanoTime();
-            Runnable callback = () -> {
-                if (closed) return;
-                callbackDelay.record(System.nanoTime() - queuedAt, NANOSECONDS);
-                if (failure == null) {
-                    finish(value);
-                    return;
-                }
-                var cause = failure instanceof CompletionException ? failure.getCause() : failure;
-                if (cause instanceof TimeoutException) {
-                    detailTimeout.increment();
-                    fail(new BusinessException(ErrorCode.SYSTEM_BUSY));
-                } else {
-                    fail(cause instanceof RuntimeException ex ? ex : new IllegalStateException(cause));
-                }
-            };
+            Runnable callback =
+                    () -> {
+                        if (closed) return;
+                        callbackDelay.record(System.nanoTime() - queuedAt, NANOSECONDS);
+                        if (failure == null) {
+                            finish(value);
+                            return;
+                        }
+                        var cause =
+                                failure instanceof CompletionException
+                                        ? failure.getCause()
+                                        : failure;
+                        if (cause instanceof TimeoutException) {
+                            detailTimeout.increment();
+                            fail(new BusinessException(ErrorCode.SYSTEM_BUSY));
+                        } else {
+                            fail(
+                                    cause instanceof RuntimeException ex
+                                            ? ex
+                                            : new IllegalStateException(cause));
+                        }
+                    };
             try {
                 reads.execute(callback);
             } catch (RejectedExecutionException rejected) {
@@ -229,15 +266,16 @@ final class ClaimResultWait {
             if (closed) return;
             long queuedAt = System.nanoTime();
             try {
-                reads.execute(() -> {
-                    if (closed) return;
-                    queueDelay.record(System.nanoTime() - queuedAt, NANOSECONDS);
-                    try {
-                        read.run();
-                    } catch (RuntimeException ex) {
-                        fail(ex);
-                    }
-                });
+                reads.execute(
+                        () -> {
+                            if (closed) return;
+                            queueDelay.record(System.nanoTime() - queuedAt, NANOSECONDS);
+                            try {
+                                read.run();
+                            } catch (RuntimeException ex) {
+                                fail(ex);
+                            }
+                        });
             } catch (RejectedExecutionException ex) {
                 saturated.increment();
                 if (!completing.get()) finishPending();

@@ -15,8 +15,11 @@ public interface StockUnitMapper {
 
     int initializeQuotas(long campaignId);
 
-    List<Bucket> refillCandidates(@Param("lowWater") int lowWater, @Param("limit") int limit,
-            @Param("broker") boolean broker, @Param("inbox") boolean inbox);
+    List<Bucket> refillCandidates(
+            @Param("lowWater") int lowWater,
+            @Param("limit") int limit,
+            @Param("broker") boolean broker,
+            @Param("inbox") boolean inbox);
 
     Optional<Quota> lockQuota(@Param("bucket") Bucket bucket);
 
@@ -26,16 +29,26 @@ public interface StockUnitMapper {
 
     int advanceQuota(@Param("bucket") Bucket bucket, @Param("count") int count);
 
-    int insertBatch(@Param("bucket") Bucket bucket, @Param("batchId") String batchId,
-            @Param("firstUnitNo") int firstUnitNo, @Param("count") int count);
-
-    int insertUnits(@Param("bucket") Bucket bucket, @Param("firstUnitNo") int firstUnitNo,
+    int insertBatch(
+            @Param("bucket") Bucket bucket,
+            @Param("batchId") String batchId,
+            @Param("firstUnitNo") int firstUnitNo,
             @Param("count") int count);
 
-    List<Unit> lockAvailable(@Param("campaignId") long campaignId, @Param("preferredBucket") int preferredBucket,
-            @Param("count") int count, @Param("fallback") boolean fallback);
+    int insertUnits(
+            @Param("bucket") Bucket bucket,
+            @Param("firstUnitNo") int firstUnitNo,
+            @Param("count") int count);
 
-    int consume(@Param("campaignId") long campaignId, @Param("assignments") List<Assignment> assignments);
+    List<Unit> lockAvailable(
+            @Param("campaignId") long campaignId,
+            @Param("preferredBucket") int preferredBucket,
+            @Param("count") int count,
+            @Param("fallback") boolean fallback);
+
+    int consume(
+            @Param("campaignId") long campaignId,
+            @Param("assignments") List<Assignment> assignments);
 
     boolean hasRemaining(long campaignId);
 }

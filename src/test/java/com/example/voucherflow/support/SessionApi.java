@@ -66,8 +66,13 @@ public final class SessionApi {
         return JSON.readTree(response.body()).path("data");
     }
 
-    public <T> HttpResponse<T> exchange(String method, String path, Object body,
-            Map<String, String> headers, HttpResponse.BodyHandler<T> handler) throws Exception {
+    public <T> HttpResponse<T> exchange(
+            String method,
+            String path,
+            Object body,
+            Map<String, String> headers,
+            HttpResponse.BodyHandler<T> handler)
+            throws Exception {
         var request =
                 HttpRequest.newBuilder(URI.create(base + path))
                         .header(csrfHeader, csrfToken)

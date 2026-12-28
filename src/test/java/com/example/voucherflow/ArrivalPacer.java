@@ -12,10 +12,8 @@ final class ArrivalPacer {
         long spinNanos = TimeUnit.MILLISECONDS.toNanos(2);
         long remaining;
         while ((remaining = due - System.nanoTime()) > 0) {
-            if (remaining > spinNanos)
-                Thread.sleep(Duration.ofNanos(remaining - spinNanos));
-            else
-                Thread.onSpinWait();
+            if (remaining > spinNanos) Thread.sleep(Duration.ofNanos(remaining - spinNanos));
+            else Thread.onSpinWait();
         }
     }
 }

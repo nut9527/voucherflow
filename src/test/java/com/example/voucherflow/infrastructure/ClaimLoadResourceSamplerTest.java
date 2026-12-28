@@ -38,9 +38,11 @@ class ClaimLoadResourceSamplerTest {
     void reportsOnlyTypedCompilerOptionsIncludingDisabledTiering() {
         var bean = mock(HotSpotDiagnosticMXBean.class);
         when(bean.getVMOption("TieredStopAtLevel"))
-                .thenReturn(new VMOption("TieredStopAtLevel", "1", false, VMOption.Origin.VM_CREATION));
+                .thenReturn(
+                        new VMOption("TieredStopAtLevel", "1", false, VMOption.Origin.VM_CREATION));
         when(bean.getVMOption("TieredCompilation"))
-                .thenReturn(new VMOption("TieredCompilation", "false", false, VMOption.Origin.DEFAULT));
+                .thenReturn(
+                        new VMOption("TieredCompilation", "false", false, VMOption.Origin.DEFAULT));
         assertThat(ClaimLoadResourceSampler.readCompilerOptions(() -> bean))
                 .isEqualTo(Map.of("tieredStopAtLevel", 1, "tieredCompilation", false));
     }
@@ -48,21 +50,27 @@ class ClaimLoadResourceSamplerTest {
     @Test
     void omitsCompilerOptionsWhenUnavailableOrMalformed() {
         assertThat(ClaimLoadResourceSampler.readCompilerOptions(() -> null)).isEmpty();
-        assertThat(ClaimLoadResourceSampler.readCompilerOptions(() -> {
-            throw new SecurityException("restricted");
-        })).isEmpty();
+        assertThat(
+                        ClaimLoadResourceSampler.readCompilerOptions(
+                                () -> {
+                                    throw new SecurityException("restricted");
+                                }))
+                .isEmpty();
         var bean = mock(HotSpotDiagnosticMXBean.class);
         when(bean.getVMOption("TieredStopAtLevel"))
                 .thenReturn(new VMOption("TieredStopAtLevel", "4", false, VMOption.Origin.DEFAULT));
         when(bean.getVMOption("TieredCompilation"))
-                .thenReturn(new VMOption("TieredCompilation", "unknown", false, VMOption.Origin.DEFAULT))
+                .thenReturn(
+                        new VMOption(
+                                "TieredCompilation", "unknown", false, VMOption.Origin.DEFAULT))
                 .thenThrow(new IllegalArgumentException("unsupported"));
         assertThat(ClaimLoadResourceSampler.readCompilerOptions(() -> bean)).isEmpty();
         assertThat(ClaimLoadResourceSampler.readCompilerOptions(() -> bean)).isEmpty();
     }
 
     @Test
-    void normalizesCgroupVersionsAndDistinguishesZeroFromUnavailable(@TempDir Path directory) throws IOException {
+    void normalizesCgroupVersionsAndDistinguishesZeroFromUnavailable(@TempDir Path directory)
+            throws IOException {
         Path file = directory.resolve("cpu.stat");
         assertThat(ClaimLoadResourceSampler.readCpuStat(file)).isEmpty();
         Files.writeString(file, "usage_usec 123\nnr_periods 9\nnr_throttled 0\nthrottled_usec 0\n");
@@ -75,10 +83,15 @@ class ClaimLoadResourceSamplerTest {
         assertThat(ClaimLoadResourceSampler.readCpuStat(file)).isEmpty();
     }
 
-    private ClaimLoadResourceSampler sampler(SimpleMeterRegistry metrics, StringRedisTemplate template, boolean enabled) {
-        return new ClaimLoadResourceSampler(metrics, new ObjectMapper(),
+    private ClaimLoadResourceSampler sampler(
+            SimpleMeterRegistry metrics, StringRedisTemplate template, boolean enabled) {
+        return new ClaimLoadResourceSampler(
+                metrics,
+                new ObjectMapper(),
                 new DefaultListableBeanFactory().getBeanProvider(RedemptionPool.class),
-                new ClaimLoadRedisCommands(), template, enabled);
+                new ClaimLoadRedisCommands(),
+                template,
+                enabled);
     }
 
     @Test
@@ -106,16 +119,20 @@ class ClaimLoadResourceSamplerTest {
                 .thenAnswer(call -> call.<RedisCallback<Long>>getArgument(0).doInRedis(connection));
         var duringNanos = new AtomicLong();
         var duringMs = new AtomicLong();
-        when(server.time(TimeUnit.MICROSECONDS)).thenAnswer(call -> {
-            duringNanos.set(System.nanoTime());
-            duringMs.set(System.currentTimeMillis());
-            return 1_777_000_000_123_456L;
-        });
+        when(server.time(TimeUnit.MICROSECONDS))
+                .thenAnswer(
+                        call -> {
+                            duringNanos.set(System.nanoTime());
+                            duringMs.set(System.currentTimeMillis());
+                            return 1_777_000_000_123_456L;
+                        });
         var sampler = sampler(metrics, template, true);
         try {
             var clock = new ObjectMapper().valueToTree(sampler.snapshot()).path("peerClock");
-            assertThat(duringNanos.get()).isBetween(clock.path("startNanos").asLong(), clock.path("endNanos").asLong());
-            assertThat(duringMs.get()).isBetween(clock.path("beforeMs").asLong(), clock.path("afterMs").asLong());
+            assertThat(duringNanos.get())
+                    .isBetween(clock.path("startNanos").asLong(), clock.path("endNanos").asLong());
+            assertThat(duringMs.get())
+                    .isBetween(clock.path("beforeMs").asLong(), clock.path("afterMs").asLong());
             assertThat(clock.path("redisMicros").asLong()).isEqualTo(1_777_000_000_123_456L);
             assertThat(clock.path("reason").isNull()).isTrue();
             verify(server).time(TimeUnit.MICROSECONDS);
@@ -130,7 +147,9 @@ class ClaimLoadResourceSamplerTest {
         var metrics = new SimpleMeterRegistry();
         var template = mock(StringRedisTemplate.class);
         when(template.execute(ArgumentMatchers.<RedisCallback<Long>>any()))
-                .thenThrow(new IllegalStateException("private error")).thenReturn(null).thenReturn(123L);
+                .thenThrow(new IllegalStateException("private error"))
+                .thenReturn(null)
+                .thenReturn(123L);
         var sampler = sampler(metrics, template, true);
         try {
             var mapper = new ObjectMapper();
@@ -161,9 +180,11 @@ class ClaimLoadResourceSamplerTest {
             var rows = metrics.counter("vf.claim.inbox.worker.hint.rows");
             metrics.counter("vf.claim.inbox.worker.scan.empty");
             rows.increment(3);
-            assertThat(sampler.snapshot()).containsEntry("inboxWorker", Map.of("hint.rows", 3L, "scan.empty", 0L));
+            assertThat(sampler.snapshot())
+                    .containsEntry("inboxWorker", Map.of("hint.rows", 3L, "scan.empty", 0L));
             rows.increment();
-            assertThat(sampler.snapshot()).containsEntry("inboxWorker", Map.of("hint.rows", 4L, "scan.empty", 0L));
+            assertThat(sampler.snapshot())
+                    .containsEntry("inboxWorker", Map.of("hint.rows", 4L, "scan.empty", 0L));
         } finally {
             sampler.stop();
             metrics.close();
@@ -178,7 +199,8 @@ class ClaimLoadResourceSamplerTest {
             assertThat(sampler.snapshot()).doesNotContainKey("gcPause");
             metrics.timer("jvm.gc.pause", "cause", "first").record(7, TimeUnit.MILLISECONDS);
             metrics.timer("jvm.gc.pause", "cause", "second").record(3, TimeUnit.MILLISECONDS);
-            assertThat(sampler.snapshot()).containsEntry("gcPause", Map.of("count", 2L, "totalMs", 10.0));
+            assertThat(sampler.snapshot())
+                    .containsEntry("gcPause", Map.of("count", 2L, "totalMs", 10.0));
         } finally {
             sampler.stop();
             metrics.close();
@@ -228,7 +250,9 @@ class ClaimLoadResourceSamplerTest {
         assertThat(second.over100Ms()).isOne();
         assertThat(second.totalMs()).isEqualTo(201.0);
         assertThat(second.byType().get("HSET").failed()).isOne();
-        assertThat(new ObjectMapper().writeValueAsString(second)).contains("HGETALL").doesNotContain("private");
+        assertThat(new ObjectMapper().writeValueAsString(second))
+                .contains("HGETALL")
+                .doesNotContain("private");
         assertThat(redis.snapshot().peakInFlight()).isZero();
     }
 }

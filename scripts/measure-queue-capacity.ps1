@@ -236,11 +236,11 @@ foreach ($caseName in $Cases) {
 if (($Scenarios -contains 'mixed' -or $Scenarios -contains 'overload') -and $MixedSeconds -lt $BurstSeconds) {
     throw '门店混合负载时长必须覆盖整个热门领券窗口'
 }
-. (Join-Path $PSScriptRoot 'project-runtime.ps1')
-. (Join-Path $PSScriptRoot 'queue-capacity-milestone.ps1')
+. (Join-Path $PSScriptRoot 'lib/project-runtime.ps1')
+. (Join-Path $PSScriptRoot 'bench/queue-capacity-milestone.ps1')
 $run = '.local/perf/queued-capacity-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffZ')
 if ($PSBoundParameters.ContainsKey('RunDirectory')) { $RunDirectory.Value = $run }
-$projectRoot = Split-Path -Parent $PSScriptRoot
+$projectRoot = Get-VfProjectRoot
 $failed = @()
 $formal600 = $RequireMilestone -and $BurstRate -eq 600
 # 预热只在启动时执行一次。诊断多轮时独立启动，避免后续轮复用已经热起来的服务。

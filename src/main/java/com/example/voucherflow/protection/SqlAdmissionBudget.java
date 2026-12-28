@@ -1,7 +1,7 @@
 package com.example.voucherflow.protection;
 
-import com.example.voucherflow.protection.SqlAdmissionProperties.Mode;
 import com.example.voucherflow.identity.InboxSession;
+import com.example.voucherflow.protection.SqlAdmissionProperties.Mode;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.io.IOException;
@@ -27,7 +27,8 @@ public class SqlAdmissionBudget {
     private final DefaultRedisScript<List> combined;
     private final Map<String, Counter> decisions = new HashMap<>();
 
-    public SqlAdmissionBudget(StringRedisTemplate redis, SqlAdmissionProperties config, MeterRegistry metrics)
+    public SqlAdmissionBudget(
+            StringRedisTemplate redis, SqlAdmissionProperties config, MeterRegistry metrics)
             throws IOException {
         this.redis = redis;
         mode = config.mode();
@@ -37,15 +38,22 @@ public class SqlAdmissionBudget {
         global = prefix + "global";
         active = prefix + "active";
         campaigns = prefix + "campaign:";
-        script = new DefaultRedisScript<>(new ClassPathResource("redis/sql-admission.lua")
-                .getContentAsString(StandardCharsets.UTF_8), String.class);
+        script =
+                new DefaultRedisScript<>(
+                        new ClassPathResource("redis/sql-admission.lua")
+                                .getContentAsString(StandardCharsets.UTF_8),
+                        String.class);
         combined = RedisRateLimiter.withSql(script.getScriptAsString());
         for (var reason : List.of("share", "borrow", "global", "campaign", "unavailable")) {
-            String outcome = switch (reason) {
-                case "share", "borrow" -> "allowed";
-                default -> mode == Mode.ENFORCE ? "rejected" : "would_reject";
-            };
-            decisions.put(reason, metrics.counter("vf.claim.sql.admission", "outcome", outcome, "reason", reason));
+            String outcome =
+                    switch (reason) {
+                        case "share", "borrow" -> "allowed";
+                        default -> mode == Mode.ENFORCE ? "rejected" : "would_reject";
+                    };
+            decisions.put(
+                    reason,
+                    metrics.counter(
+                            "vf.claim.sql.admission", "outcome", outcome, "reason", reason));
         }
     }
 
@@ -53,12 +61,25 @@ public class SqlAdmissionBudget {
         return mode != Mode.OFF;
     }
 
-    List<?> withLimits(String user, String campaign, String detail, long campaignId, RateLimitProperties limits) {
+    List<?> withLimits(
+            String user,
+            String campaign,
+            String detail,
+            long campaignId,
+            RateLimitProperties limits) {
         String id = Long.toString(campaignId);
-        return redis.execute(combined, List.of(user, campaign, detail, RATE, global, active, campaigns + id),
-                Long.toString(limits.window().toMillis()), Integer.toString(limits.userLimit()),
-                Integer.toString(limits.queuedRate()), Integer.toString(limits.queuedBurst()), rate, burst, id,
-                Integer.toString(InboxSession.pressure()), mode == Mode.ENFORCE ? "1" : "0");
+        return redis.execute(
+                combined,
+                List.of(user, campaign, detail, RATE, global, active, campaigns + id),
+                Long.toString(limits.window().toMillis()),
+                Integer.toString(limits.userLimit()),
+                Integer.toString(limits.queuedRate()),
+                Integer.toString(limits.queuedBurst()),
+                rate,
+                burst,
+                id,
+                Integer.toString(InboxSession.pressure()),
+                mode == Mode.ENFORCE ? "1" : "0");
     }
 
     public void check(long campaignId) {
@@ -66,8 +87,14 @@ public class SqlAdmissionBudget {
         String id = Long.toString(campaignId);
         String result;
         try {
-            result = redis.execute(script, List.of(RATE, global, active, campaigns + id), rate, burst, id,
-                    Integer.toString(InboxSession.pressure()));
+            result =
+                    redis.execute(
+                            script,
+                            List.of(RATE, global, active, campaigns + id),
+                            rate,
+                            burst,
+                            id,
+                            Integer.toString(InboxSession.pressure()));
         } catch (DataAccessException ex) {
             result = "unavailable";
         }

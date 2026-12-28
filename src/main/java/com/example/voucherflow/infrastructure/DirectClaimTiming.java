@@ -1,14 +1,12 @@
 package com.example.voucherflow.infrastructure;
 
+import com.example.voucherflow.campaign.model.FulfillmentMode;
+import com.example.voucherflow.protection.AdmissionException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.function.Supplier;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import com.example.voucherflow.campaign.model.FulfillmentMode;
-import com.example.voucherflow.protection.AdmissionException;
 
 /** 门店压测专用。仅跟踪同线程直领调用，重试累加，事务时间包含事务内借连接。 */
 public final class DirectClaimTiming {
@@ -27,16 +25,14 @@ public final class DirectClaimTiming {
     private long campaign, lookup, stock, orders, ledger, vouchers, notifications, other;
     private long commitStart, commitEnd, commit, tail;
 
-    private DirectClaimTiming() {
-    }
+    private DirectClaimTiming() {}
 
     public static DirectClaimTiming current() {
         return log.isDebugEnabled() ? active.get() : null;
     }
 
     public static <T> T observe(FulfillmentMode mode, Supplier<T> claim) {
-        if (!log.isDebugEnabled() || active.get() != null)
-            return claim.get();
+        if (!log.isDebugEnabled() || active.get() != null) return claim.get();
         var sample = new DirectClaimTiming();
         active.set(sample);
         String outcome = "error";
@@ -45,8 +41,7 @@ public final class DirectClaimTiming {
             outcome = "ok";
             return result;
         } catch (AdmissionException ex) {
-            if (ex.status() == 429)
-                outcome = "rejected";
+            if (ex.status() == 429) outcome = "rejected";
             throw ex;
         } finally {
             active.remove();
@@ -55,12 +50,41 @@ public final class DirectClaimTiming {
     }
 
     private void write(String route, String outcome) {
-        log.debug("VF_DIRECT_CLAIM {} {} {} {} {} {} {} {} {}", startMs, route, outcome, waitNanos,
-                heldNanos, acquireNanos, txNanos, acquires, attempts);
-        log.debug("VF_DIRECT_STAGE_NS {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
-                startMs, route, outcome, waitNanos, heldNanos, acquireNanos, txNanos, acquires, attempts,
-                activeConnections, waiting, campaign, lookup, stock, orders, ledger, vouchers, notifications,
-                other, commit, tail, connectionId);
+        log.debug(
+                "VF_DIRECT_CLAIM {} {} {} {} {} {} {} {} {}",
+                startMs,
+                route,
+                outcome,
+                waitNanos,
+                heldNanos,
+                acquireNanos,
+                txNanos,
+                acquires,
+                attempts);
+        log.debug(
+                "VF_DIRECT_STAGE_NS {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                startMs,
+                route,
+                outcome,
+                waitNanos,
+                heldNanos,
+                acquireNanos,
+                txNanos,
+                acquires,
+                attempts,
+                activeConnections,
+                waiting,
+                campaign,
+                lookup,
+                stock,
+                orders,
+                ledger,
+                vouchers,
+                notifications,
+                other,
+                commit,
+                tail,
+                connectionId);
     }
 
     void pool(int busy, int pending) {
@@ -82,14 +106,20 @@ public final class DirectClaimTiming {
 
     void statement(String id, long nanos) {
         switch (id.substring(id.lastIndexOf('.', id.lastIndexOf('.') - 1) + 1)) {
-            case "CampaignMapper.shareById", "CampaignMapper.shareForDirectClaim" -> campaign += nanos;
+            case "CampaignMapper.shareById", "CampaignMapper.shareForDirectClaim" ->
+                    campaign += nanos;
             case "OrderMapper.findByCampaignAndUser" -> lookup += nanos;
-            case "InventoryMapper.issueLocal", "InventoryMapper.remainingBucket", "InventoryMapper.reserve" ->
+            case "InventoryMapper.issueLocal",
+                            "InventoryMapper.remainingBucket",
+                            "InventoryMapper.reserve" ->
                     stock += nanos;
             case "OrderMapper.insert" -> orders += nanos;
-            case "LedgerMapper.insert", "LocalIssueMapper.insertLedger", "LocalIssueMapper.writeLedger" ->
+            case "LedgerMapper.insert",
+                            "LocalIssueMapper.insertLedger",
+                            "LocalIssueMapper.writeLedger" ->
                     ledger += nanos;
-            case "LocalIssueMapper.insertSingleVoucher", "LocalIssueMapper.writeSingleVoucher" -> vouchers += nanos;
+            case "LocalIssueMapper.insertSingleVoucher", "LocalIssueMapper.writeSingleVoucher" ->
+                    vouchers += nanos;
             case "LocalIssueMapper.insertNotifications", "LocalIssueMapper.writeNotifications" ->
                     notifications += nanos;
             default -> other += nanos;

@@ -1,30 +1,35 @@
 # 热门抢券与门店混合压测
 
-核对当前结果可直接读[多活动与售罄实测](#p4-results)。需要复跑时，按目标选择入口和脚本。以下实验均在本机环境执行，只有相同负载、相同计时边界的结果可以直接对照。
+[压测指南](README.md) · [最新六轮](#统一网关六轮) · [逐轮数据](#完整六轮对比) · [持续轮失败原因](#中段未过线的原因) · [历史对照与专项复测](#历史对照与专项复测)
 
-| 要回答的问题 | 实验与计量 |
-| --- | --- |
-| 过载时能接住多少新申请，是否影响门店 | [两档多活动命令](#p4-多活动入口分段)，从峰段内收齐的 `202` 计算速率，另核对按计划发出的请求、已受理回查和门店结果 |
-| 售罄、重复申请和进程故障会不会多发或丢失 | [十万人售罄](#p4-统一入口验证)与[受理故障演练](#p3-受理一致性与故障恢复)，逐笔核对唯一领取、决定、库存与券 |
-| 单活动能否承接每秒 600 人 | [统一网关六轮](#统一网关六轮)检查全量受理、中段持续吞吐、本人取券与门店门槛。[双入口直连](#默认部署的双窗口验收与回退检查)单列 |
+## 统一网关六轮
 
-### 统一网关六轮
+### 多实例唤醒与批次复测
 
-[多实例唤醒与批次复测](#多实例唤醒与批次复测) · [批量发券与中段提交复测](#批量发券与中段提交复测) · [批量受理与提交校时复测](#批量受理与提交校时复测) · [持续提交与突发门店复测](#持续提交与突发门店复测) · [MySQL 提交与连接池复测](#mysql-提交与连接池复测) · [Redis 与门店复测](#redis-与门店复测) · [首轮实测与判定](results/unified-claims-20261227.json) · [运行编排](../scripts/unified-claim.ps1) · [验收门槛](../scripts/queue-capacity-milestone.ps1)
+**2026-12-28 · 单活动每秒 600 人，3/6 轮通过，整组未通过。** 10 秒突发通过 3/3，60 秒持续通过 0/3。持续轮均未同时满足中段提交量和积压要求。126,000 人次全部在两秒内见券，门店 29,760 笔全部成功，逐笔核账后无残留待办、占用槽位和缺失决定。
 
-#### 多实例唤醒与批次复测
+[本次六轮及诊断数据](results/inbox-wakeup-20261228.json) · [上轮基线](results/worker-commit-20261227.json) · [运行编排](../scripts/bench/unified-claim.ps1) · [验收门槛](../scripts/bench/queue-capacity-milestone.ps1)
 
-2026-12-28 · [基线六轮](results/worker-commit-20261227.json) · [本次全部观测](results/inbox-wakeup-20261228.json)
+本机 Docker 实验使用 Nginx、独立结果 API 和 SQL `enforce + balanced`。[默认部署](../docs/operations.md#如何识别当前运行配置)使用 Node 网关，由热门 API 兼办结果读取。另有[压测端分流的双入口实验](#默认部署的双窗口验收与回退检查)，三种配置的成绩分开记录。
 
-**正式验收仍为 3/6。** 最终六轮三次突发通过，三次持续均未通过。126,000 人次全部两秒见券、门店 29,760 笔全部成功，逐笔核账后无残留待办、占用槽位和缺失决定。持续三轮发券事务减少 42.3%，单笔事务减少 98.5%，见券延迟和待办峰值仍有退化。
+#### 复跑统一入口
+
+在项目根目录用 PowerShell 7 运行。准备 JDK 21、Docker Desktop、宿主机 Node、项目内 Maven 缓存和压测镜像，包括 `public.ecr.aws/docker/library/node:22.14.0-alpine` 和 `public.ecr.aws/docker/library/nginx:1.28.0-alpine`。
 
 ```powershell
 ./scripts/measure-deployment.ps1 -MavenOffline -Window Unified -GatewayEngine nginx -SeparateResultApi -SqlFeedbackPolicy balanced -DirectBurstWaitMs 500 -WorkerTier1 -ApiTier1 -MysqlGroupNoDelayCount 4 -MysqlLogSamples -InboxWakeupRows 12
 ```
 
-在项目根目录运行。原版命令将 `-InboxWakeupRows` 设为 16，代码对应 `8657e73`。两版使用独立构建目录。最终版的 12 行是本轮验收参数，未修改生产部署默认值。压测驱动仍要求全组通过，当前会返回失败。
+每轮独立启动，热门窗口依次为 10、60、60、10、10、60 秒。先预热 200 人，门店业务开始 20 秒后叠加热门申请。用 `.local/perf/unified-*/rounds.json` 定位各轮目录和失败项，用同目录的 `verdict.json` 核对整组判定。任一轮未过线，汇总后命令返回非零状态。
 
-归档按 `measurements` 下的键区分。执行顺序为原版加计数 `before`、第一组 `first`、主键跳锁单轮 `probe` 和 `probe12`、最终版首次 `interrupted`、同包完整重跑 `final`、旧版后置 `control`。前三个单轮对照和后置对照仅在临时测试副本中将执行计划缩为一次 60 秒。两次原版复跑使用同一 JAR。正式前后对照取历史报告和本次报告各自的 `measurements.final`。
+读取归档时取两份报告各自的 `measurements.final`。本次以同一构建完整重跑的六轮为准，[中断的首次运行](#验收记录与下一步)单独保留。每个 10 秒段至少要有 5,700 名顾客（共 6,000 名）在两秒内拿到本人券详情。从计划发起和实际派发两个时刻算起，同一人都达标才计入。持续轮另检查第 10 至 50 秒的提交和积压，见[中段判定](#中段未过线的原因)。
+
+基线命令将 `-InboxWakeupRows` 设为 16，代码对应 `8657e73`。两版使用独立构建目录。最终版的 12 行是本轮验收参数，未修改生产部署默认值。
+
+<details>
+<summary>查看归档分组、提示计数和采样边界</summary>
+
+归档按 `measurements` 下的键区分。执行顺序为原版加计数 `before`、第一组 `first`、主键跳锁单轮 `probe` 和 `probe12`、最终版首次 `interrupted`、同包完整重跑 `final`、旧版后置 `control`。前三个单轮对照和后置对照仅在临时测试副本中将执行计划缩为一次 60 秒。两次原版复跑使用同一 JAR。
 
 **指标口径。** `inboxWorkerDiagnostics` 复用三个 Worker 与热门 API 的资源日志，按实例取热门开始前两秒和结束后两秒内各自最后一份累计样本做差，保留实际端点。缺测、时钟无效、计数回退时不生成汇总。原版两次加计数单跑用同一规则从原始采样复算。脱敏文件中的 `dispatch.observed` 保留这些差值，`committedBatchesBySize1To32` 的第 1–32 项对应每批 1–32 笔的成功事务数。
 
@@ -32,9 +37,11 @@
 - `scans` 计兜底查询，`scanned` 计返回活动次数。`misses` 在取批锁查询返回空时累加。`hint.empty` 和 `scan.empty` 计对应来源完成零笔的调用，可能包含空取以外的原因。
 - 采样覆盖收尾，时间点不完全同步，不能用于正式中段判定。报告另外校验了每批笔数的加权和、实际发券数、提示及扫描处理量。
 
-##### 完整六轮对比
+</details>
 
-基线为 `8657e73` 归档六轮，采用 16 行提前唤醒。最终组为定向提示、兜底扫描按主键跳锁、12 行提前唤醒。相同 Nginx、独立结果 API、balanced、热门每秒 600 人、门店每秒 62 笔、40 条主库连接、MySQL 双 1 持久化与组提交阈值 4。事务数取三轮合计，平均批量与每千张事务数按合计计算。延迟、CPU 和峰值取三轮中位数，P95 先按轮计算。
+#### 完整六轮对比
+
+持续三轮中，发券事务减少 42.3%，仅发一张券的事务减少 98.5%。同期见券 P95 和待办峰值上升。基线采用 16 行提前唤醒，最终组改用定向提示、兜底扫描按主键跳锁和 12 行提前唤醒。相同 Nginx、独立结果 API、balanced、热门每秒 600 人、门店每秒 62 笔、40 条主库连接、MySQL 双 1 持久化与组提交阈值 4。事务数取三轮合计，平均批量与每千张事务数按合计计算。延迟、CPU 和峰值取三轮中位数，P95 先按轮计算。
 
 | 指标 | 10 秒 × 3，原版 → 最终 | 60 秒 × 3，原版 → 最终 |
 | --- | ---: | ---: |
@@ -58,12 +65,12 @@
 | 2 / 60 | 36,000 / 6,200 | 2,612 / 2,612 | 46 | 2,604 / 3 | 251 | 55 / 153 | 未过 |
 | 3 / 60 | 36,000 / 6,200 | 2,563 / 2,563 | 134 | 2,559 / 7 | 1,066 | 75 / 194 | 未过 |
 | 4 / 10 | 6,000 / 3,720 | 438 / 438 | 7 | 431 / 1 | 0 | 47 / 135 | 通过 |
-| 5 / 10 | 6,000 / 3,720 | 428 / 428 | 5 | 428 / 0 | 0 | 51 / 148 | 通过 |
+| 5 / 10 | 6,000 / 3,720 | 428 / 428 | 5 | 428 / 0 | 13 | 51 / 148 | 通过 |
 | 6 / 60 | 36,000 / 6,200 | 2,605 / 2,605 | 45 | 2,600 / 5 | 294 | 52 / 139 | 未过 |
 
 **去重的效果和代价。** 最终六轮 9,078 条定向提示对应 9,078 次接收，无公共广播。每轮三实例接收数最多相差 1。持续轮实际空取中位数为 46，原版增加计数后的前置单跑为 3,564。原版历史六轮未埋该计数，不能把单次对三轮中位数写成三对三的降幅。持续三轮兜底查询共执行 8,916 次，返回活动 181 次，实际处理 1,611 笔，占 1.49%。扫描仍消耗数据库资源。
 
-##### 中段未过线的原因
+#### 中段未过线的原因
 
 固定取热门第 10 秒到第 50 秒，左闭右开。正式要求保守确认提交至少 24,000 笔，期末积压上界不高于期初下界。联合核验使用主库快照和逐人提交窗口，保留“先提交后收到回执”的修正项，不能把原验收失败改为通过。
 
@@ -77,14 +84,17 @@
 - 第 6 轮仅空取 45 次、单笔事务 5 个，每秒 600 笔的计划流量在中段实际收到 24,026 个回执。同期即使按提交上界也少消化 9 笔。四段 10 秒平均积压上界为 32.34 / 31.11 / 28.70 / 31.85 笔，未呈连续上升，两个边界之间的净增长仍然存在。
 - 主机资源和提交延迟有波动。第 3 轮热门期 CPU 均值 90.03%，MySQL 显式提交均耗时 11.79 ms。六轮 Worker 借连接前采样等待人数峰值均为 0。现有数据无法把延迟上升全部归因于代码或环境。
 
-##### 多实例为什么会拆小批次
+<details>
+<summary>查看多实例唤醒过程、单轮对照与启动中断记录</summary>
+
+#### 多实例为什么会拆小批次
 
 1. **广播重复。** 原版已合并同一活动的发送提示，但三个订阅者都会收到相同的活动号。加上每个实例独立扫表，同一批可用的待办可能被并发分走，或让后来者启动一个取不到行的事务。原版加计数后单跑 60 秒，API 发布 2,206 条，三台各收 2,206 条。锁查询空取 3,564 次，按返回结果统计则有 3,568 次零完成。两者分开记录，避免把库存暂不可用等情形也计为空取。
 2. **按提示轮转。** 使用 Lettuce 连接单主 Redis 时，每个 Worker 同时订阅公共频道和实例专属频道。发送线程按需发现在线频道，最多每秒刷新一次，依次选择实例。同一活动的不同提示可以并行处理。实例退订且 Redis 明确返回零订阅者时补发公共频道。发现受限、无可用实例和集群模式使用广播。发布超时且结果未知时等后续提示或主库补偿，避免重复发布。Redis 只传活动号，领取资格、库存和提交仍以主库为准。
 3. **扫描也会抢任务。** 第一组改为定向提示，并把到期未满 40 ms 的待办留给提示路径，每 60 ms 调度兜底扫描。两项合计沿用 100 ms 的调度预算，实际恢复还受线程忙碌、查询耗时等影响。第一组六轮通过 4 次，三轮持续仍有 28,346 笔由扫描处理，占 26.2%。两个连接复现发现，Worker 持有唯一待办的行锁时，普通扫描仍能看到该活动。直接在扫描使用的覆盖索引上加共享跳锁也未排除它。
 4. **扫描按主键核实。** 仅在集成模式的周期补偿查询中，按主键用 `FOR SHARE SKIP LOCKED` 检查仍待处理且未被锁住的行。实际发券时再次加活动共享锁、待办更新锁并跳过竞争行。启动恢复、非集成扫描和正常提示都不走 40 ms 过滤。保持满批活动排队续取、异常隔离和事务回滚。主键复查有额外读和短时共享锁，扫描次数也会增加，需与减少的空取分别衡量。
 
-##### 逐步验证
+#### 逐步验证
 
 两组正式验收之间另跑了两次主键跳锁单轮，两次使用同一应用包。表内均为每秒 600 人、热门 60 秒，各轮最终发券 36,000 张，两秒见券 36,000 人次，门店成功 6,200 笔。原版为 `8657e73` 加相同观测计数。三次单跑均未通过正式中段门槛，不替换任何正式轮次。
 
@@ -105,13 +115,33 @@
 
 16 行下空取最低，但平均批量已超过 16，积压和回执后等待均升高。12 行对照的回执至提交上界 P95 缩短 14 ms，代价是多 393 个事务，端到端见券 P95 也增加 7 ms。基于这组取舍，最终六轮选择 12 行，保留 24 ms 最长定时、每批最多 32 笔和原部署默认值。单次主机负载不同，改善幅度以完整验收复核。
 
-##### 验收记录与下一步
+#### 验收记录与下一步
 
 - **第一组。** 16 行定向提示加扫描宽限，尚未按主键跳锁。突发 3/3，持续 1/3，正式 4/6。持续三轮空取 2,114 次，成功发券事务 9,440 个，待办采样峰值中位数 75。第 3 轮确有 17 笔提交缺口，积压 20 → 28。该组合的正式通过轮数高于最终组，但未解决扫描竞争。
 - **最终版首次运行。** 第 5 轮发压前 Worker 初始化 `inboxSubscription` 时 Redis 连接关闭，记录 `StacklessClosedChannelException`，未生成结果。该组 2 轮通过、3 轮持续未过、1 轮缺报。第 6 轮固定校时失败，备用时差范围为 ±77 ms。保留原失败及日志摘要，未放宽启动重试规则。相同 JAR、参数和六轮顺序重新跑完整组，使用完整重跑数据，不用单轮拼接。启动异常未在重跑复现，尚未证明已修复。
 - **后置对照。** 恢复前置测试保存的原版包与测试类，校验两份原版 JAR 摘要相同。旧版再次单跑 60 秒，2,204 条广播对应 6,612 次接收，空取 3,254 次，发券事务 4,803 个，其中单笔 407 个。36,000 人次两秒见券，6,200 笔门店业务成功。正式提交 23,978，积压界限 4 → 27，联合确认 23,989–23,993，积压 15 → 23–27。CPU 76.42%，见券 P95 为 101 ms，低于新版持续轮中位数。
 - **回归。** 425 个单元测试、84 个针对性 Docker 集成测试、6 个 Node 测试及 PowerShell 单轮和六轮断言通过。测试覆盖三实例轮转、公共频道、发现受限、订阅者消失、发布结果未知、持锁与解锁、扫描补偿、满批公平性、回滚和缺证。核对了 21 份有效报告及其请求时间线摘要、批量分布和空取计数，另存 1 份启动失败摘要。未运行全库集成测试。
 - **继续推进。** 第 6 轮仍确认净增长，应优先按批次关联受理提交、提示发布和 Worker 开始办理时间，量出凑批等待与 MySQL 提交长尾各自的占比。用相近 CPU 负载交替复测，另查订阅首次建连中断。保留每秒 600 人、40 秒提交不少于 24,000、积压不增长和门店原门槛，暂不承诺持续容量。
+
+</details>
+
+## 历史对照与专项复测
+
+按问题展开对应专题。各节保留当时的版本、参数和判定，文中的“默认”“本轮”均以该次实验为准。比较时应使用相同负载和计时边界。
+
+| 要回答的问题 | 实验与计量 |
+| --- | --- |
+| 多个活动同时过载时，能接住多少新申请 | [两档多活动命令](#p4-多活动入口分段) · [峰段回执与门店核销](#p4-results) |
+| 售罄、重复申请和进程故障会不会多发或丢失 | [售罄复跑命令](#p4-统一入口验证) · [十万人售罄](#单活动售罄) · [受理故障演练](#p3-受理一致性与故障恢复) |
+| 入口切换和回退后能否正常领券 | [统一入口故障验证](#统一入口对照与故障验证) · [双入口与回退](#默认部署的双窗口验收与回退检查) |
+| 消费者和数据库连接数如何影响门店请求 | [Worker 容量](#queue-capacity) · [小批发券与连接占用](#local-batch) · [门店高并发](#store-concurrency) |
+
+### 统一入口的历次复测
+
+[批量发券与中段提交复测](#批量发券与中段提交复测) · [批量受理与提交校时复测](#批量受理与提交校时复测) · [持续提交与突发门店复测](#持续提交与突发门店复测) · [MySQL 提交与连接池复测](#mysql-提交与连接池复测) · [Redis 与门店复测](#redis-与门店复测) · [首轮实测与判定](results/unified-claims-20261227.json)
+
+<details>
+<summary>2026-12-27 · 批量发券、批量受理与提交校时</summary>
 
 #### 批量发券与中段提交复测
 
@@ -201,13 +231,18 @@
 #### 同库批量受理查询对照
 
 ```powershell
-. ./scripts/project-runtime.ps1
+. ./scripts/lib/project-runtime.ps1
 Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dvf.bench.inboxLookups=true','-Dit.test=ClaimInboxAdmissionIT#compareInboxLookups','failsafe:integration-test','failsafe:verify')
 ```
 
 独立启动两次。每次在 10,000 行已完成待办上分别测 4 人全新批次和 1 人复领的 4 人混合批次。两路径各预热 100 次，按 ABBABAAB 交替，每块 250 次，每次独立事务。A 先读旧申请再共享锁定活动，B 合并探测、命中后回查。按场景取每路径 8 个块的分位数中位数，见 `lookupComparison`。全新批 P50 从 1.594 降到 0.910 ms，P95 从 3.011 降到 1.824 ms。混合批 P50 从 1.532 升至 1.692 ms，P95 从 3.086 升至 3.159 ms。仅计 Mapper 耗时，不能据此推算整体吞吐。默认测试校验结果等价，不对时延作断言。
 
 `measurements.before` 是本轮六轮后额外导出 `6410c68` 的单次 60 秒对照。仅在临时副本中将 `Get-UnifiedClaimPlan` 的时长清单缩为一个 60。核对 552 个源文件，内容一致或仅行尾不同，重建包摘要与历史归档不同。单轮宿主 CPU 均值 74.41%，回执和见券 P95 为 37 和 106 ms，快于新版持续轮中位数。主库快照中段 23,984–23,998，仍有真实缺口。该轮不计入正式验收。
+
+</details>
+
+<details>
+<summary>2026-12-27 · 门店突发、MySQL 连接池和 Redis 会话</summary>
 
 #### 持续提交与突发门店复测
 
@@ -245,7 +280,7 @@ Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dvf.bench.inboxLooku
 
 ```powershell
 # 需要下文列出的镜像和本地 Maven 依赖。独立测量在临时 MySQL 内按 0、4、4、0 切换阈值
-. .\scripts\project-runtime.ps1
+. .\scripts\lib\project-runtime.ps1
 Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dit.test=MySqlCommitGroupCheck','failsafe:integration-test','failsafe:verify')
 
 # 仅在统一入口的独立结果服务候选上组合两个编译选项
@@ -274,13 +309,18 @@ Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dit.test=MySqlCommit
 
 ```powershell
 # 使用本节下方的镜像和离线依赖，故障注入仅操作测试新建的 Redis
-. .\scripts\project-runtime.ps1
+. .\scripts\lib\project-runtime.ps1
 Invoke-ProjectMaven -MavenArguments @('-o','test','-Dtest=InboxSessionConcurrencyTest,RedisSessionFailureFilterTest,DirectClaimRecoveryTest,DirectClaimConcurrencyTest,RedisServerDiagnosticsTest,GatewayHttpTransportTest')
 Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dit.test=AccessTimeSessionRepositoryIT,ClaimReceiptRecoveryIT,IsolatedSessionReceiptRecoveryIT,StoreSessionStallCheck','failsafe:integration-test','failsafe:verify')
 
 # 仅本次开启事务前有界排队。设为 0 可对照默认等待，仍包含新版会话逻辑
 .\scripts\measure-deployment.ps1 -MavenOffline -Window Unified -GatewayEngine nginx -SeparateResultApi -SqlFeedbackPolicy balanced -DirectBurstWaitMs 500
 ```
+
+</details>
+
+<details>
+<summary>2026-12-27 · 首轮网关对照与十轮运行顺序</summary>
 
 #### 首轮网关对照
 
@@ -297,7 +337,7 @@ Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dit.test=AccessTimeS
 
 ```powershell
 # 先测门槛反例与逐请求连接计划
-.\scripts\test-queue-capacity-milestone.ps1
+.\scripts\checks\test-queue-capacity-milestone.ps1
 node --test scripts/p0/routing-report.test.mjs
 
 # 网关使用本地镜像，缺少相应标签时先拉取
@@ -305,7 +345,7 @@ docker pull public.ecr.aws/docker/library/node:22.14.0-alpine
 docker pull public.ecr.aws/docker/library/nginx:1.28.0-alpine
 
 # Docker 已启动，本机已缓存 Maven 依赖及其余压测镜像
-. .\scripts\project-runtime.ps1
+. .\scripts\lib\project-runtime.ps1
 Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dit.test=SqlAdmissionIT,SqlGlobalBurstIT','failsafe:integration-test','failsafe:verify')
 .\scripts\measure-deployment.ps1 -MavenOffline -Window UnifiedCompare
 
@@ -321,39 +361,33 @@ Invoke-ProjectMaven -MavenArguments @('-o','test-compile','-Dit.test=SqlAdmissio
 
 `SqlGlobalBurstIT` 在两个控制器实例间共用真实 Redis 和 MySQL，固定脚本逻辑时钟并延长测试键有效期，按 720/s、突发 144 验证全局耗尽、跨入口幂等和小活动补额。报告位于 `target/sql-global-burst/result.json`，该专项不计入吞吐量。
 
-### 早期 Broker 压测配置
+</details>
 
-下表的 `burst`、`soldout`、`mixed` 是早期场景。`QueuedClaimLoadCheck` 启动独立 MySQL、Redis 和 RocketMQ，支持在 API 内消费或启动独立消费 JVM。该容量对照为 API 16 个连接、消费者合计 6 个连接，每个 Worker 4 条消费线程，目标 80 条/秒，按 80 × 40 秒估算 3,200 笔积压。供应商端使用按请求号去重的内存服务。另见[双库供应商实验](supplier-load.md)。
+### 入口、过载与售罄
 
-| 场景 | 每轮流量 | 验收目标 |
-| --- | --- | --- |
-| `burst` | 200 个独立用户/秒，10 秒，一场 2,000 张券 | 全量受理并由本人取券，入队 P95 ≤ 200 ms |
-| `soldout` | 同一到达率，1,000 人抢 100 张 | 100 张唯一券、100 对预留/确认流水，其余 900 个领取结果为售罄 |
-| `mixed` | 连续 60 秒，每秒 30 次普通首领、20 次本人查券、10 次同店核销、2 次供应商首领。第 20 秒叠加完整热门突发 | 全量成功，热门入队和查券 P95 ≤ 200 ms、普通领券 ≤ 500 ms、核销 ≤ 300 ms、供应商请求至出券 ≤ 2 秒。核对订单、库存、券和核销回执 |
-
-`-RequireMilestone` 按新版两秒见券口径判定。每轮和每个 10 秒到达段的分母都是全部计划用户。整轮与各段均要求至少 95% 的用户从计划发起及实际发送两种起点计，都在两秒内取得本人可出示的券。两种起点至提交及本人详情的 P95 均须 ≤ 2,000 ms，同时要求全量闭环、热门 202 P95 ≤ 200 ms 和停发后 5 秒内全部提交。使用 `hotDelivery` 和 `hotArrivalCohorts` 查看分段汇总，逐用户 JSONL 保存脱敏时间线和详情校验结论。
-
-默认按原回执提示轮询，拿到 `FULFILLED` 后用本人会话读取单券详情。用相同制品、拓扑、流量和预热参数加 `-WaitForResult` 复跑，可对照收到 202 后立即发起有界等待的效果。两条路径都计入详情实际收完的耗时，报告中的 `resultProtocol` 分别为 `poll` 和 `wait`。
-
-`-IncludeVoucher` 可用于轮询和等待模式，请求在终态响应内附带本人券详情。对应报告协议为 `poll-with-voucher` 与 `wait-with-voucher`，详情校验及两秒门槛一致。`-ResultApiConnections` 可为结果与本人券详情启动独立 API，连接数从 `-HotApiConnections` 划拨。例如，分配 6 个热门连接，其中 2 个用于独立结果 API 时，热门领取入口使用其余 4 个。
-
-使用 `-IncludeVoucher` 对照券详情查询时，可传入 `-ResultVoucherBatchSize`，将同一批查询的券详情数量上限设为 1 至 32。默认单笔查询。同一配置下分别测试默认单笔与合批，比较本人取券时延及详情回源量。
-
-默认预热覆盖另一个活动的受理和发券。加 `-WarmupResults` 后，这批预热用户还按本轮协议查询结果并取本人券详情，可用于比较读取路径预热对开场的影响。双窗口验收各轮须采用相同的预热速率及预热配置。
+<details>
+<summary>P0 · 发压端校准、网关路径与故障验证</summary>
 
 ### P0 发压端校准与基线复现
 
-使用 PowerShell 7、JDK 21、Node 22.14 以上和 Docker。校准需要本地缓存的 `eclipse-temurin:21-jre` 和 `public.ecr.aws/docker/library/node:22.14.0-alpine`。每轮新建轻量服务，随机映射回环端口，只处理测试编号和模拟报文。按顺序单独运行，避免并行争用本机资源。
+使用 PowerShell 7、JDK 21、Node 22.14 以上和 Docker。P0 和 P1 单独编译网关客户端时，通过 Maven 离线读取主项目的 Jackson 依赖。首次使用先在项目根目录运行以下命令准备缓存。
+
+```powershell
+. ./scripts/lib/project-runtime.ps1
+Invoke-ProjectMaven -MavenArguments @('dependency:build-classpath', '-DincludeArtifactIds=jackson-core,jackson-databind,jackson-annotations')
+```
+
+校准需要本地缓存的 `eclipse-temurin:21-jre` 和 `public.ecr.aws/docker/library/node:22.14.0-alpine`。每轮新建轻量服务，随机映射回环端口，只处理测试编号和模拟报文。按顺序单独运行，避免并行争用本机资源。
 
 ```powershell
 # 轻量服务、报告及客户端协议回归
 node --test scripts/p0/*.test.mjs
 # Java 发压，600、1,200、1,800 笔申请/秒，依次各 60 秒
-.\scripts\measure-p0.ps1
+.\scripts\bench\measure-p0.ps1
 # Node HTTP/1.1 分段计时，按宿主、容器、容器、宿主独立启动
-.\scripts\measure-p0.ps1 -Engine node -Paths host,bridge,bridge,host -Rates 600
+.\scripts\bench\measure-p0.ps1 -Engine node -Paths host,bridge,bridge,host -Rates 600
 # 固定 200 ms 结果等待，比较 96 和 192 个查询名额
-.\scripts\measure-p0.ps1 -Rates 600 -WaitMs 200 -Slots 96,192,192,96
+.\scripts\bench\measure-p0.ps1 -Rates 600 -WaitMs 200 -Slots 96,192,192,96
 # 复现真实业务基线，记录各自的报告路径
 .\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry single
 .\scripts\measure-deployment.ps1 -MavenOffline -Window Sustained
@@ -365,7 +399,7 @@ node --test scripts/p0/*.test.mjs
 
 查看 `.local/perf/p0-*/manifest.json`、各轮 `run.json`、`timeline.csv` 和 `summary.json`。取前后两组校时样本中各自往返最短的一次，按开始偏移对齐，单列末尾漂移和误差。Java 组不提供逐笔 TCP 事件。Node 组的 `socketUs`、`connectUs`、`finishUs`、`headersUs` 均从客户端发起计时，连接完成减去取得连接是建连耗时，容器域名路径含解析时间。复用连接的建连字段为空。跨时钟分段不能用于判定亚毫秒差异。
 
-用 `.\scripts\compare-p0-baseline.ps1 -Single $single -Sustained $sustained` 比较真实业务。两个变量分别传入对应的报告目录或路径数组。可追加 `-OutputPath` 写入项目内全新 JSON。旧报告缺失时列明缺项，指纹或配置不同时保留差异。`comparisons` 对照历史，`repeats` 对照同场景本批首轮，`singleRunFailures` 列出单轮未过项。
+用 `.\scripts\bench\compare-p0-baseline.ps1 -Single $single -Sustained $sustained` 比较真实业务。两个变量分别传入对应的报告目录或路径数组。可追加 `-OutputPath` 写入项目内全新 JSON。旧报告缺失时列明缺项，指纹或配置不同时保留差异。`comparisons` 对照历史，`repeats` 对照同场景本批首轮，`singleRunFailures` 列出单轮未过项。
 
 以下复算命令只向标准输出写入 JSON，不覆盖原始证据。轻量服务传单轮目录，真实网关传一个或多个 `queued-capacity-*` 目录。
 
@@ -413,7 +447,7 @@ node --test deploy/gateway/server.test.mjs deploy/gateway/host.test.mjs
 
 每组还要逐笔检查 `routing.missingId`、`duplicateId` 和 `misrouted` 均为 0。路由实验按独立的业务核账、门店与故障条件退出。验收脚本输出的两秒见券结论另行记录。客户端发起时刻是调用 HTTP 客户端的时间，网关时刻是收到请求头的时间，二者之间还包含客户端排队和容器端口转发。
 
-诊断网关接收拥塞时可加 `-Entry gateway -GatewayWorkers 4`。时间线中的 `gatewayThread` 标识监听线程，`socketRequest=1` 才可用 `acceptedSocketMs` 区分新连接建立前后的延迟。复用连接直接看 `sentMs` 到 `gatewayMs`。这段也包含客户端调度、HTTP 连接和容器端口转发，不能全部归给网关。
+诊断网关接收拥塞时可用 `-Window Routing -Entry gateway -GatewayWorkers 4`。另测宿主机网关时改用单进程和 `-GatewayPath native`。时间线中的 `gatewayThread` 标识监听线程，`socketRequest=1` 才可用 `acceptedSocketMs` 区分新连接建立前后的延迟。复用连接直接看 `sentMs` 到 `gatewayMs`。这段也包含客户端调度、HTTP 连接和容器端口转发，不能全部归给网关。
 
 排查新建连接拥塞时，可保持 600/s 的到达计划、200 人原预热和 96 个结果查询并发，额外做一轮 `-Window Routing -Entry gateway -RoutingClaimConnections 128`。该选项只限制测量窗口内同时发送的热门 POST，默认 0 表示不额外限制。等候连接的时间计入计划到回执、计划到见券的总延迟。比较 `plannedMs`、`sentMs`、`gatewayMs` 和到达窗口外的笔数。该诊断不能代替默认入口验收。
 
@@ -421,14 +455,19 @@ node --test deploy/gateway/server.test.mjs deploy/gateway/host.test.mjs
 
 从 `routing-timeline.csv` 分别计算计划到调度、调度到探针发起、探针发起到网关、网关到应用以及回传开销。对照新增的 `peerSentMs`、`peerReceivedMs` 是探针调用 HTTP 客户端前和收到完整响应后的时间。新连接建立之前的时间还包括客户端排队。没有网关或应用时间戳的请求单列，不能当作零耗时。可另用 `native` 将监听器放在 Windows 回环随机端口，由宿主 Node 转发给容器 API。它只供定位，需本机 Node 22 以上。
 
+</details>
+
+<details>
+<summary>P1–P3 · 固定响应、独立结果服务和受理恢复</summary>
+
 ### P1 固定响应网关对照
 
-在项目根目录使用 PowerShell 7.2 以上、JDK 21、Docker 和 Node 22.14.0。宿主机有多个 Node 版本时，把当前进程的 `$env:VF_P0_NODE` 指向 22.14.0。预先缓存两个镜像，脚本按本地镜像 ID 启动只读容器。每轮独立建后端与网关，结束释放容器和本次网络。
+在项目根目录使用 PowerShell 7.2 以上、JDK 21、Docker 和 Node 22.14.0。宿主机有多个 Node 版本时，把当前进程的 `$env:VF_P0_NODE` 指向 22.14.0。先按 [P0 的准备步骤](#p0-发压端校准与基线复现)缓存网关客户端依赖。预先缓存两个镜像，脚本按本地镜像 ID 启动只读容器。每轮独立建后端与网关，结束释放容器和本次网络。
 
 ```powershell
 docker pull public.ecr.aws/docker/library/node:22.14.0-alpine
 docker pull public.ecr.aws/docker/library/nginx:1.28.0-alpine
-.\scripts\measure-p1.ps1
+.\scripts\bench\measure-p1.ps1
 # 将路径换成本次输出的 P1 reports 目录
 node scripts/p1/compare.mjs .local/perf/p1-<编号>
 
@@ -440,7 +479,7 @@ node scripts/p1/compare.mjs .local/perf/p1-<编号>
 - 每轮预热 200 人、预开 256 条连接。门店每秒 30 次直领、20 次查券、10 次核销及 2 次供应商申请，持续 60 秒。第 20 秒起叠加 600 次申请/秒，持续 10 秒。每人收到回执后发一次结果查询，最多 96 个并发，后端延迟 25 ms 返回固定详情。这里没有数据库、鉴权或发券事务。
 - `timeline.csv` 记录单调时钟下的计划到收齐响应、客户端连接事件及服务端毫秒打点。`prepare` 截止 Node 调用上游 HTTP 客户端或 Nginx 生成代理请求头。`toBackend` 截止固定后端读到请求头，包含上游连接等待和传输，用它保守检查 10 ms。Nginx 时间按事件循环更新，0 ms 表示同一毫秒刻度。新建连接的 `finishToAccept` 跨时钟，Nginx 由连接年龄估算，结合校时误差和漂移判断。
 - `summary.json` 分列申请、查询、门店、混合窗口和新建、复用申请。按逐笔序号、连接事件、网关连接序号、后端端口、计数和响应校验有效性。`compare.mjs` 重算每轮分位数并比对文件哈希。容器 CPU 由热门窗口内采样区间的累计使用量换算为核数，含采样开销。宿主机和 Java 驱动的 CPU 值为全机占比，短峰值可能漏采。
-- 真实对照仅在 `Routing` 模式叠加 `deploy/compose.claim-nginx-bench.yaml`。显式热门申请走 `/hot/api/campaigns/{id}/claim`，普通 API 兼容旧申请和无前缀领取号查询。静态模式下应用生成回执地址，热门 API 拒绝误投的直领和 Broker 活动。网关只对读取失败启用限流回查，POST 禁止自动重放。省略 `-GatewayEngine nginx` 即复用原 Node 网关。日常启动配置不变。
+- 真实对照仅在 `Routing` 模式叠加 `deploy/bench/compose.claim-nginx-bench.yaml`。显式热门申请走 `/hot/api/campaigns/{id}/claim`，普通 API 兼容旧申请和无前缀领取号查询。静态模式下应用生成回执地址，热门 API 拒绝误投的直领和 Broker 活动。网关只对读取失败启用限流回查，POST 禁止自动重放。省略 `-GatewayEngine nginx` 即复用原 Node 网关。日常启动配置不变。
 
 ### P2 独立结果与回执找回
 
@@ -448,8 +487,8 @@ node scripts/p1/compare.mjs .local/perf/p1-<编号>
 
 ```powershell
 .\scripts\measure-deployment.ps1 -MavenOffline -Window Routing -Entry gateway -GatewayEngine nginx -SeparateResultApi -WorkerTier1 -GatewayPath host -GatewayClient node -ConnectionPlan both
-# 传入上一步输出的两个 queued-capacity 目录，导出不含会话、票据和券码的汇总
-node scripts/p0/routing-report.mjs <全复用目录> <每秒新建30条目录>
+# 用上一步输出的两个 queued-capacity 目录替换引号内的占位符，导出脱敏汇总
+node scripts/p0/routing-report.mjs '<全复用目录>' '<每秒新建30条目录>'
 ```
 
 - 部署使用同一应用镜像。申请 API 使用 4 条主库连接，结果 API 使用 2 条。门店 7 条通用、2 条核销，夹具保留 1 条，Worker 共 24 条，合计 40 条。新进程与申请进程分别配置 2 和 4 个处理器提示，均无 CPU 配额保证。检查 `environment.flowPeers` 的结果订阅状态和实际连接池，以及部署镜像、网关和覆盖文件哈希。
@@ -463,7 +502,7 @@ node scripts/p0/routing-report.mjs <全复用目录> <每秒新建30条目录>
 
 上面的 `-WorkerTier1` 只将三台 Worker 的 `-XX:TieredStopAtLevel` 设为 1。保留申请、结果与门店三个 JVM 的四级分层编译。省略此开关恢复 Worker 原编译设置。核对 `compilationScope.peers` 六个进程的实测值和制品摘要，按 `resourceWindow.samples` 的同进程累计差值比较 CPU、编译与 GC 时间。不同编译线程的时间可能重叠，不能把累计编译时间直接当作 CPU 使用量。该参数仅供短窗口对照，持续吞吐需另行验证。
 
-仅[独立结果服务覆盖文件](../deploy/compose.claim-result-bench.yaml)将虚拟线程调度并行度设为 8。要复测上一个对照组，保留 `-WorkerTier1`，仅移除结果服务的 `-Djdk.virtualThreadScheduler.parallelism=8`，由 JVM 按处理器提示数 2 调度。用 `claim.queryByPlannedSecond` 对照每秒的全量首次查询与已提交样本。CSV 只有毫秒精度，验收取 `resultReads`。
+仅[独立结果服务覆盖文件](../deploy/bench/compose.claim-result-bench.yaml)将虚拟线程调度并行度设为 8。要复测上一个对照组，保留 `-WorkerTier1`，仅移除结果服务的 `-Djdk.virtualThreadScheduler.parallelism=8`，由 JVM 按处理器提示数 2 调度。用 `claim.queryByPlannedSecond` 对照每秒的全量首次查询与已提交样本。CSV 只有毫秒精度，验收取 `resultReads`。
 
 ### P3 受理一致性与故障恢复
 
@@ -479,6 +518,11 @@ node scripts/p0/routing-report.mjs <全复用目录> <每秒新建30条目录>
 - **丢失终态缓存**。在第二次停机期间逐个删除两名测试用户本次活动的 Redis 终态键，分别通过等待和按号查询恢复。核对主库的领取号、用户、订单、券、适用门店、有效期、核销码和缓存重建，另一个用户持原票据应收到 404。演练保留登录会话。
 
 检查每轮 `result.json` 中的 `acceptanceExercise`。对照 `pending`、`rolledBack`、`afterRestart`、`committed` 四次核账，检查 `initialHttp`、`replay202`、`blockedTransactions`、`cacheRefills` 与 `refillMs`。脚本保留 P2 门槛，同时要求计划发起至完整 202 的 P95 ≤ 150 ms。省略 `-VerifyAcceptance` 即返回原 P2 对照。
+
+</details>
+
+<details>
+<summary>P4 · 多活动过载与单活动售罄的命令、配置和判定</summary>
 
 ### 多活动与售罄压测
 
@@ -530,13 +574,18 @@ node scripts/p0/capacity-ingress.mjs .local/perf/<run>/adaptive-3x250/result.jso
 
 - `seconds[].acceptedByPlan` 按计划秒归属最终拿到 202 的申请，`receipts` 按驱动收齐 202 的实际秒计。`throughput.peakAccepted` 是峰段计划中最终受理的数量，其中峰段内已收齐回执的计入 `peakReceipts`，跨到恢复段的计入 `latePeakReceipts`。用 `peakReceiptsPerSecond` 比较有效受理吞吐，分母固定 16 秒。先检查零漏发、门店、本人查券、重试和对账门槛，再比较两档各自的吞吐。
 
+</details>
+
 <a id="p4-results"></a>
+
+<details>
+<summary>2026-12-17 · 多活动两档过载与十万人售罄结果</summary>
 
 ### 2026-12-17 多活动与售罄实测
 
 #### 两档多活动过载
 
-固定主库总预算 40 条，分配见[运行手册](../docs/operations.md#如何识别当前运行配置)。12 秒门店预热后，两场热门活动各 600 人/秒、小活动 40 人/秒，共 16 秒。随后 8 秒分别降到 120、120、40 人/秒。每档计划 `1,240 × 16 + 280 × 8 = 22,080` 笔首次申请，此外有 36 秒门店负载。
+使用 Nginx 静态分流、独立结果 API、SQL `enforce + balanced` 和 `-DirectBurstWaitMs 150`。40 条主库连接分给门店通用 7、核销 2、驱动核账 1、热门 4、结果 2、三个 Worker 各 8。与[默认部署](../docs/operations.md#如何识别当前运行配置)分开计量。12 秒门店预热后，两场热门活动各 600 人/秒、小活动 40 人/秒，共 16 秒。随后 8 秒分别降到 120、120、40 人/秒。每档计划 `1,240 × 16 + 280 × 8 = 22,080` 笔首次申请，此外有 36 秒门店负载。
 
 | 版本与连接计划 | 峰段计划中最终受理 | 峰段收齐 202 | 跨窗回执 | 全程受理 | 全程 429 | 核销 P95 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -562,7 +611,16 @@ node scripts/p0/capacity-ingress.mjs .local/perf/<run>/adaptive-3x250/result.jso
 
 每轮前三种首次响应之和为 100,000。受理数减去受理后判售罄数，均为 1,000 张券，持券人各不相同。主库封存后新增受理为零。单活动售罄触发过全局额度拒绝，多活动最终两档的全局令牌耗尽拒绝为零，后者仍需单独构造争用场景。
 
+</details>
+
+### 双入口与 SQL 待办
+
+<details>
+<summary>2026-12-15 · 双入口双窗口、回退检查与 Worker 消费余量</summary>
+
 ### 默认部署的双窗口验收与回退检查
+
+**2026-12-15 · 双入口直连。** 首组通过 0/6，同版本复测通过 2/6。复测中 126,000 人次全部在两秒内取到券，门店成功 29,754/29,760 笔，持续段提交量和积压仍未同时达标。该实验由压测端分流，统一网关的成绩见[最新六轮](#多实例唤醒与批次复测)。
 
 在项目根目录用 PowerShell 7 执行。先启动 Docker Desktop，准备项目的 Maven 依赖和 Docker 基础镜像。依赖已缓存时可用 `-MavenOffline`。
 
@@ -593,6 +651,11 @@ node scripts/p0/capacity-ingress.mjs .local/perf/<run>/adaptive-3x250/result.jso
 - `supply` 基于主库可见的累计供给量减去 PENDING 数量。取计时窗口内完整读操作的首尾差值作下界。每次采样核对上次已经提交且仍保持原到期时间的旧待办。旧待办下界为零时标记 `SUPPLY_UNPROVEN`，不能据此认定消费能力不足。
 - `window` 从同一 Docker 虚拟机的主库 UTC 时间确定起点，按 Worker 事务提交前后微秒时间计数。只有整个提交区间都在窗口内的券计入下界，逐秒按提交后时间分桶。主库单调计时和容器 UTC 使用两个独立口径，不要求计数精确相等。
 - 门槛要求持续有待办、真实补货至少两批、主库与 Worker 下界均至少 28,800 张，并核对用户、订单、券、通知、库存流水、领取决定和名额。目标是 40 秒平均 720 张/秒。逐秒分布、队龄、全库锁等待和 Worker 借连接耗时供定位。该实验不代表完整领券的承载能力。
+
+</details>
+
+<details>
+<summary>每秒 600 人 · SQL 联合候选、持久化、发券写入和预热</summary>
 
 ### 600/s SQL 联合候选
 
@@ -656,7 +719,7 @@ $candidate = @{
     DirectWaitMs = 5
 }
 $window = @{ Rounds = 1; BurstSeconds = 60; MixedSeconds = 100 }
-.\scripts\test-queue-capacity-milestone.ps1
+.\scripts\checks\test-queue-capacity-milestone.ps1
 .\scripts\measure-queue-capacity.ps1 @mixed @baseline @window
 .\scripts\measure-queue-capacity.ps1 @mixed @candidate @window
 .\scripts\measure-queue-capacity.ps1 @mixed @candidate @window
@@ -684,7 +747,7 @@ $storageCase = @{ MysqlGroupCommit=$true; MysqlWriteHeadroom=$true; LockSamples=
 将脚本打印的报告路径传入 `$report` 后可查看本轮诊断。保留原始服务端日志和时间线。
 
 ```powershell
-$io = .\scripts\read-queue-storage.ps1 -Report $report
+$io = .\scripts\bench\read-load.ps1 -View Storage -Report $report
 $io | Select-Object planned,accepted,issued,timely,cohorts,middle,passed
 $io.seconds | Where-Object { $_.planned429 -or $_.workerLogCommits -lt 300 }
 $io.syncObservations | Sort-Object statementMs -Descending | Select-Object -First 10
@@ -711,7 +774,7 @@ $writeCase = @{ MysqlGroupCommit=$true; MysqlWriteHeadroom=$true }
 `-IssueStages` 只在成功发券事务提交后记录一行微秒耗时。将对应报告路径赋给 `$report`，核对样本覆盖，再对照开场与全程。
 
 ```powershell
-$s = .\scripts\read-issue-stages.ps1 -Report $report
+$s = .\scripts\bench\read-load.ps1 -View Stages -Report $report
 $s | Select-Object clockValid,issueValues,issueStages,workerRowsMatch,storeRowsMatch
 $s.worker.opening.stagesUs
 $s.store.opening.stagesUs
@@ -721,6 +784,17 @@ $s.permits.longest
 ```
 
 按事务开始时间与校准偏差中点分秒，热门只取正式活动，门店取完整混合窗口，开场均取热门前 10 秒。每批是一个样本，分位数不能相加。`orders` 包含批量回查订单号，`vouchers` 包含批量回查券号，`slotReturn` 为完成待办及释放席位的语句时间。实际席位在提交后可见。`commit` 包含事务同步回调，`total` 从事务建立后计至提交回调，未计借连接。门店许可另按请求开始归组。验收仍使用逐人到达分段和提交时间上下界。
+
+要复核持续窗口第 10 至 50 秒的提交量，把 `$report` 指向核账通过、具备有效时间边界和主库快照的单轮 60 秒混合报告。保留对应的 `result.json-mixed-1.jsonl` 和 `queued-worker-*.log`。启用 `-BatchTrace` 时还需同目录的 `queued-hot-api.log` 和报告中的库存来源记录。
+
+```powershell
+$b = .\scripts\bench\read-load.ps1 -View Batches -Report $report
+$b | Select-Object scriptCommitted,scriptPassed,jointCommittedMin,jointCommittedMax
+$b.start.possibleBatches
+$b.end.possibleBatches
+```
+
+`jointCommittedMin` 和 `jointCommittedMax` 是逐笔提交证据与主库快照共同限定的区间，仅供诊断。正式验收仍使用原报告中的保守提交量和判定。
 
 #### 开场预热对照
 
@@ -745,6 +819,11 @@ $s.permits.longest
 
 开启 `-SeparateStoreApi` 后，从 `-ApiConnections` 中划出一个连接供测试数据准备和对账使用，剩余连接供门店 API 使用。配合 `-WriteIsolation` 时，余量中含 2 个核销专用连接，因此 `-ApiConnections` 的最小值为 4，普通配置的最小值为 2。`-ConnectionAttribution` 的连接采样限于门店 API 在测试 JVM 内运行的拓扑。
 
+</details>
+
+<details>
+<summary>门店停顿、主库提交与开场连接</summary>
+
 ### 门店直领停顿和主库提交边界
 
 在项目根目录用 PowerShell 7 执行。每条命令使用独立 Docker 部署，主库连接预算仍为 40。前两条保持原混合流量。最后一条主动制造锁等待，只用于验证拒绝原因和诊断记录。
@@ -764,6 +843,8 @@ $s.permits.longest
 持续混合压测启用 SQL 待办和入口诊断后，`mixedCommitSnapshots` 在原中段起止点两侧读主库。只取整次读取都位于边界同一侧的结果。按回执到达时间与尚未完成的用户集合求积压范围，记录主库微秒时钟和客户端读取区间。只有所有计划热门用户都核账成功后才判断完成量。上下界重叠时可能无法判定。正式检查仍使用原有 `sustainedInterval`。门店拒绝单独影响整轮结果，热门排空时间按热门链路计算。
 
 ### 开场定位与门店拒绝
+
+用 [分段诊断](../src/test/java/com/example/voucherflow/QueuedLoadDiagnostics.java) 对照 `hotDelivery` 与 `hotArrivalCohorts` 的整轮及每 10 秒数据。跨主机提交和排空先检查 `commitClock` 与 `databaseClock`。受理慢时，Broker 关注预约、发送确认与 Redis 登记，SQL 关注 `inboxAdmissionMetrics`、MySQL 待办、名额和批大小。改变 `VF_CLAIM_CONSUMER_THREADS` 时固定负载、消费目标速率和连接池配置，比较门店与热门请求 P95 和停压后排空时间。
 
 固定 `-Scenarios mixed -Rounds 1 -SeparateStoreApi -WriteIsolation -IngressDiagnostics` 及其他负载参数。先只切换 `-HotApiVirtualThreads`。若门店拒绝来自直领并发许可，再固定热门 API 线程模式，分别跑 `-DirectWaitMs 0`、`5` 和 `10`。每次独立启动并核对制品哈希。应用配置 `VF_DIRECT_WAIT_MS` 允许 0–10 ms，默认 0 立即拒绝。启用写隔离后，普通和供应商领取在进入事务前最多等待这一时长获取许可，超时仍返回 429。用户及活动限流规则保持不变。
 
@@ -803,6 +884,11 @@ $s.permits.longest
 Worker 观测复用提交日志，`VF_COMMIT_US` 记录同一事务在 Spring 提交前后的两个时刻。决策列仍为毫秒精度。读取不到或时序异常的事务退回原始边界，核对 `windowRows`、`invalidWindows` 与 `issuedRows`。缺校时或提交证据时不输出跨时钟估计。
 
 预热 POST 失败时，`Warmup POST failures` 汇总 HTTP 业务码或传输异常分类，仍会中止该轮。混合窗口按实际发起秒在 `clientTransport.bySecond` 的 `errors` 中汇总异常链，逐笔业务结果保留原判定。服务端路由已写出状态码时，客户端仍可能未读完正文。不要用路由记录数推算成功回执数。
+
+</details>
+
+<details>
+<summary>SQL 受理合批、回执延迟与回执缺失</summary>
 
 ### SQL 受理合批诊断
 
@@ -860,6 +946,11 @@ Worker 观测复用提交日志，`VF_COMMIT_US` 记录同一事务在 Spring �
 - 入口日志的 `VF_RECEIPT_FAILURE` 保留首次失败阶段。会话保存分为 `SESSION_BEFORE_FLUSH`、`SESSION_AFTER_FLUSH`，输出流分为 `WRITE`、`FLUSH`。其余为请求链异常退出 `CHAIN`、状态异常 `STATUS` 或未观察到写入 `NO_WRITE`。出现该标记时不输出 `VF_RECEIPT_NS`。
 - `UNOBSERVED` 表示客户端缺少有效回执，但未定位到服务端失败阶段。入口 202、完成一次写入或成功刷新都不能证明客户端收到完整正文。热门申请出现传输异常时，逐笔结果保留异常类型链及分类，如 `INCOMPLETE_RESPONSE`，省略异常消息。
 - `inboxReceiptRecovery` 在混合窗口、性能指标和逐笔记录固定后运行。对已发出申请、没有有效回执且终账有本人可用券的用户，按计划顺序使用原会话执行一次[按活动取券](../docs/api.md)，校验领取号、订单、券、门店和核销码。最多串行查 256 人，12 秒后停止发起新查询，单次请求仍按原超时处理。报告列出符合条件、已查、核对成功、未查人数及失败分类。符合条件人数为零代表本轮没有可恢复样本。查询不补提申请，也不回填首次回执、两秒达标人数或一致性结果。
+
+</details>
+
+<details>
+<summary>Redis 会话、容器时钟、编译负载与请求线程恢复</summary>
 
 ### 热门入口的 Redis 会话连接对照
 
@@ -958,6 +1049,11 @@ Spring Session 首次提交时清空对请求会话的缓存，过滤器退出�
 
 按相同资源预算摸底更高负载时，独立运行 `mixed`、`-Rounds 1 -BurstSeconds 60 -MixedSeconds 100`，只改变 `-BurstRate`。同时记录实际发送分布、入口拒绝原因、轮询峰值、开场和后 50 秒回执、中段确认提交和未完成量。每秒 1,000 人申请意味着 60,000 份独立申请，中间 40 秒须确认提交至少 40,000 张。单次摸底不能作为稳定吞吐结论。
 
+</details>
+
+<details>
+<summary>队满回查、连接分配与受理提交</summary>
+
 ### 队满回查和连接分配
 
 使用独立热门 API 和 `-SqlInbox -UnitPool -IngressDiagnostics`。保持其他参数相同，分别不带和带 `-InboxBatchLookup` 独立启动，核对 `environment.inboxBatchLookup` 与应用包校验值。`start.cmd` 默认开启 `VF_CLAIM_INBOX_BATCH_LOOKUP`，独立应用未配置时关闭。开启后每个受理实例用一个线程处理主库回查，最多排队 256 项，每次取出不超过 64 项，按活动分组并去重用户。只合并已有积压，不额外等待凑批。原有四个写线程、写队列、持久名额和数据库总连接预算不变。
@@ -989,6 +1085,13 @@ Spring Session 首次提交时清空对请求会话的缓存，过滤器退出�
 
 比较前检查 `inboxFinishBreakdownComplete`。只有日志批次、行数和计量器一致，至少一批成功，且每个成功批次的三项均已采到、非负、合计不超过该批收尾时间时才为真。分位数各自独立计算，不可相加或相减。对照组均开启同一诊断，避免将探针开销解释为业务参数的影响。
 
+</details>
+
+<details>
+<summary>两秒取券、合并结果与持久受理回执分段</summary>
+
+本节保留 2026-12-09 的本地运行编号。逐笔数据未随仓库发布，原机报告路径为 `.local/perf/queued-capacity-<运行编号>/adaptive-3x250/result.json`。
+
 ### 本人取券两秒口径的 Broker 对照
 
 同一构建分别运行一轮旧轮询和一轮 `-WaitForResult`。两轮均从门店混合负载第 20 秒开始，以 600/s 发起 10 秒热门首领，使用同网热门 API 和 Worker、40 个 MySQL 连接、24 笔发券批次，并在另一个活动以 600/s 预热 200 笔。提交时钟经过 Redis `TIME` 校准。发压客户端与门店 API 共用测试 JVM。
@@ -998,11 +1101,11 @@ Spring Session 首次提交时清空对请求会话的缓存，过滤器退出�
 | 整秒轮询后取详情 | 6,000/6,000 | 207/6,000（3.45%） | 1,417 ms | 1,826 ms | 4,706 ms | 127 ms |
 | 有界等待后取详情 | 6,000/6,000 | 121/6,000（2.02%） | 2,108 ms | 2,567 ms | 6,813 ms | 98 ms |
 
-时延从计划发起计，两秒人数要求实际与计划两个起点同时满足。两轮热门均无 429，普通首领分别有 5 笔和 2 笔 429。状态 GET 分别为 6,018 次和 6,328 次，响应 P95 分别为 1,297 ms 和 3,515 ms。从本人首次查到 `FULFILLED` 到收完券详情的逐笔耗时 P95 分别为 1,286 ms 和 1,966 ms。两种方式均未达到 200 ms 受理和两秒见券门槛。两轮的领券 POST、结果 GET 与详情 GET 共用热门 API 进程，后续需隔离结果读取资源，再验证合并返回详情的收益。[整秒轮询报告](../.local/perf/queued-capacity-20261209T153245242Z/adaptive-3x250/result.json) · [有界等待报告](../.local/perf/queued-capacity-20261209T153709370Z/adaptive-3x250/result.json)
+时延从计划发起计，两秒人数要求实际与计划两个起点同时满足。两轮热门均无 429，普通首领分别有 5 笔和 2 笔 429。状态 GET 分别为 6,018 次和 6,328 次，响应 P95 分别为 1,297 ms 和 3,515 ms。从本人首次查到 `FULFILLED` 到收完券详情的逐笔耗时 P95 分别为 1,286 ms 和 1,966 ms。两种方式均未达到 200 ms 受理和两秒见券门槛。两轮的领券 POST、结果 GET 与详情 GET 共用热门 API 进程，后续需隔离结果读取资源，再验证合并返回详情的收益。整秒轮询报告 `20261209T153245242Z` · 有界等待报告 `20261209T153709370Z`
 
 单独启动门店 API JVM 后，用同一构建和 40 个连接复测旧轮询持续档。40 个连接分为发压和对账 1 个、门店常规 7 个、核销 2 个、热门 API 6 个、Worker 24 个。36,000 笔全部发出，35,998 笔受理并由本人取到正确的券，2 笔热门请求返回 429。全轮 26,776 人在两秒内取券（74.38%），按计划到达分组的六段人数依次为 51、2,725、6,000、6,000、6,000、6,000。按计划发起计算，202、提交、本人取券和全程核销 P95 分别为 1,393、1,712、4,769 和 90 ms。
 
-持续窗口第 10 至 50 秒实际提交 25,071 张，超过 24,000 张要求。段初已受理未提交 228 笔，段末 25 笔。整个热门窗口完成 579 次真实补货。全轮核销 1,000 笔全部成功，普通首领有 3 笔 429，供应商首领有 1 笔 429。开场前两个 10 秒段的见券量、热门回执时延与零拒绝要求仍未达标。[独立门店 JVM 持续轮报告](../.local/perf/queued-capacity-20261209T154543784Z/adaptive-3x250/result.json)
+持续窗口第 10 至 50 秒实际提交 25,071 张，超过 24,000 张要求。段初已受理未提交 228 笔，段末 25 笔。整个热门窗口完成 579 次真实补货。全轮核销 1,000 笔全部成功，普通首领有 3 笔 429，供应商首领有 1 笔 429。开场前两个 10 秒段的见券量、热门回执时延与零拒绝要求仍未达标。独立门店 JVM 持续轮报告 `20261209T154543784Z`
 
 ### 合并领取结果与券详情的 600/s 突发诊断
 
@@ -1015,15 +1118,15 @@ Spring Session 首次提交时清空对请求会话的缓存，过滤器退出�
 | 共用热门 API、合并轮询、券详情批读上限 16 | 热门 API 共用 6 | 6,000 | 4,695 / 6,000 | 2,177 ms | 826 ms | 0 |
 | 上述批读配置加完整取券预热 | 热门 API 共用 6 | 6,000 | 5,985 / 6,000 | 1,549 ms | 382 ms | 0 |
 
-第一轮结果请求发生 4,357 次 503，领取状态仅回源 335 次，仍需为每张券读取本人详情。第二轮的 200 笔预热全部核对成功，正式窗口结果请求没有 503，收到 5,597 次待处理响应，入口反馈份额拒绝 1,472 笔。在这组资源配置下，合并响应节省了一次客户端往返，开场排队仍主导尾延迟。[两连接合并轮询](../.local/perf/queued-capacity-20261209T161014646Z/adaptive-3x250/result.json) · [四连接合并等待](../.local/perf/queued-capacity-20261209T161455356Z/adaptive-3x250/result.json)
+第一轮结果请求发生 4,357 次 503，领取状态仅回源 335 次，仍需为每张券读取本人详情。第二轮的 200 笔预热全部核对成功，正式窗口结果请求没有 503，收到 5,597 次待处理响应，入口反馈份额拒绝 1,472 笔。在这组资源配置下，合并响应节省了一次客户端往返，开场排队仍主导尾延迟。两连接合并轮询 `20261209T161014646Z` · 四连接合并等待 `20261209T161455356Z`
 
-第三轮复用了原整秒轮询基线的入口、Worker 和连接配置，增加 `-IncludeVoucher -ResultVoucherBatchSize 16`。1,349 次 SQL 读回 6,000 张券详情，平均每次 4.45 张。全量券归属核对通过，门店普通首领、查券、核销和供应商首领全部成功，核销 P95 为 76 ms。与旧轮询基线相比，取券 P95 降低 53.7%，两秒取券率从 3.45% 升到 78.25%。受理 P95 仍超过 200 ms，两秒取券率仍低于 95%。[合并轮询与批量读取](../.local/perf/queued-capacity-20261209T162251843Z/adaptive-3x250/result.json)
+第三轮复用了原整秒轮询基线的入口、Worker 和连接配置，增加 `-IncludeVoucher -ResultVoucherBatchSize 16`。1,349 次 SQL 读回 6,000 张券详情，平均每次 4.45 张。全量券归属核对通过，门店普通首领、查券、核销和供应商首领全部成功，核销 P95 为 76 ms。与旧轮询基线相比，取券 P95 降低 53.7%，两秒取券率从 3.45% 升到 78.25%。受理 P95 仍超过 200 ms，两秒取券率仍低于 95%。合并轮询与批量读取 `20261209T162251843Z`
 
-第四轮用同一构建、同一资源与到达率加入 `-WarmupResults`，复用原有 200 位预热用户，发券提交后按本轮协议查结果并核对券详情。6,000 张券全部正确，1,366 次 SQL 读完详情。结果 GET P95 从 699 ms 降至 211 ms，核销 P95 为 66 ms。该轮两秒取券率达到 99.75%，热门 202 P95 为 382 ms，仍超过 200 ms。[增加完整取券预热](../.local/perf/queued-capacity-20261209T162746095Z/adaptive-3x250/result.json)
+第四轮用同一构建、同一资源与到达率加入 `-WarmupResults`，复用原有 200 位预热用户，发券提交后按本轮协议查结果并核对券详情。6,000 张券全部正确，1,366 次 SQL 读完详情。结果 GET P95 从 699 ms 降至 211 ms，核销 P95 为 66 ms。该轮两秒取券率达到 99.75%，热门 202 P95 为 382 ms，仍超过 200 ms。增加完整取券预热 `20261209T162746095Z`
 
 同一构建随后以 `-SeparateStoreApi -IncludeVoucher -ResultVoucherBatchSize 16 -WarmupResults` 复测 600/s × 60 秒，连接预算仍为 40。36,000 笔全部受理，均由本人取到正确的券。35,999 人在两秒内取券，前 10 秒段为 5,999 人，后五段各 6,000 人。计划发起至 202、提交、取券和全程核销 P95 分别为 295、648、1,484 和 62 ms。热门与各项门店业务全部成功。7,847 次详情 SQL 查询读回 36,000 张券，独立详情请求数为零。
 
-该轮中间 40 秒提交 24,087 张，已受理未提交从 50 笔降至 26 笔，全窗真实补货 604 次。停发后 131 ms 完成最后一笔提交。全轮受理 P95 为 295 ms，开场 10 秒段为 476 ms，受理目标仍为 200 ms。这是一轮持续诊断，正式重复验收仍待验证。[优化后的独立门店 JVM 持续轮](../.local/perf/queued-capacity-20261209T163142895Z/adaptive-3x250/result.json)
+该轮中间 40 秒提交 24,087 张，已受理未提交从 50 笔降至 26 笔，全窗真实补货 604 次。停发后 131 ms 完成最后一笔提交。全轮受理 P95 为 295 ms，开场 10 秒段为 476 ms，受理目标仍为 200 ms。这是一轮持续诊断，正式重复验收仍待验证。优化后的独立门店 JVM 持续轮 `20261209T163142895Z`
 
 ### 持久受理回执的 600/s 分段对照
 
@@ -1035,13 +1138,20 @@ Broker 同步确认与 SQL 首轮使用同一应用制品。随后用入口直�
 | MySQL 持久待办首轮 | 5,649 / 6,000 | 107 ms | 5,649 / 6,000 | 45 |
 | MySQL 持久待办改为直接取批 | 5,995 / 6,000 | 106 ms | 5,995 / 6,000 | 67 |
 
-Broker 确认段 P95 为 171 ms，最慢 5% 回执中该段的 P95 为 218 ms。Broker 确认后到 Servlet 完成的 P95 为 102 ms。SQL 路径由名额与待办记录在同一事务持久提交后发 202，包含排队、合批与 SQL 提交的受理段 P95 为 74 ms。首轮 351 笔 429 都发生在进入持久待办处理之后，所见待办峰值低于 512 个名额。随后取消写线程前的第二个小队列，让空闲的写线程直接在有界入口队列取批，等待请求较多时尽量合并已有申请。[Broker 分段报告](../.local/perf/queued-capacity-20261209T171849708Z/adaptive-3x250/result.json) · [SQL 持久待办首轮](../.local/perf/queued-capacity-20261209T171452759Z/adaptive-3x250/result.json)
+Broker 确认段 P95 为 171 ms，最慢 5% 回执中该段的 P95 为 218 ms。Broker 确认后到 Servlet 完成的 P95 为 102 ms。SQL 路径由名额与待办记录在同一事务持久提交后发 202，包含排队、合批与 SQL 提交的受理段 P95 为 74 ms。首轮 351 笔 429 都发生在进入持久待办处理之后，所见待办峰值低于 512 个名额。随后取消写线程前的第二个小队列，让空闲的写线程直接在有界入口队列取批，等待请求较多时尽量合并已有申请。Broker 分段报告 `20261209T171849708Z` · SQL 持久待办首轮 `20261209T171452759Z`
 
-直接取批后，6,000 笔申请平均每批 5.37 笔，热门 429 归零。MySQL 死锁终止一个批次事务，5 笔收到 `503 RESULT_UNKNOWN`，数据库中没有对应待办或名额残留。入口随后为数据库明确回滚的死锁批次增加一次同编号重试，其他提交不明的结果继续以主库中的领取编号判定。[直接取批与死锁诊断](../.local/perf/queued-capacity-20261209T172341094Z/adaptive-3x250/result.json)
+直接取批后，6,000 笔申请平均每批 5.37 笔，热门 429 归零。MySQL 死锁终止一个批次事务，5 笔收到 `503 RESULT_UNKNOWN`，数据库中没有对应待办或名额残留。入口随后为数据库明确回滚的死锁批次增加一次同编号重试，其他提交不明的结果继续以主库中的领取编号判定。直接取批与死锁诊断 `20261209T172341094Z`
 
 SQL 持久待办的 60 秒持续诊断以 600 笔/秒叠加在本地门店混合负载上，沿用优化后的 Broker 持续轮所用的 40 个数据库连接、独立门店 JVM、200 笔完整取券预热、合并轮询和券详情批查。两个候选构建的计划发起至收到完整 202 的 P95 分别为 **295 ms（Broker）和 63 ms（SQL）**。SQL 轮首个 10 秒段的受理 P95 为 146 ms，整轮发券提交和本人取券 P95 分别为 113 和 1,102 ms。36,000 笔全量受理，每位用户均从计划发起和实际发送两个起点计、在两秒内收到本人有效券详情和核销码。门店各项业务全量成功，1,000 笔扫码核销的 P95 为 65 ms。
 
-36,000 笔申请由 8,626 个受理批提交，持续轮结束后待办、占用名额和缺失领取决定均为零。已提交待办峰值为 77。校准后的中段 40 秒提交 23,997 张，距 24,000 张门槛差 3 张，段初和段末已受理未提交量分别为 0 和 10。该持续轮的受理、两秒见券和核销数据达到各自门槛。由于中段吞吐与积压条件尚未通过，报告的联合判定 `twoSecondTargetMet` 与 `targetMet` 均为 `false`。[SQL 持久待办持续轮](../.local/perf/queued-capacity-20261209T173110068Z/adaptive-3x250/result.json)
+36,000 笔申请由 8,626 个受理批提交，持续轮结束后待办、占用名额和缺失领取决定均为零。已提交待办峰值为 77。校准后的中段 40 秒提交 23,997 张，距 24,000 张门槛差 3 张，段初和段末已受理未提交量分别为 0 和 10。该持续轮的受理、两秒见券和核销数据达到各自门槛。由于中段吞吐与积压条件尚未通过，报告的联合判定 `twoSecondTargetMet` 与 `targetMet` 均为 `false`。SQL 持久待办持续轮 `20261209T173110068Z`
+
+</details>
+
+<details>
+<summary>库存单元引擎与按活动合批</summary>
+
+本节保留 2026-12-09 的本地运行编号。逐笔数据未随仓库发布，原机报告路径为 `.local/perf/queued-capacity-<运行编号>/adaptive-3x250/result.json`。
 
 ### 库存单元引擎 200/s 对照
 
@@ -1089,9 +1199,9 @@ $case = @{
 | 200/s × 10 秒 | 2,000 | 1,979 | 2,000 | 2,000 | 415 ms | 95 ms |
 | 600/s × 10 秒 | 6,000 | 2,501 | 2,538 | 1,097 | 5,150 ms | 534 ms |
 
-600 档所有已受理用户均拿到正确归属的券。3,462 笔热门请求触发反馈份额限流。热门受理 P95 为 1,595 ms，普通首领和供应商首领分别有 74 次和 7 次限流。热门窗口内 Windows 宿主机 CPU 采样为 98.98%–100%，MySQL redo 等待计数保持为零。正式 600/s 门槛未通过。逐请求原始记录与窗口分组见本机报告。[200/s 报告](../.local/perf/queued-capacity-20261209T131319828Z/adaptive-3x250/result.json) · [600/s 报告](../.local/perf/queued-capacity-20261209T134517433Z/adaptive-3x250/result.json)
+600 档所有已受理用户均拿到正确归属的券。3,462 笔热门请求触发反馈份额限流。热门受理 P95 为 1,595 ms，普通首领和供应商首领分别有 74 次和 7 次限流。热门窗口内 Windows 宿主机 CPU 采样为 98.98%–100%，MySQL redo 等待计数保持为零。正式 600/s 门槛未通过。200/s 报告 `20261209T131319828Z` · 600/s 报告 `20261209T134517433Z`
 
-`-DockerPeers` 将热门 API、Worker、MySQL、Redis 和 RocketMQ 放在同一临时 Docker 网络，保留 Windows 侧的发压机和门店 API。它需要 `-HotApiConnections` 并使用本机 `eclipse-temurin:21-jre` 镜像。与 `-RequireMilestone` 联用时，必须在发压前、热门窗口内及发压后通过同网 Redis `TIME` 采样建立提交时钟的误差区间。两秒和排空判定采用最晚可能提交时刻。历史的 600/s × 10 秒轮使用了未校准的时钟，6,000 笔均发出，3,499 人取得并查到归属正确的券，2,501 笔触发反馈份额。全程核销 P95 为 144 ms，普通首领有 17 笔 429。按两端记录的时钟直接计算，2,551 人在 3 秒内获券，提交 P95 为 3,992 ms。[容器网络诊断](../.local/perf/queued-capacity-20261209T140254021Z/adaptive-3x250/result.json)
+`-DockerPeers` 将热门 API、Worker、MySQL、Redis 和 RocketMQ 放在同一临时 Docker 网络，保留 Windows 侧的发压机和门店 API。它需要 `-HotApiConnections` 并使用本机 `eclipse-temurin:21-jre` 镜像。与 `-RequireMilestone` 联用时，必须在发压前、热门窗口内及发压后通过同网 Redis `TIME` 采样建立提交时钟的误差区间。两秒和排空判定采用最晚可能提交时刻。历史的 600/s × 10 秒轮使用了未校准的时钟，6,000 笔均发出，3,499 人取得并查到归属正确的券，2,501 笔触发反馈份额。全程核销 P95 为 144 ms，普通首领有 17 笔 429。按两端记录的时钟直接计算，2,551 人在 3 秒内获券，提交 P95 为 3,992 ms。容器网络诊断 `20261209T140254021Z`
 
 在同一容器网络将事务批大小从 16 改为 24，与拉取上限一致。以下两轮使用同一 jar，镜像、连接额度、持久化、预热数量与速率相同。3 秒列按未经校准的两端时钟直接计算，两轮都完成逐用户归属和库存核对。
 
@@ -1100,11 +1210,56 @@ $case = @{
 | 10 秒 | 6,000 | 6,000 | 3,609 | 0 | 1,792 ms | 165 ms |
 | 60 秒 | 36,000 | 32,687 | 31,317 | 3,313 | 1,858 ms | 164 ms |
 
-持续轮的前两个 10 秒到达分段分别有 2,211 和 5,106 人准时出券，随后四段均为 6,000 人。中间 40 秒提交 23,503 张，已受理未提交数从 104 降到 19，窗口内共完成 531 次库存单元补货。所有热门 429 集中在前 20 秒，普通首领和供应商首领分别有 34 笔和 2 笔 429。600/s 联合门槛仍未达到。[10 秒逐用户报告](../.local/perf/queued-capacity-20261209T140720928Z/adaptive-3x250/result.json) · [60 秒逐用户报告](../.local/perf/queued-capacity-20261209T141129821Z/adaptive-3x250/result.json)
+持续轮的前两个 10 秒到达分段分别有 2,211 和 5,106 人准时出券，随后四段均为 6,000 人。中间 40 秒提交 23,503 张，已受理未提交数从 104 降到 19，窗口内共完成 531 次库存单元补货。所有热门 429 集中在前 20 秒，普通首领和供应商首领分别有 34 笔和 2 笔 429。600/s 联合门槛仍未达到。10 秒逐用户报告 `20261209T140720928Z` · 60 秒逐用户报告 `20261209T141129821Z`
 
-保留独立活动预热 200 笔，将预热发压速率由 40/s 提到 600/s 后，用同一 jar 复跑 10 秒诊断。6,000 人全部受理、出券并由本人查到，5,969 人在 3 秒内发券，提交 P95 为 2,439 ms。窗口内提交 4,934 张，入队 P95 为 1,785 ms，全程核销 P95 为 113 ms，普通首领还有 1 笔 429。这轮使用 `-WarmupRate 600 -WorkerBatchSize 24 -WorkerReceiveBatchSize 24 -DockerPeers`，其余参数与同网候选一致。预热参数需要在持续负载下复测。正式门槛仍要求入队 P95 ≤ 200 ms 且普通业务零限流。[高到达率预热对照](../.local/perf/queued-capacity-20261209T141655498Z/adaptive-3x250/result.json)
+保留独立活动预热 200 笔，将预热发压速率由 40/s 提到 600/s 后，用同一 jar 复跑 10 秒诊断。6,000 人全部受理、出券并由本人查到，5,969 人在 3 秒内发券，提交 P95 为 2,439 ms。窗口内提交 4,934 张，入队 P95 为 1,785 ms，全程核销 P95 为 113 ms，普通首领还有 1 笔 429。这轮使用 `-WarmupRate 600 -WorkerBatchSize 24 -WorkerReceiveBatchSize 24 -DockerPeers`，其余参数与同网候选一致。预热参数需要在持续负载下复测。正式门槛仍要求入队 P95 ≤ 200 ms 且普通业务零限流。高到达率预热对照 `20261209T141655498Z`
+
+</details>
+
+### 门店混合负载与 Broker 消费
+
+<details>
+<summary>早期 Broker 场景、流量与验收口径</summary>
+
+### 早期 Broker 压测配置
+
+下表的 `burst`、`soldout`、`mixed` 是早期场景。`QueuedClaimLoadCheck` 启动独立 MySQL、Redis 和 RocketMQ，支持在 API 内消费或启动独立消费 JVM。该容量对照为 API 16 个连接、消费者合计 6 个连接，每个 Worker 4 条消费线程，目标 80 条/秒，按 80 × 40 秒估算 3,200 笔积压。供应商端使用按请求号去重的内存服务。另见[双库供应商实验](README.md#供应商端到端领取压测)。
+
+| 场景 | 每轮流量 | 验收目标 |
+| --- | --- | --- |
+| `burst` | 200 个独立用户/秒，10 秒，一场 2,000 张券 | 全量受理并由本人取券，入队 P95 ≤ 200 ms |
+| `soldout` | 同一到达率，1,000 人抢 100 张 | 100 张唯一券、100 对预留/确认流水，其余 900 个领取结果为售罄 |
+| `mixed` | 连续 60 秒，每秒 30 次普通首领、20 次本人查券、10 次同店核销、2 次供应商首领。第 20 秒叠加完整热门突发 | 全量成功，热门入队和查券 P95 ≤ 200 ms、普通领券 ≤ 500 ms、核销 ≤ 300 ms、供应商请求至出券 ≤ 2 秒。核对订单、库存、券和核销回执 |
+
+`-RequireMilestone` 按新版两秒见券口径判定。每轮和每个 10 秒到达段的分母都是全部计划用户。整轮与各段均要求至少 95% 的用户从计划发起及实际发送两种起点计，都在两秒内取得本人可出示的券。两种起点至提交及本人详情的 P95 均须 ≤ 2,000 ms，同时要求全量闭环、热门 202 P95 ≤ 200 ms 和停发后 5 秒内全部提交。使用 `hotDelivery` 和 `hotArrivalCohorts` 查看分段汇总，逐用户 JSONL 保存脱敏时间线和详情校验结论。
+
+默认按原回执提示轮询，拿到 `FULFILLED` 后用本人会话读取单券详情。用相同制品、拓扑、流量和预热参数加 `-WaitForResult` 复跑，可对照收到 202 后立即发起有界等待的效果。两条路径都计入详情实际收完的耗时，报告中的 `resultProtocol` 分别为 `poll` 和 `wait`。
+
+`-IncludeVoucher` 可用于轮询和等待模式，请求在终态响应内附带本人券详情。对应报告协议为 `poll-with-voucher` 与 `wait-with-voucher`，详情校验及两秒门槛一致。`-ResultApiConnections` 可为结果与本人券详情启动独立 API，连接数从 `-HotApiConnections` 划拨。例如，分配 6 个热门连接，其中 2 个用于独立结果 API 时，热门领取入口使用其余 4 个。
+
+使用 `-IncludeVoucher` 对照券详情查询时，可传入 `-ResultVoucherBatchSize`，将同一批查询的券详情数量上限设为 1 至 32。默认单笔查询。同一配置下分别测试默认单笔与合批，比较本人取券时延及详情回源量。
+
+默认预热覆盖另一个活动的受理和发券。加 `-WarmupResults` 后，这批预热用户还按本轮协议查询结果并取本人券详情，可用于比较读取路径预热对开场的影响。双窗口验收各轮须采用相同的预热速率及预热配置。
+
+</details>
+
+<details>
+<summary>V21 · Broker 受理清单与门店混流</summary>
+
+#### V21 与门店混流对照
+
+用 `.\scripts\verify.ps1 -Suite BrokerLoad` 分别跑正常和过载两档。报告位于 `target/broker-store-load/`，放量与停用条件见[运行手册](../docs/operations.md#v21-与门店混流对照)。
+
+[混合回归](../src/test/java/com/example/voucherflow/BrokerStoreLoadCheck.java)在隔离容器内以真实 HTTP、Redis、RocketMQ 和 MySQL 比较。仅测试用 A 组跳过清单登记、确认与主库回查，B 组走完整 V21。无生产开关。每档两组各预热 3 秒，再按 ABBA 各跑 4 秒。每秒 80 次申请配 120 次额度，过载档为 240 次配 60 次额度。每轮同时执行 24 次核销、4 次店员登录、40 次本人查询、32 次 SQL 新申请和 12 笔到期待办。
+
+- 对照 `ledger` 中的写入、借连接次数、绑定连接和回查批数，`pool.peakWaiting` 是共享池 2 毫秒采样峰值，`pool.acquisitions` 是 HTTP 窗口全部 Hikari 池的借用计数。耗时按成功响应及 429 分开，`scheduledP95Us` 还计入发压晚点。另看旧单从到期到决定的时间和 HTTP 后的排空时间。
+
+</details>
 
 <a id="store-concurrency"></a>
+
+<details>
+<summary>门店并发、售罄与过载</summary>
 
 ## 门店高并发配置与复测
 
@@ -1141,7 +1296,12 @@ $case = @{
 
 启动 A 的售罄场景有 1,000 人领取 100 张券，100 人出券，900 人查到售罄。随后将热门到达率提高到每秒 400 笔，4,000 笔全部发出，2,561 笔受理并出券，1,439 笔收到 429。所有受理人均查到本人终态。普通领券、查券、核销和供应商首领分别完成 1,800、1,200、600 和 120 笔，核销 P95 为 42 ms，供应商请求至出券 P95 为 556 ms。该轮建议全局放行额度最低为 129 笔/秒。
 
+</details>
+
 <a id="local-batch"></a>
+
+<details>
+<summary>本地券小批量与数据库连接占用</summary>
 
 ## 本地券小批量与数据库连接占用
 
@@ -1181,7 +1341,12 @@ $case = @{
 
 123 项功能回归通过。十轮 Docker 压测均通过业务一致性核对，九轮达到各场景原有验收门槛。两轮售罄各受理 1,000 笔，每轮签发 100 张唯一券，另外 900 笔返回售罄。小批可以显著减少提交次数，但第二对出现了更长的连接占用和门店延迟，保留默认逐笔提交。需要继续定位尾延迟时，可先检查长事务同时持有多个库存桶的情况，再对批上限 2 做同口径对照。
 
+</details>
+
 <a id="cold-worker"></a>
+
+<details>
+<summary>冷启动与首次查询退避</summary>
 
 ## 独立启动后的首轮混合负载
 
@@ -1210,9 +1375,16 @@ $case = @{
 
 每次重新执行脚本都会重新启动测试环境。每个进程先按 40 人/秒预热 200 笔；首轮指随后第一次运行完整混合负载。报告的 `workerTimeline` 以正式轮次开始为第 0 秒，第 20–29 秒有热门请求到达。每行同时记录计划到达、实际受理回执、回执 P95、状态 GET 和新决定提交数。Worker 耗时按提交返回时间分桶，合并两台实例的原始样本再取 P95，单位为微秒。采样按 MySQL 的活动和用户逐笔校验。连接池的活跃数与等待数取各实例借连接**之前**的最大观测值。事务体从 Spring 开启事务之后计到提交前，提交耗时包含 Spring 提交回调，分项 P95 分别计算。
 
+</details>
+
 <a id="queue-capacity"></a>
 
+<details>
+<summary>真实轮询下的五组 Worker 容量对照</summary>
+
 ## 带真实轮询的 Worker 容量对照
+
+容量脚本为固定间隔组设置 `voucherflow.messaging.status-poll-optimization=false`。如需核对双实例部署，按[分进程步骤](../docs/operations.md#将抢券消费与-http-分进程)准备 `$stack`，设置 `VF_WORKER_DB_CONNECTIONS=3`，用 `docker compose @stack up -d --no-build --scale claim-worker=2 app claim-worker` 启动。API 连接上限为 16，全局预算按每秒 80 笔、40 秒估算。首轮与后续轮次分开核对。
 
 2026-12-07 在同一台 Docker 主机运行五组混合负载，每组三轮，每轮 2,000 位热门活动顾客按服务端的 `Retry-After` 查询本人票据。每次 GET 都先向 MySQL 查询当前结果。固定策略每秒查询，动态策略只对尚未形成决定且凭据有效的申请，按 Redis 队列位置和每秒 80 条的估算速率提示 1–5 秒。三轮 P95 分别计算后取中位数。所有配置依次执行，每组使用独立的数据库和 Broker，组内复用已预热的进程。[逐轮结果、连接池和锁等待采样](results/queued-claim-worker-capacity.json)
 
@@ -1238,7 +1410,12 @@ $case = @{
 
 另从项目根目录直接运行交付脚本，采用 6 个消费连接，在默认预热后立即开始售罄场景。1,000 个计划请求中，133 个因压测客户端达到在途上限未发出。867 个已受理用户均查到终态，其中 100 张券、767 个售罄结果；成功入队 P95 为 1,798 毫秒。脚本报告场景达标 0/1。该轮与在三轮混合流量后执行的售罄场景分开记录。
 
+</details>
+
 <a id="shared-consumer-pacing"></a>
+
+<details>
+<summary>每秒 80 条的消费调度</summary>
 
 ## 固定 80 条/秒时，热门券要等多久
 
@@ -1255,7 +1432,12 @@ $case = @{
 
 同一版还复测了售罄和消息重投。1,000 人抢 100 张券，100 人成功、900 人得到可查询的售罄决定，100 位成功用户的出券 P95 为 0.869 秒，停压后 7.624 秒全部办理完毕。Broker 回归覆盖提交后重投、消费者重启和 Broker 故障期间普通直领。[售罄轮逐项结果](results/queued-claim-shared-pacing.json) · [Broker 回归用例](../src/test/java/com/example/voucherflow/infrastructure/QueuedClaimBrokerCheck.java)
 
+</details>
+
 <a id="current-run"></a>
+
+<details>
+<summary>令牌桶、固定窗口与本地订单写入对照</summary>
 
 ## 历史基线：热门入口使用令牌桶的九轮压测
 
@@ -1317,12 +1499,17 @@ $case = @{
 
 短时 `mixed` 回归同时发起普通直领和热门排队申请。混合流量持续 2 秒，其中 1 秒叠加 20 次热门申请。60 次普通直领成功，20 笔热门申请全部受理并出券，数据一致性检查通过。
 
+</details>
+
+<details>
+<summary>复现早期 Broker 负载与解读报告字段</summary>
+
 ## 复现
 
 在项目根目录用 PowerShell 运行。以下是 `QueuedClaimLoadCheck` 的 Broker 对照，未覆盖参数时消费目标和全局积压估算均为每秒 80 条。三个场景各跑三轮，每轮使用不同活动。`start.cmd` 的 Broker 积压预算另按每秒 500 条和 7 秒计算。
 
 ```powershell
-. ./scripts/project-runtime.ps1
+. ./scripts/lib/project-runtime.ps1
 Invoke-ProjectMaven -MavenArguments @('-DskipTests','clean','package')
 Invoke-ProjectMaven -MavenArguments @('-Dtest=QueuedClaimLoadCheck','-Dvf.load.workerJar=target/voucherflow.jar','-Dvf.load.strict=true','surefire:test')
 ```
@@ -1354,3 +1541,5 @@ Invoke-ProjectMaven -MavenArguments @('test-compile','-Dtest=QueuedClaimLoadChec
 - 每张已确认收据在收尾时经本人会话与数据库核对。开启 `vf.load.poll=true` 还会在顾客收到回执后按提示发起查询。`livePolling.requests` 只统计这一阶段的 GET，`planToVisibleVoucherP95Ms` 从计划到达计至顾客读到已发券终态。
 - `committedDecisionSamples` 同时包含成功和售罄。`committedDrainMs` 从热门到达窗口结束计至最后一个决定提交返回。`consistent` 检查业务数据一致性，`targetMet` 另检查各接口延迟、样本完整性与排空目标。历史调度对照单列 20 秒出券目标。容量对照分别报告 `voucherCommittedP95Within5s` 和 `allDecisionsDrainedWithin5s`，两者均通过且 `targetMet` 为真才计入上表最后一列。[容量对照](#queue-capacity)
 - 直接运行 Maven 测量时，`-Dvf.load.strict=true` 会在逐轮结果保存后为未通过 `targetMet` 的轮次报错。容量脚本逐组打印达标轮数，读报告时可同时看到业务核对结果和时延未达标的场景。
+
+</details>

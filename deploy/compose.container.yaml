@@ -22,9 +22,9 @@ services:
       VF_SUPPLIER_DB_PORT: "3306"
       VF_SUPPLIER_DB_NAME: vf_supplier
       VF_SUPPLIER_DB_USER: vf_supplier
-      VF_SUPPLIER_DB_PASSWORD: ${VF_SUPPLIER_DB_PASSWORD:?Run scripts/setup-local.ps1}
-      VF_SUPPLIER_API_TOKEN: ${VF_SUPPLIER_API_TOKEN:?Run scripts/setup-local.ps1}
-      VF_SUPPLIER_CALLBACK_SECRET: ${VF_SUPPLIER_CALLBACK_SECRET:?Run scripts/setup-local.ps1}
+      VF_SUPPLIER_DB_PASSWORD: ${VF_SUPPLIER_DB_PASSWORD:?Run scripts/ops/setup-local.ps1}
+      VF_SUPPLIER_API_TOKEN: ${VF_SUPPLIER_API_TOKEN:?Run scripts/ops/setup-local.ps1}
+      VF_SUPPLIER_CALLBACK_SECRET: ${VF_SUPPLIER_CALLBACK_SECRET:?Run scripts/ops/setup-local.ps1}
       VF_SUPPLIER_CALLBACK_URL: http://app:8080/api/supplier/callbacks
       VF_SUPPLIER_FAULTS_ENABLED: ${VF_SUPPLIER_FAULTS_ENABLED:-false}
     depends_on:
@@ -45,7 +45,7 @@ services:
       VF_DB_PORT: "3306"
       VF_DB_NAME: voucherflow
       VF_DB_USER: vf_app
-      VF_DB_PASSWORD: ${VF_DB_PASSWORD:?Run scripts/setup-local.ps1}
+      VF_DB_PASSWORD: ${VF_DB_PASSWORD:?Run scripts/ops/setup-local.ps1}
       VF_REDIS_HOST: redis
       VF_REDIS_PORT: "6379"
       VF_CACHE_ENABLED: "true"
@@ -83,10 +83,10 @@ services:
       VF_MQ_ENDPOINTS: broker:8081
       VF_SUPPLIER_ENABLED: "true"
       VF_SUPPLIER_URL: http://supplier:8090
-      VF_SUPPLIER_API_TOKEN: ${VF_SUPPLIER_API_TOKEN:?Run scripts/setup-local.ps1}
-      VF_SUPPLIER_CALLBACK_SECRET: ${VF_SUPPLIER_CALLBACK_SECRET:?Run scripts/setup-local.ps1}
-      VF_DEMO_ADMIN_PASSWORD: ${VF_DEMO_ADMIN_PASSWORD:?Run scripts/setup-local.ps1}
-      VF_DEMO_USER_PASSWORD: ${VF_DEMO_USER_PASSWORD:?Run scripts/setup-local.ps1}
+      VF_SUPPLIER_API_TOKEN: ${VF_SUPPLIER_API_TOKEN:?Run scripts/ops/setup-local.ps1}
+      VF_SUPPLIER_CALLBACK_SECRET: ${VF_SUPPLIER_CALLBACK_SECRET:?Run scripts/ops/setup-local.ps1}
+      VF_DEMO_ADMIN_PASSWORD: ${VF_DEMO_ADMIN_PASSWORD:?Run scripts/ops/setup-local.ps1}
+      VF_DEMO_USER_PASSWORD: ${VF_DEMO_USER_PASSWORD:?Run scripts/ops/setup-local.ps1}
     depends_on:
       mysql:
         condition: service_healthy

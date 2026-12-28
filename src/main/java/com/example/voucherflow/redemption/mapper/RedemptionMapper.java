@@ -11,7 +11,8 @@ import org.apache.ibatis.annotations.Select;
 @Mapper
 public interface RedemptionMapper extends BaseMapper<RedemptionRow> {
     /** 持共享锁读取店员的当前门店，确保核销事务提交前角色和归属保持一致。 */
-    @Select("SELECT store_id FROM users WHERE id=#{id} AND role='CLERK' AND clerk_disabled_at IS NULL FOR SHARE")
+    @Select(
+            "SELECT store_id FROM users WHERE id=#{id} AND role='CLERK' AND clerk_disabled_at IS NULL FOR SHARE")
     Long clerkStore(long id);
 
     default Optional<RedemptionRow> findByVoucherId(long voucherId) {

@@ -13,13 +13,27 @@ import java.util.regex.Pattern;
 
 /** 直领通过 Redis 准入后开始计时，按同一宿主机上的请求开始时刻归属轮次。 */
 final class StoreClaimDiagnostics {
-    private static final Pattern TRACE = Pattern.compile(
-            "VF_DIRECT_CLAIM (\\d+) (direct|supplier) (ok|rejected|error)"
-                    + " (\\d+) (\\d+) (\\d+) (\\d+) (\\d+) (\\d+)$");
-    private static final Pattern STAGE = Pattern.compile(
-            "VF_DIRECT_STAGE_NS (\\d+) (direct|supplier) (ok|rejected|error)" + " (-?\\d+)".repeat(19) + "$");
-    private static final List<String> PHASES = List.of("campaign", "lookup", "stock", "orders", "ledger",
-            "vouchers", "notifications", "other", "commit", "tail");
+    private static final Pattern TRACE =
+            Pattern.compile(
+                    "VF_DIRECT_CLAIM (\\d+) (direct|supplier) (ok|rejected|error)"
+                            + " (\\d+) (\\d+) (\\d+) (\\d+) (\\d+) (\\d+)$");
+    private static final Pattern STAGE =
+            Pattern.compile(
+                    "VF_DIRECT_STAGE_NS (\\d+) (direct|supplier) (ok|rejected|error)"
+                            + " (-?\\d+)".repeat(19)
+                            + "$");
+    private static final List<String> PHASES =
+            List.of(
+                    "campaign",
+                    "lookup",
+                    "stock",
+                    "orders",
+                    "ledger",
+                    "vouchers",
+                    "notifications",
+                    "other",
+                    "commit",
+                    "tail");
 
     private StoreClaimDiagnostics() {}
 
@@ -28,21 +42,51 @@ final class StoreClaimDiagnostics {
             int size = nanos.size();
             if (size == 0) return new Timings(0, null, null, null);
             nanos.sort(Long::compare);
-            return new Timings(size, nanos.get(Math.ceilDiv(size * 95, 100) - 1) / 1_000_000.0,
-                    nanos.get(Math.ceilDiv(size * 99, 100) - 1) / 1_000_000.0, nanos.getLast() / 1_000_000.0);
+            return new Timings(
+                    size,
+                    nanos.get(Math.ceilDiv(size * 95, 100) - 1) / 1_000_000.0,
+                    nanos.get(Math.ceilDiv(size * 99, 100) - 1) / 1_000_000.0,
+                    nanos.getLast() / 1_000_000.0);
         }
     }
 
-    record Summary(int ok, int rejected, int errors, long acquires, long attempts, Long longestHoldStartOffsetMs,
-            Timings permitWait, Timings permitHeld, Timings acquire, Timings transaction, Timings rejectedWait) {}
+    record Summary(
+            int ok,
+            int rejected,
+            int errors,
+            long acquires,
+            long attempts,
+            Long longestHoldStartOffsetMs,
+            Timings permitWait,
+            Timings permitHeld,
+            Timings acquire,
+            Timings transaction,
+            Timings rejectedWait) {}
 
-    record SlowCall(long offsetMs, String outcome, long waitNs, long heldNs, long acquireNs, long transactionNs,
-            int attempts, int active, int waiting, long firstConnectionId, Map<String, Long> stagesNs) {}
+    record SlowCall(
+            long offsetMs,
+            String outcome,
+            long waitNs,
+            long heldNs,
+            long acquireNs,
+            long transactionNs,
+            int attempts,
+            int active,
+            int waiting,
+            long firstConnectionId,
+            Map<String, Long> stagesNs) {}
 
-    record Stages(int traces, int ok, int missingConnectionId, int peakActive, int peakWaiting,
-            Map<String, Timings> timings, List<SlowCall> slowOrFailed) {}
+    record Stages(
+            int traces,
+            int ok,
+            int missingConnectionId,
+            int peakActive,
+            int peakWaiting,
+            Map<String, Timings> timings,
+            List<SlowCall> slowOrFailed) {}
 
-    static Map<String, Object> report(Path log, long fromEpochMs, long toEpochMs) throws IOException {
+    static Map<String, Object> report(Path log, long fromEpochMs, long toEpochMs)
+            throws IOException {
         var direct = new Flow();
         var supplier = new Flow();
         try (var reader = Files.newBufferedReader(log, StandardCharsets.ISO_8859_1)) {
@@ -53,7 +97,8 @@ final class StoreClaimDiagnostics {
                     if (!detail.find()) continue;
                     long start = Long.parseLong(detail.group(1));
                     if (start >= fromEpochMs && start < toEpochMs)
-                        (detail.group(2).equals("direct") ? direct : supplier).stage(detail, start - fromEpochMs);
+                        (detail.group(2).equals("direct") ? direct : supplier)
+                                .stage(detail, start - fromEpochMs);
                     continue;
                 }
                 var match = TRACE.matcher(line);
@@ -101,12 +146,24 @@ final class StoreClaimDiagnostics {
             var values = new LinkedHashMap<String, Long>();
             for (int i = 0; i < PHASES.size(); i++) {
                 long nanos = Long.parseLong(m.group(12 + i));
-                if (success && nanos > 0) phases.computeIfAbsent(PHASES.get(i), k -> new ArrayList<>()).add(nanos);
+                if (success && nanos > 0)
+                    phases.computeIfAbsent(PHASES.get(i), k -> new ArrayList<>()).add(nanos);
                 if (keep) values.put(PHASES.get(i), nanos);
             }
-            if (keep) slow.add(new SlowCall(offsetMs, m.group(3), Long.parseLong(m.group(4)), held,
-                    Long.parseLong(m.group(6)), Long.parseLong(m.group(7)), Integer.parseInt(m.group(9)),
-                    busy, pending, connection, values));
+            if (keep)
+                slow.add(
+                        new SlowCall(
+                                offsetMs,
+                                m.group(3),
+                                Long.parseLong(m.group(4)),
+                                held,
+                                Long.parseLong(m.group(6)),
+                                Long.parseLong(m.group(7)),
+                                Integer.parseInt(m.group(9)),
+                                busy,
+                                pending,
+                                connection,
+                                values));
         }
 
         Stages stages() {
@@ -145,8 +202,17 @@ final class StoreClaimDiagnostics {
         }
 
         Summary summary() {
-            return new Summary(ok, rejectedWaits.size(), errors, acquires, attempts, longestHoldStartOffsetMs,
-                    Timings.of(waits), Timings.of(holds), Timings.of(borrows), Timings.of(transactions),
+            return new Summary(
+                    ok,
+                    rejectedWaits.size(),
+                    errors,
+                    acquires,
+                    attempts,
+                    longestHoldStartOffsetMs,
+                    Timings.of(waits),
+                    Timings.of(holds),
+                    Timings.of(borrows),
+                    Timings.of(transactions),
                     Timings.of(rejectedWaits));
         }
     }

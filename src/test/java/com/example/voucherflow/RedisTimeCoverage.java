@@ -43,20 +43,49 @@ final class RedisTimeCoverage {
         count++;
     }
 
-    record Report(String model, int readings, long maxSpanNs, long leadNs, long tailNs,
-            Long lowerMs, Long upperMs, String error, Bounds effective) {}
+    record Report(
+            String model,
+            int readings,
+            long maxSpanNs,
+            long leadNs,
+            long tailNs,
+            Long lowerMs,
+            Long upperMs,
+            String error,
+            Bounds effective) {}
 
     Report report(ClockDiagnostics.Report strict, long startNs, long endNs) {
         var original = strict.bounds();
         String issue = error;
-        if (issue == null && (count < 2 || startNs >= endNs || firstAfter > startNs || lastBefore < endNs))
+        if (issue == null
+                && (count < 2 || startNs >= endNs || firstAfter > startNs || lastBefore < endNs))
             issue = "INCOMPLETE_COVERAGE";
-        if (issue == null && (original.beforeSamples() == 0 || original.duringSamples() == 0
-                || original.afterSamples() == 0)) issue = "MISSING_PHASE";
+        if (issue == null
+                && (original.beforeSamples() == 0
+                        || original.duringSamples() == 0
+                        || original.afterSamples() == 0)) issue = "MISSING_PHASE";
         boolean use = !original.valid() && strict.firstConflict() != null && issue == null;
-        var effective = use ? new Bounds(true, original.source(), original.sampleCount(),
-                original.beforeSamples(), original.duringSamples(), original.afterSamples(), lower, upper) : original;
-        return new Report(use ? "bracket" : "fixed", count, widest, startNs - firstAfter, lastBefore - endNs,
-                issue == null ? lower : null, issue == null ? upper : null, issue, effective);
+        var effective =
+                use
+                        ? new Bounds(
+                                true,
+                                original.source(),
+                                original.sampleCount(),
+                                original.beforeSamples(),
+                                original.duringSamples(),
+                                original.afterSamples(),
+                                lower,
+                                upper)
+                        : original;
+        return new Report(
+                use ? "bracket" : "fixed",
+                count,
+                widest,
+                startNs - firstAfter,
+                lastBefore - endNs,
+                issue == null ? lower : null,
+                issue == null ? upper : null,
+                issue,
+                effective);
     }
 }

@@ -70,7 +70,8 @@ class ClaimResultWaitersTest {
             signals.publishCommitted(local);
             assertThat(published.signal()).isCompleted();
             assertThat(missed.signal()).isNotCompleted();
-            assertThat(metrics.get("vf.claim.result.signal.publish.errors").counter().count()).isEqualTo(1);
+            assertThat(metrics.get("vf.claim.result.signal.publish.errors").counter().count())
+                    .isEqualTo(1);
 
             signals.onChannelSubscribed(channel(), 1);
             assertThat(rechecks.get()).isEqualTo(1);
@@ -84,7 +85,8 @@ class ClaimResultWaitersTest {
     void aRemoteNotificationWakesOnlyTheClaimItNames() {
         var metrics = new SimpleMeterRegistry();
         var waiters = new ClaimResultWaiters(2, metrics);
-        var signals = new ClaimResultSignals(mock(StringRedisTemplate.class), waiters, true, metrics);
+        var signals =
+                new ClaimResultSignals(mock(StringRedisTemplate.class), waiters, true, metrics);
         UUID claim = UUID.randomUUID();
         try (var intended = waiters.register(claim).orElseThrow();
                 var unrelated = waiters.register(UUID.randomUUID()).orElseThrow()) {

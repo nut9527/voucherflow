@@ -54,15 +54,20 @@ public class StockUnitPool {
     private final Timer refillTime;
 
     public StockUnitPool(
-            StockUnitMapper units, CampaignMapper campaigns, TransactionTemplate tx,
-            ClaimQueueProperties messaging, Clock clock, MeterRegistry metrics,
+            StockUnitMapper units,
+            CampaignMapper campaigns,
+            TransactionTemplate tx,
+            ClaimQueueProperties messaging,
+            Clock clock,
+            MeterRegistry metrics,
             @Value("${voucherflow.messaging.worker-engine:COUNTER}") String workerEngine,
             @Value("${voucherflow.messaging.inbox-worker-enabled:false}") boolean inboxWorker,
             @Value("${voucherflow.messaging.integrated-claim-flow:false}") boolean integrated,
             @Value("${voucherflow.inventory.unit-pool-low-water:48}") int lowWater,
             @Value("${voucherflow.inventory.unit-pool-target:96}") int target) {
         if (lowWater < 1 || target <= lowWater || target > 512) {
-            throw new IllegalArgumentException("Stock unit pool requires 1 <= low water < target <= 512");
+            throw new IllegalArgumentException(
+                    "Stock unit pool requires 1 <= low water < target <= 512");
         }
         this.units = units;
         this.campaigns = campaigns;
@@ -70,8 +75,12 @@ public class StockUnitPool {
         this.messaging = messaging;
         this.unitPoolWorker = "UNIT_POOL".equalsIgnoreCase(workerEngine);
         this.inboxWorker = inboxWorker;
-        this.refillTx = inboxWorker && integrated ? new TransactionTemplate(tx.getTransactionManager()) : null;
-        if (refillTx != null) refillTx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        this.refillTx =
+                inboxWorker && integrated
+                        ? new TransactionTemplate(tx.getTransactionManager())
+                        : null;
+        if (refillTx != null)
+            refillTx.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
         this.clock = clock;
         this.lowWater = lowWater;
         this.target = target;
@@ -105,7 +114,8 @@ public class StockUnitPool {
             return preferred;
         }
         var acquired = new ArrayList<>(preferred);
-        acquired.addAll(units.lockAvailable(campaignId, preferredBucket, count - preferred.size(), true));
+        acquired.addAll(
+                units.lockAvailable(campaignId, preferredBucket, count - preferred.size(), true));
         if (acquired.size() < count) {
             poolShortages.increment();
         }
@@ -121,7 +131,9 @@ public class StockUnitPool {
     /** 普通分配事务结束后，用新事务取得活动排他锁，再复核可用单元和未生成配额。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public Optional<CampaignRow> lockForSellout(long campaignId) {
-        return campaigns.lockById(campaignId).filter(row -> row.getClaimEngineVersion() == CampaignRow.UNIT_POOL_ENGINE);
+        return campaigns
+                .lockById(campaignId)
+                .filter(row -> row.getClaimEngineVersion() == CampaignRow.UNIT_POOL_ENGINE);
     }
 
     public boolean hasRemaining(long campaignId) {
@@ -146,17 +158,22 @@ public class StockUnitPool {
             // 启动检查与定时扫描可能并发。跨实例竞争由逐桶 SKIP LOCKED 和锁内水位复核处理。
             if (!scanning.compareAndSet(false, true)) return;
             try {
-                refillGrouped(units.refillCandidates(lowWater, MAX_REFILL_CANDIDATES, broker, true));
+                refillGrouped(
+                        units.refillCandidates(lowWater, MAX_REFILL_CANDIDATES, broker, true));
             } finally {
                 scanning.set(false);
             }
             return;
         }
-        for (var bucket : units.refillCandidates(lowWater, MAX_REFILL_CANDIDATES, broker, inboxWorker)) {
+        for (var bucket :
+                units.refillCandidates(lowWater, MAX_REFILL_CANDIDATES, broker, inboxWorker)) {
             try {
                 replenish(bucket.campaignId(), bucket.bucketNo(), UUID.randomUUID());
             } catch (TransientDataAccessException contention) {
-                log.debug("Will retry replenishing campaign {} bucket {}", bucket.campaignId(), bucket.bucketNo(),
+                log.debug(
+                        "Will retry replenishing campaign {} bucket {}",
+                        bucket.campaignId(),
+                        bucket.bucketNo(),
                         contention);
             }
         }
@@ -164,18 +181,29 @@ public class StockUnitPool {
 
     /** 候选已按活动和桶排序。合并同活动的低水位请求，限制单次持锁范围。 */
     private void refillGrouped(List<Bucket> candidates) {
-        for (int start = 0; start < candidates.size();) {
+        for (int start = 0; start < candidates.size(); ) {
             long campaignId = candidates.get(start).campaignId();
             int end = start + 1;
-            while (end < candidates.size() && end - start < 4 && candidates.get(end).campaignId() == campaignId) end++;
+            while (end < candidates.size()
+                    && end - start < 4
+                    && candidates.get(end).campaignId() == campaignId) end++;
             var group = candidates.subList(start, end);
             try {
-                int created = refillTime.record((Supplier<Integer>) () -> refillTx.execute(status -> {
-                    if (!canReplenish(campaignId)) return 0;
-                    int count = 0;
-                    for (var bucket : group) count += refillLocked(bucket, UUID.randomUUID());
-                    return count;
-                }));
+                int created =
+                        refillTime.record(
+                                (Supplier<Integer>)
+                                        () ->
+                                                refillTx.execute(
+                                                        status -> {
+                                                            if (!canReplenish(campaignId)) return 0;
+                                                            int count = 0;
+                                                            for (var bucket : group)
+                                                                count +=
+                                                                        refillLocked(
+                                                                                bucket,
+                                                                                UUID.randomUUID());
+                                                            return count;
+                                                        }));
                 refilledUnits.increment(created);
             } catch (TransientDataAccessException contention) {
                 log.debug("Will retry low stock buckets for campaign {}", campaignId, contention);
@@ -186,16 +214,21 @@ public class StockUnitPool {
 
     private boolean canReplenish(long campaignId) {
         var campaign = campaigns.shareById(campaignId).orElse(null);
-        return campaign != null && campaign.getClaimEngineVersion() == CampaignRow.UNIT_POOL_ENGINE
-                && campaign.getStatus() == CampaignStatus.ACTIVE && clock.instant().isBefore(campaign.getEndAt());
+        return campaign != null
+                && campaign.getClaimEngineVersion() == CampaignRow.UNIT_POOL_ENGINE
+                && campaign.getStatus() == CampaignStatus.ACTIVE
+                && clock.instant().isBefore(campaign.getEndAt());
     }
 
     /** 同批次标识可安全重放；任何失败都会回滚配额、批次记录和单元插入。 */
     public int replenish(long campaignId, int bucketNo, UUID batchId) {
-        Supplier<Integer> refill = () -> tx.execute(status -> {
-            if (!canReplenish(campaignId)) return 0;
-            return refillLocked(new Bucket(campaignId, bucketNo), batchId);
-        });
+        Supplier<Integer> refill =
+                () ->
+                        tx.execute(
+                                status -> {
+                                    if (!canReplenish(campaignId)) return 0;
+                                    return refillLocked(new Bucket(campaignId, bucketNo), batchId);
+                                });
         int created = refillTime.record(refill);
         refilledUnits.increment(created);
         return created;
@@ -203,7 +236,9 @@ public class StockUnitPool {
 
     private int refillLocked(Bucket bucket, UUID batchId) {
         var quota = units.lockQuota(bucket).orElse(null);
-        if (quota == null || quota.remainingQuota() == 0 || units.batchExists(bucket, batchId.toString())) return 0;
+        if (quota == null
+                || quota.remainingQuota() == 0
+                || units.batchExists(bucket, batchId.toString())) return 0;
         int available = units.availableUnits(bucket);
         if (available >= lowWater) return 0;
         int count = Math.min(target - available, quota.remainingQuota());
@@ -221,7 +256,8 @@ public class StockUnitPool {
 
     private static void requireRows(int actual, int expected) {
         if (actual != expected) {
-            throw new IllegalStateException("Expected " + expected + " stock unit rows, wrote " + actual);
+            throw new IllegalStateException(
+                    "Expected " + expected + " stock unit rows, wrote " + actual);
         }
     }
 }

@@ -218,7 +218,9 @@ class MigrationUpgradeIT {
                     assertThat(rows.getObject(4)).isNull();
                     assertThat(rows.next()).isFalse();
                 }
-                try (var rows = sql.executeQuery("SELECT DISTINCT claim_mode,claim_dispatch FROM campaigns")) {
+                try (var rows =
+                        sql.executeQuery(
+                                "SELECT DISTINCT claim_mode,claim_dispatch FROM campaigns")) {
                     assertThat(rows.next()).isTrue();
                     assertThat(rows.getString(1)).isEqualTo("DIRECT");
                     assertThat(rows.getString(2)).isEqualTo("BROKER");
@@ -239,11 +241,14 @@ class MigrationUpgradeIT {
                     assertThat(rows.getObject(2)).isNull();
                 }
                 // 滚动升级期间旧扫描者仍会插入不带 queued_at、started_at 的记录。
-                sql.executeUpdate("""
+                sql.executeUpdate(
+                        """
                         INSERT INTO reconciliation_runs(campaign_id,cutoff_at,upper_order_id)
                         VALUES(1,TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)),1)
                         """);
-                try (var rows = sql.executeQuery("""
+                try (var rows =
+                        sql.executeQuery(
+                                """
                         SELECT accounting_valid,accounting_observed_at,queued_at,
                                claimable_at=cutoff_at AS eligible_since_cutoff
                         FROM reconciliation_runs

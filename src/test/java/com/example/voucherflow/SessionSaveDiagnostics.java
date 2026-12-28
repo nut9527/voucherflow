@@ -8,17 +8,25 @@ import java.util.regex.Pattern;
 
 /** 会话保存的子项仅在两段都能与同一回执的耗时及次数核对时采纳。 */
 final class SessionSaveDiagnostics {
-    private static final List<String> OPERATIONS = List.of("acquire", "exists", "hashWrite", "expire", "script");
+    private static final List<String> OPERATIONS =
+            List.of("acquire", "exists", "hashWrite", "expire", "script");
     private static final int WIDTH = 1 + 2 * OPERATIONS.size();
-    private static final Pattern PREFIX = Pattern.compile("(?:^|\\s)VF_SESSION_NS ((?:\\d+ ){" + 2 * WIDTH + "})$");
+    private static final Pattern PREFIX =
+            Pattern.compile("(?:^|\\s)VF_SESSION_NS ((?:\\d+ ){" + 2 * WIDTH + "})$");
     private final Group beforeFlush = new Group();
     private final Group afterFlush = new Group();
     private int samples;
 
     private record Phase(int saves, long[] nanos, int[] calls, long other) {}
+
     record Sample(Phase before, Phase after) {}
+
     record Summary(int samples, Breakdown beforeFlush, Breakdown afterFlush) {}
-    record Breakdown(long saves, Map<String, Long> calls, Map<String, InboxBatchDiagnostics.Timings> stages,
+
+    record Breakdown(
+            long saves,
+            Map<String, Long> calls,
+            Map<String, InboxBatchDiagnostics.Timings> stages,
             Map<String, Integer> longestStage) {}
 
     static Sample parse(String line, int receiptOffset, long beforeNs, long afterNs, int saves) {
@@ -28,7 +36,8 @@ final class SessionSaveDiagnostics {
             String[] fields = match.group(1).split(" ");
             var before = phase(fields, 0, beforeNs);
             var after = phase(fields, WIDTH, afterNs);
-            if (before == null || after == null || (long) before.saves + after.saves != saves) return null;
+            if (before == null || after == null || (long) before.saves + after.saves != saves)
+                return null;
             return new Sample(before, after);
         } catch (NumberFormatException ignored) {
             return null;
@@ -43,8 +52,9 @@ final class SessionSaveDiagnostics {
         for (int i = 0; i < OPERATIONS.size(); i++) {
             nanos[i] = Long.parseLong(fields[start + 1 + i]);
             calls[i] = Integer.parseInt(fields[start + 1 + OPERATIONS.size() + i]);
-            if (nanos[i] > remaining || (calls[i] == 0 && nanos[i] != 0) || (saves == 0 && calls[i] != 0))
-                return null;
+            if (nanos[i] > remaining
+                    || (calls[i] == 0 && nanos[i] != 0)
+                    || (saves == 0 && calls[i] != 0)) return null;
             remaining -= nanos[i];
         }
         return new Phase(saves, nanos, calls, remaining);
@@ -87,13 +97,17 @@ final class SessionSaveDiagnostics {
                 if (longest < 0 || phase.nanos[i] > phase.nanos[longest]) longest = i;
             }
             nanos.get("other").add(phase.other);
-            String name = longest < 0 || phase.other > phase.nanos[longest] ? "other" : OPERATIONS.get(longest);
+            String name =
+                    longest < 0 || phase.other > phase.nanos[longest]
+                            ? "other"
+                            : OPERATIONS.get(longest);
             longestStage.merge(name, 1, Integer::sum);
         }
 
         Breakdown summary() {
             var stages = new LinkedHashMap<String, InboxBatchDiagnostics.Timings>();
-            nanos.forEach((name, values) -> stages.put(name, InboxBatchDiagnostics.Timings.of(values)));
+            nanos.forEach(
+                    (name, values) -> stages.put(name, InboxBatchDiagnostics.Timings.of(values)));
             return new Breakdown(saves, calls, stages, longestStage);
         }
     }

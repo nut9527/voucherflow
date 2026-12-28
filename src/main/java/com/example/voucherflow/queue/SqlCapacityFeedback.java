@@ -33,23 +33,46 @@ public class SqlCapacityFeedback {
     private final ObjectProvider<ClaimQueueMetrics> backlog;
     private final MeterRegistry metrics;
     private final Counter commits, storeErrors, ingressSaturated;
-    private long previousCommits, previousErrors, previousBorrows, previousMicros, previousSaturated;
+    private long previousCommits,
+            previousErrors,
+            previousBorrows,
+            previousMicros,
+            previousSaturated;
     private volatile Reading reading = Reading.UNKNOWN;
 
-    private record Reading(double rate, double commits, double pending, double oldest, double waiters,
-            double errors, double borrowMillis) {
-        static final Reading UNKNOWN = new Reading(Double.NaN, Double.NaN, Double.NaN, Double.NaN,
-                Double.NaN, Double.NaN, Double.NaN);
+    private record Reading(
+            double rate,
+            double commits,
+            double pending,
+            double oldest,
+            double waiters,
+            double errors,
+            double borrowMillis) {
+        static final Reading UNKNOWN =
+                new Reading(
+                        Double.NaN,
+                        Double.NaN,
+                        Double.NaN,
+                        Double.NaN,
+                        Double.NaN,
+                        Double.NaN,
+                        Double.NaN);
     }
 
-    public SqlCapacityFeedback(StringRedisTemplate redis, SqlAdmissionProperties config,
-            ObjectProvider<ClaimQueueMetrics> backlog, MeterRegistry metrics) {
+    public SqlCapacityFeedback(
+            StringRedisTemplate redis,
+            SqlAdmissionProperties config,
+            ObjectProvider<ClaimQueueMetrics> backlog,
+            MeterRegistry metrics) {
         this(redis, config, backlog, metrics, "legacy");
     }
 
     @Autowired
-    SqlCapacityFeedback(StringRedisTemplate redis, SqlAdmissionProperties config,
-            ObjectProvider<ClaimQueueMetrics> backlog, MeterRegistry metrics,
+    SqlCapacityFeedback(
+            StringRedisTemplate redis,
+            SqlAdmissionProperties config,
+            ObjectProvider<ClaimQueueMetrics> backlog,
+            MeterRegistry metrics,
             @Value("${voucherflow.sql-admission.feedback-policy:legacy}") String policy) {
         this.policy = policy.toLowerCase(Locale.ROOT);
         if (!this.policy.equals("legacy") && !this.policy.equals("balanced")) {
@@ -82,20 +105,38 @@ public class SqlCapacityFeedback {
             borrows += timer.count();
             micros += (long) timer.totalTime(TimeUnit.MICROSECONDS);
         }
-        int waiting = (int) metrics.find("hikaricp.connections.pending").gauges().stream()
-                .mapToDouble(Gauge::value).sum();
+        int waiting =
+                (int)
+                        metrics.find("hikaricp.connections.pending").gauges().stream()
+                                .mapToDouble(Gauge::value)
+                                .sum();
         var collector = backlog.getIfAvailable();
         var sample = collector == null ? null : collector.refreshInbox();
         boolean valid = sample != null && Double.isFinite(sample.pending());
         try {
-            List<?> values = redis.execute(REPORT, KEYS,
-                    delta(completed, previousCommits), delta(errors, previousErrors), Integer.toString(waiting),
-                    delta(borrows, previousBorrows), delta(micros, previousMicros),
-                    valid ? Long.toString((long) sample.pending()) : "-1",
-                    valid ? Long.toString((long) (sample.oldestSeconds() * 1000)) : "-1",
-                    Integer.toString(config.maxRate()), policy, delta(saturated, previousSaturated));
-            reading = new Reading(value(values, 0), value(values, 1) / 3, value(values, 2),
-                    value(values, 3), value(values, 4), value(values, 5), value(values, 6) / 1000);
+            List<?> values =
+                    redis.execute(
+                            REPORT,
+                            KEYS,
+                            delta(completed, previousCommits),
+                            delta(errors, previousErrors),
+                            Integer.toString(waiting),
+                            delta(borrows, previousBorrows),
+                            delta(micros, previousMicros),
+                            valid ? Long.toString((long) sample.pending()) : "-1",
+                            valid ? Long.toString((long) (sample.oldestSeconds() * 1000)) : "-1",
+                            Integer.toString(config.maxRate()),
+                            policy,
+                            delta(saturated, previousSaturated));
+            reading =
+                    new Reading(
+                            value(values, 0),
+                            value(values, 1) / 3,
+                            value(values, 2),
+                            value(values, 3),
+                            value(values, 4),
+                            value(values, 5),
+                            value(values, 6) / 1000);
         } catch (DataAccessException unavailable) {
             reading = Reading.UNKNOWN;
         } finally {

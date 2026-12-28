@@ -10,7 +10,16 @@ import java.util.StringJoiner;
 
 /** 入口诊断专用。只转发同步 JSON 响应，不缓存正文，也不提前刷新。 */
 final class ReceiptTiming extends HttpServletResponseWrapper {
-    private enum Failure { SESSION_BEFORE_FLUSH, SESSION_AFTER_FLUSH, WRITE, FLUSH, CHAIN, STATUS, NO_WRITE }
+    private enum Failure {
+        SESSION_BEFORE_FLUSH,
+        SESSION_AFTER_FLUSH,
+        WRITE,
+        FLUSH,
+        CHAIN,
+        STATUS,
+        NO_WRITE
+    }
+
     private Failure failure;
     private ServletOutputStream stream;
     private boolean started;
@@ -61,10 +70,36 @@ final class ReceiptTiming extends HttpServletResponseWrapper {
     // 全部时刻来自同一 JVM 的单调时钟。0 表示未观察到，错误响应的刷新不计入回执。
     String timeline() {
         if (renewStart == 0 && committed == 0 && hashStart == 0) return "";
-        String signal = signalLogStart == 0 ? "" : "VF_SIGNAL_NS " + signalLogStart + " " + signalLogEnd + " " + start + " ";
-        return signal + "VF_INBOX_HTTP " + renewStart + " " + renewEnd + " " + committed + " " + notified + " "
-                + resumed + " " + hashStart + " " + hashSent + " " + hashCallback + " " + hashEnd + " "
-                + (hashTimeout ? 1 : 0) + " " + flushStart + " " + flushEnd + " ";
+        String signal =
+                signalLogStart == 0
+                        ? ""
+                        : "VF_SIGNAL_NS " + signalLogStart + " " + signalLogEnd + " " + start + " ";
+        return signal
+                + "VF_INBOX_HTTP "
+                + renewStart
+                + " "
+                + renewEnd
+                + " "
+                + committed
+                + " "
+                + notified
+                + " "
+                + resumed
+                + " "
+                + hashStart
+                + " "
+                + hashSent
+                + " "
+                + hashCallback
+                + " "
+                + hashEnd
+                + " "
+                + (hashTimeout ? 1 : 0)
+                + " "
+                + flushStart
+                + " "
+                + flushEnd
+                + " ";
     }
 
     boolean started() {
@@ -96,19 +131,33 @@ final class ReceiptTiming extends HttpServletResponseWrapper {
         savesSinceLastIo += nanos;
         sessionSaves++;
         // 前置续期后 save 仍被调用，但没有 Redis 命令。保留真实的零次计数。
-        if (renewStart != 0 && sessionOperations == null) sessionOperations = new long[2 * PHASE_SIZE];
+        if (renewStart != 0 && sessionOperations == null)
+            sessionOperations = new long[2 * PHASE_SIZE];
         if (sessionOperations != null) sessionOperations[flushCalls == 0 ? 0 : PHASE_SIZE]++;
     }
 
-    void sessionSaveFailed(ClaimIngressTiming.SessionOperation operation, ClaimIngressTiming.SessionFailure cause,
-            long operationNanos, long saveNanos) {
+    void sessionSaveFailed(
+            ClaimIngressTiming.SessionOperation operation,
+            ClaimIngressTiming.SessionFailure cause,
+            long operationNanos,
+            long saveNanos) {
         // 同阶段多次失败只记首笔。后续保存异常不能覆盖最初的写出或刷新失败。
         boolean before = flushCalls == 0;
         if (!(before ? failureBeforeFlush : failureAfterFlush).isEmpty()) return;
         var stage = before ? Failure.SESSION_BEFORE_FLUSH : Failure.SESSION_AFTER_FLUSH;
         failed(stage);
-        String detail = "VF_SESSION_FAILURE " + stage + " " + (operation == null ? "UNKNOWN" : operation)
-                + " " + cause + " " + operationNanos + " " + saveNanos + " ";
+        String detail =
+                "VF_SESSION_FAILURE "
+                        + stage
+                        + " "
+                        + (operation == null ? "UNKNOWN" : operation)
+                        + " "
+                        + cause
+                        + " "
+                        + operationNanos
+                        + " "
+                        + saveNanos
+                        + " ";
         if (before) failureBeforeFlush = detail;
         else failureAfterFlush = detail;
     }
@@ -162,21 +211,43 @@ final class ReceiptTiming extends HttpServletResponseWrapper {
     public ServletOutputStream getOutputStream() throws IOException {
         if (stream != null) return stream;
         var delegate = super.getOutputStream();
-        stream = new ServletOutputStream() {
-            @Override public boolean isReady() { return delegate.isReady(); }
-            @Override public void setWriteListener(WriteListener listener) { delegate.setWriteListener(listener); }
-            @Override public void write(int b) throws IOException {
-                measure(false, () -> delegate.write(b));
-            }
-            @Override public void write(byte[] b, int off, int len) throws IOException {
-                measure(false, () -> delegate.write(b, off, len));
-            }
-            @Override public void write(ByteBuffer b) throws IOException {
-                measure(false, () -> delegate.write(b));
-            }
-            @Override public void flush() throws IOException { measure(true, delegate::flush); }
-            @Override public void close() throws IOException { measure(true, delegate::close); }
-        };
+        stream =
+                new ServletOutputStream() {
+                    @Override
+                    public boolean isReady() {
+                        return delegate.isReady();
+                    }
+
+                    @Override
+                    public void setWriteListener(WriteListener listener) {
+                        delegate.setWriteListener(listener);
+                    }
+
+                    @Override
+                    public void write(int b) throws IOException {
+                        measure(false, () -> delegate.write(b));
+                    }
+
+                    @Override
+                    public void write(byte[] b, int off, int len) throws IOException {
+                        measure(false, () -> delegate.write(b, off, len));
+                    }
+
+                    @Override
+                    public void write(ByteBuffer b) throws IOException {
+                        measure(false, () -> delegate.write(b));
+                    }
+
+                    @Override
+                    public void flush() throws IOException {
+                        measure(true, delegate::flush);
+                    }
+
+                    @Override
+                    public void close() throws IOException {
+                        measure(true, delegate::close);
+                    }
+                };
         return stream;
     }
 
@@ -185,7 +256,8 @@ final class ReceiptTiming extends HttpServletResponseWrapper {
         if (!completed) failed(Failure.CHAIN);
         else if (status != 202) failed(Failure.STATUS);
         else if (writeCalls == 0) failed(Failure.NO_WRITE);
-        if (failure != null) return failureBeforeFlush + failureAfterFlush + "VF_RECEIPT_FAILURE " + failure + " ";
+        if (failure != null)
+            return failureBeforeFlush + failureAfterFlush + "VF_RECEIPT_FAILURE " + failure + " ";
         if (ticketSign < 0 || responseBuild < 0) return "";
         long tail = end - lastEnd - savesSinceLastIo;
         String operations = "";
@@ -194,8 +266,33 @@ final class ReceiptTiming extends HttpServletResponseWrapper {
             for (long value : sessionOperations) fields.add(Long.toString(value));
             operations = fields.toString();
         }
-        return operations + "VF_RECEIPT_NS " + ticketSign + " " + responseBuild + " " + beforeWrite + " " + write + " "
-                + flush + " " + betweenWrites + " " + tail + " " + sessionBeforeFlush + " " + sessionAfterFlush
-                + " " + (end - start) + " " + writeCalls + " " + flushCalls + " " + sessionSaves + " ";
+        return operations
+                + "VF_RECEIPT_NS "
+                + ticketSign
+                + " "
+                + responseBuild
+                + " "
+                + beforeWrite
+                + " "
+                + write
+                + " "
+                + flush
+                + " "
+                + betweenWrites
+                + " "
+                + tail
+                + " "
+                + sessionBeforeFlush
+                + " "
+                + sessionAfterFlush
+                + " "
+                + (end - start)
+                + " "
+                + writeCalls
+                + " "
+                + flushCalls
+                + " "
+                + sessionSaves
+                + " ";
     }
 }

@@ -22,7 +22,8 @@ import java.util.stream.IntStream;
 final class ClaimVoucherBatchReader implements AutoCloseable {
     private static final long READ_TIMEOUT_MILLIS = 500;
 
-    private record Pending(VoucherOwnerKey owner, long queuedAt, CompletableFuture<VoucherDtos.Detail> result) {
+    private record Pending(
+            VoucherOwnerKey owner, long queuedAt, CompletableFuture<VoucherDtos.Detail> result) {
         Pending(VoucherOwnerKey owner) {
             this(owner, System.nanoTime(), new CompletableFuture<>());
         }
@@ -35,14 +36,23 @@ final class ClaimVoucherBatchReader implements AutoCloseable {
     private final List<Thread> loaders;
     private volatile boolean closed;
 
-    ClaimVoucherBatchReader(int batchSize, Duration batchWait, int loaderCount,
+    ClaimVoucherBatchReader(
+            int batchSize,
+            Duration batchWait,
+            int loaderCount,
             Function<List<VoucherOwnerKey>, Map<VoucherOwnerKey, VoucherDtos.Detail>> query) {
         this.batchSize = batchSize;
         this.batchWaitNanos = batchWait.toNanos();
         this.query = query;
-        loaders = IntStream.range(0, loaderCount)
-                .mapToObj(index -> Thread.ofPlatform().daemon().name("claim-voucher-batch-" + index).unstarted(this::run))
-                .toList();
+        loaders =
+                IntStream.range(0, loaderCount)
+                        .mapToObj(
+                                index ->
+                                        Thread.ofPlatform()
+                                                .daemon()
+                                                .name("claim-voucher-batch-" + index)
+                                                .unstarted(this::run))
+                        .toList();
         loaders.forEach(Thread::start);
     }
 
@@ -58,9 +68,11 @@ final class ClaimVoucherBatchReader implements AutoCloseable {
         var pending = submit(owner);
         var result = pending.result().orTimeout(READ_TIMEOUT_MILLIS, MILLISECONDS);
         // 超时或断连只撤销这一位持券人的请求。已经取走的批次仍由读取线程完成。
-        result.whenComplete((detail, failure) -> {
-            if (result.isCancelled() || failure instanceof TimeoutException) queue.remove(pending);
-        });
+        result.whenComplete(
+                (detail, failure) -> {
+                    if (result.isCancelled() || failure instanceof TimeoutException)
+                        queue.remove(pending);
+                });
         return result;
     }
 

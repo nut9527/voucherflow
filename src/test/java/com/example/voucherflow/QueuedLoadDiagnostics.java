@@ -1,5 +1,8 @@
 package com.example.voucherflow;
 
+import com.sun.management.OperatingSystemMXBean;
+import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.HikariPoolMXBean;
 import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.sql.SQLException;
@@ -13,16 +16,10 @@ import java.util.TreeMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-
-import org.springframework.dao.DataAccessException;
-import org.springframework.jdbc.core.JdbcTemplate;
-
-import com.sun.management.OperatingSystemMXBean;
-import com.zaxxer.hikari.HikariDataSource;
-import com.zaxxer.hikari.HikariPoolMXBean;
-
 import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingStream;
+import org.springframework.dao.DataAccessException;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /** 采集发压 JVM 和宿主机资源。独立门店模式下本 JVM 的连接池和提交数据仅代表压测驱动。 */
 final class QueuedLoadDiagnostics implements AutoCloseable {
@@ -57,21 +54,29 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
     static QueuedLoadDiagnostics start(JdbcTemplate jdbc) throws SQLException {
         var diagnostics = new QueuedLoadDiagnostics(jdbc);
         boolean api = Boolean.getBoolean("vf.load.apiDiagnostics");
-        boolean ingress = Boolean.getBoolean("vf.load.ingressDiagnostics") || Boolean.getBoolean("vf.load.workerDiagnostics");
+        boolean ingress =
+                Boolean.getBoolean("vf.load.ingressDiagnostics")
+                        || Boolean.getBoolean("vf.load.workerDiagnostics");
         if (!api && !ingress) return diagnostics;
         try {
             if (api) diagnostics.initialLocks = diagnostics.rowLocks();
-            var os = ManagementFactory.getOperatingSystemMXBean() instanceof OperatingSystemMXBean bean ? bean : null;
+            var os =
+                    ManagementFactory.getOperatingSystemMXBean()
+                                    instanceof OperatingSystemMXBean bean
+                            ? bean
+                            : null;
             // 锁快照可能阻塞超过一秒，不能让它遮住同时发生的宿主机资源变化。
             diagnostics.sampler = Executors.newScheduledThreadPool(api && ingress ? 2 : 1);
             if (ingress) {
                 diagnostics.latestHost = Map.of();
                 long origin = System.nanoTime();
-                diagnostics.sampler.scheduleAtFixedRate(() -> diagnostics.sampleHost(os, origin), 0, 1, TimeUnit.SECONDS);
+                diagnostics.sampler.scheduleAtFixedRate(
+                        () -> diagnostics.sampleHost(os, origin), 0, 1, TimeUnit.SECONDS);
             }
             if (api) {
                 var hikari = jdbc.getDataSource().unwrap(HikariDataSource.class);
-                diagnostics.startSampling(hikari.getHikariPoolMXBean(), hikari.getMaximumPoolSize(), os);
+                diagnostics.startSampling(
+                        hikari.getHikariPoolMXBean(), hikari.getMaximumPoolSize(), os);
             }
         } catch (SQLException | RuntimeException ex) {
             diagnostics.close();
@@ -81,16 +86,19 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
     }
 
     private RowLocks rowLocks() {
-        return jdbc.query("""
+        return jdbc.query(
+                """
                 SHOW GLOBAL STATUS WHERE Variable_name IN ('Innodb_row_lock_waits','Innodb_row_lock_time')
-                """, rs -> {
-            var counters = new TreeMap<String, Long>(String.CASE_INSENSITIVE_ORDER);
-            while (rs.next())
-                counters.put(rs.getString(1), rs.getLong(2));
-            if (counters.size() != 2)
-                throw new IllegalStateException("MySQL row lock counters are unavailable");
-            return new RowLocks(counters.get("Innodb_row_lock_waits"), counters.get("Innodb_row_lock_time"));
-        });
+                """,
+                rs -> {
+                    var counters = new TreeMap<String, Long>(String.CASE_INSENSITIVE_ORDER);
+                    while (rs.next()) counters.put(rs.getString(1), rs.getLong(2));
+                    if (counters.size() != 2)
+                        throw new IllegalStateException("MySQL row lock counters are unavailable");
+                    return new RowLocks(
+                            counters.get("Innodb_row_lock_waits"),
+                            counters.get("Innodb_row_lock_time"));
+                });
     }
 
     private void startSampling(HikariPoolMXBean pool, int capacity, OperatingSystemMXBean os) {
@@ -98,18 +106,26 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
         boolean full = Boolean.getBoolean("vf.load.lockSamples");
         if (sessions) deadlocks = new InboxDeadlockMonitor(jdbc);
         recording = new RecordingStream();
-        recording.enable(SOCKET_READ).withThreshold(Duration.ofMillis(THRESHOLD_MS)).withStackTrace();
+        recording
+                .enable(SOCKET_READ)
+                .withThreshold(Duration.ofMillis(THRESHOLD_MS))
+                .withStackTrace();
         recording.onEvent(SOCKET_READ, this::observeRead);
         recording.startAsync();
-        sampler.scheduleAtFixedRate(() -> {
-            poolSamples.add(Map.of(
-                    "sampleEpochMs", System.currentTimeMillis(),
-                    "active", pool.getActiveConnections(),
-                    "pending", pool.getThreadsAwaitingConnection(),
-                    "capacity", capacity));
-            if (sessions) sampleSessionsAndLocks();
-            else if (full) sampleDatabase(os);
-        }, 0, 1, TimeUnit.SECONDS);
+        sampler.scheduleAtFixedRate(
+                () -> {
+                    poolSamples.add(
+                            Map.of(
+                                    "sampleEpochMs", System.currentTimeMillis(),
+                                    "active", pool.getActiveConnections(),
+                                    "pending", pool.getThreadsAwaitingConnection(),
+                                    "capacity", capacity));
+                    if (sessions) sampleSessionsAndLocks();
+                    else if (full) sampleDatabase(os);
+                },
+                0,
+                1,
+                TimeUnit.SECONDS);
     }
 
     private static void cpu(Map<String, Object> sample, OperatingSystemMXBean os) {
@@ -126,14 +142,18 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
         sample.put("sampleEpochMs", System.currentTimeMillis());
         long delay = start - originNanos - TimeUnit.SECONDS.toNanos(hostSamples.size());
         sample.put("sampleDelayMs", Math.max(0, delay) / 1_000_000.0);
-        if (!hostSamples.isEmpty()) sample.put("intervalMs", (start - previousHostNanos) / 1_000_000.0);
+        if (!hostSamples.isEmpty())
+            sample.put("intervalMs", (start - previousHostNanos) / 1_000_000.0);
         previousHostNanos = start;
         try {
             ManagementFactory.getGarbageCollectorMXBeans().stream()
                     .mapToLong(GarbageCollectorMXBean::getCollectionTime)
-                    .filter(ms -> ms >= 0).reduce(Long::sum).ifPresent(ms -> sample.put("gcMs", ms));
+                    .filter(ms -> ms >= 0)
+                    .reduce(Long::sum)
+                    .ifPresent(ms -> sample.put("gcMs", ms));
             var jit = ManagementFactory.getCompilationMXBean();
-            if (jit != null && jit.isCompilationTimeMonitoringSupported()) sample.put("jitMs", jit.getTotalCompilationTime());
+            if (jit != null && jit.isCompilationTimeMonitoringSupported())
+                sample.put("jitMs", jit.getTotalCompilationTime());
             if (os != null) {
                 long free = os.getFreeMemorySize();
                 if (free >= 0) sample.put("hostFreeMemoryBytes", free);
@@ -161,9 +181,11 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
 
     // 复用驱动连接，在每秒中点取累计值，错开持续窗口第 10、50 秒的主库快照。
     void scheduleCommitIo(long startNanos) {
-        sampler.scheduleAtFixedRate(() -> sampleCommitIo(startNanos),
+        sampler.scheduleAtFixedRate(
+                () -> sampleCommitIo(startNanos),
                 startNanos + TimeUnit.MILLISECONDS.toNanos(500) - System.nanoTime(),
-                TimeUnit.SECONDS.toNanos(1), TimeUnit.NANOSECONDS);
+                TimeUnit.SECONDS.toNanos(1),
+                TimeUnit.NANOSECONDS);
     }
 
     void sampleCommitIo(long startNanos) {
@@ -175,7 +197,10 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
         sampleLogFiles(tick, start);
         try {
             // 统计服务端显式 COMMIT，不把 Hikari 等待或隐式提交算进来。
-            tick.put("explicitCommit", jdbc.queryForMap("""
+            tick.put(
+                    "explicitCommit",
+                    jdbc.queryForMap(
+                            """
                     SELECT COUNT_STAR AS attempts, SUM_TIMER_WAIT/1000000000 AS totalMs,
                            MAX_TIMER_WAIT/1000000000 AS maxMs
                     FROM performance_schema.events_statements_summary_global_by_event_name
@@ -191,17 +216,23 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
 
     // 与其他 MySQL 采样互斥，复用驱动的一条连接。上次拒绝在热门开场后第 25 秒。
     void sampleStore(long hotStartNanos) {
-        sampler.scheduleWithFixedDelay(new Runnable() {
-            long next;
-            @Override public void run() {
-                long now = System.nanoTime();
-                if (next != 0 && now < next) return;
-                long relativeMs = TimeUnit.NANOSECONDS.toMillis(now - hotStartNanos);
-                boolean focused = relativeMs >= 20_000 && relativeMs < 30_000;
-                next = now + TimeUnit.MILLISECONDS.toNanos(focused ? 40 : 250);
-                sampleDatabase(null, false, true);
-            }
-        }, 0, 40, TimeUnit.MILLISECONDS);
+        sampler.scheduleWithFixedDelay(
+                new Runnable() {
+                    long next;
+
+                    @Override
+                    public void run() {
+                        long now = System.nanoTime();
+                        if (next != 0 && now < next) return;
+                        long relativeMs = TimeUnit.NANOSECONDS.toMillis(now - hotStartNanos);
+                        boolean focused = relativeMs >= 20_000 && relativeMs < 30_000;
+                        next = now + TimeUnit.MILLISECONDS.toNanos(focused ? 40 : 250);
+                        sampleDatabase(null, false, true);
+                    }
+                },
+                0,
+                40,
+                TimeUnit.MILLISECONDS);
     }
 
     // 每次尝试均留一行，区分零阻塞、未采到和查询失败。驱动时钟与数据库时钟分别保留。
@@ -249,7 +280,8 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
         mysqlSampleTimeline.add(tick);
     }
 
-    private void sampleInstance(Map<String, Object> tick, OperatingSystemMXBean os, long afterLocks) {
+    private void sampleInstance(
+            Map<String, Object> tick, OperatingSystemMXBean os, long afterLocks) {
         try {
             sampleResources(os);
         } catch (DataAccessException error) {
@@ -264,7 +296,10 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
     private void sampleLogFiles(Map<String, Object> tick, long afterStatus) {
         try {
             // Performance Schema 时间以皮秒累计。MISC 含 sync、open、close 等，不能当作纯刷盘时间。
-            tick.put("logFileIo", jdbc.queryForList("""
+            tick.put(
+                    "logFileIo",
+                    jdbc.queryForList(
+                            """
                     SELECT UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS databaseEpochMs,
                            EVENT_NAME AS eventName, COUNT_WRITE AS writeCount, SUM_NUMBER_OF_BYTES_WRITE AS bytesWritten,
                            SUM_TIMER_WRITE/1000000000 AS writeWaitMs, COUNT_MISC AS miscOperations,
@@ -282,7 +317,8 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
 
     // 仅取本库其他活跃连接的事件类别。未开启等待采集时保留连接，空事件不能证明没有等待。
     private List<Map<String, Object>> sampleSessions() {
-        return jdbc.queryForList("""
+        return jdbc.queryForList(
+                """
                 SELECT TIMESTAMPDIFF(MICROSECOND,'1970-01-01 00:00:00',UTC_TIMESTAMP(6)) AS databaseEpochUs,
                        t.PROCESSLIST_ID AS connectionId, s.EVENT_NAME AS statementEvent,
                        s.TIMER_WAIT/1000000 AS statementElapsedUs,
@@ -314,18 +350,21 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
     }
 
     private void sampleResources(OperatingSystemMXBean os) {
-        var counters = jdbc.query("""
+        var counters =
+                jdbc.query(
+                        """
                 SHOW GLOBAL STATUS WHERE Variable_name IN
                   ('Threads_running','Innodb_data_pending_fsyncs','Innodb_data_fsyncs',
                    'Innodb_os_log_fsyncs','Innodb_os_log_pending_fsyncs','Innodb_os_log_written',
                    'Innodb_log_waits','Innodb_log_writes','Innodb_log_write_requests',
                    'Innodb_redo_log_current_lsn','Innodb_redo_log_flushed_to_disk_lsn',
                    'Innodb_row_lock_waits','Innodb_row_lock_time')
-                """, rs -> {
-            Map<String, Long> result = new TreeMap<>();
-            while (rs.next()) result.put(rs.getString(1), rs.getLong(2));
-            return result;
-        });
+                """,
+                        rs -> {
+                            Map<String, Long> result = new TreeMap<>();
+                            while (rs.next()) result.put(rs.getString(1), rs.getLong(2));
+                            return result;
+                        });
         var sample = new LinkedHashMap<String, Object>();
         sample.put("sampleEpochMs", System.currentTimeMillis());
         sample.put("mysqlGlobalStatus", counters);
@@ -336,22 +375,31 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
         } else if (!host.isEmpty()) {
             sample.put("cpuSampleEpochMs", host.get("sampleEpochMs"));
             if (host.containsKey("hostCpuLoad")) sample.put("hostCpuLoad", host.get("hostCpuLoad"));
-            if (host.containsKey("benchmarkJvmCpuLoad")) sample.put("benchmarkJvmCpuLoad", host.get("benchmarkJvmCpuLoad"));
+            if (host.containsKey("benchmarkJvmCpuLoad"))
+                sample.put("benchmarkJvmCpuLoad", host.get("benchmarkJvmCpuLoad"));
         }
         resourceSamples.add(sample);
     }
 
     // 按等待边查询，先匹配线程和事件号，再读取对应语句类别。当前语句不能代替已经丢失的持锁语句。
     private void sampleLocks(boolean full) {
-        String ages = full ? """
+        String ages =
+                full
+                        ? """
                 TIMESTAMPDIFF(MICROSECOND,a.trx_wait_started,NOW(6))/1000 AS waitingAgeMs,
                 TIMESTAMPDIFF(MICROSECOND,b.trx_started,NOW(6))/1000 AS blockerTransactionAgeMs,
-                """ : "";
-        String transactions = full ? """
+                """
+                        : "";
+        String transactions =
+                full
+                        ? """
                 LEFT JOIN information_schema.innodb_trx a ON a.trx_id=CAST(w.REQUESTING_ENGINE_TRANSACTION_ID AS CHAR)
                 LEFT JOIN information_schema.innodb_trx b ON b.trx_id=CAST(w.BLOCKING_ENGINE_TRANSACTION_ID AS CHAR)
-                """ : "";
-        lockSamples.addAll(jdbc.queryForList("""
+                """
+                        : "";
+        lockSamples.addAll(
+                jdbc.queryForList(
+                        """
                 SELECT STRAIGHT_JOIN UNIX_TIMESTAMP(CURRENT_TIMESTAMP(3))*1000 AS sampleEpochMs,
                        l.OBJECT_NAME AS tableName,l.INDEX_NAME AS indexName,
                        l.LOCK_TYPE AS lockType,l.LOCK_MODE AS lockMode,
@@ -392,21 +440,22 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
                   ON th.THREAD_ID=w.BLOCKING_THREAD_ID AND w.BLOCKING_EVENT_ID BETWEEN th.EVENT_ID AND th.END_EVENT_ID
                  AND (th.NESTING_EVENT_TYPE IS NULL OR th.NESTING_EVENT_TYPE<>'STATEMENT')
                 WHERE l.OBJECT_SCHEMA=DATABASE() LIMIT 16
-                """.formatted(ages, transactions)));
+                """
+                                .formatted(ages, transactions)));
     }
 
     private void observeRead(RecordedEvent event) {
         var trace = event.getStackTrace();
-        if (trace == null)
-            return;
+        if (trace == null) return;
         for (var frame : trace.getFrames()) {
-            if (!frame.isJavaFrame())
-                continue;
+            if (!frame.isJavaFrame()) continue;
             var method = frame.getMethod();
             if (method.getName().equals("commit")
                     && method.getType().getName().equals("com.mysql.cj.jdbc.ConnectionImpl")) {
-                commitReadNanos.computeIfAbsent(
-                        event.getEndTime().getEpochSecond(), ignored -> new LongSummaryStatistics())
+                commitReadNanos
+                        .computeIfAbsent(
+                                event.getEndTime().getEpochSecond(),
+                                ignored -> new LongSummaryStatistics())
                         .accept(event.getDuration().toNanos());
                 return;
             }
@@ -421,11 +470,22 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
         sampler.close();
         if (recording == null) return Map.of("hostSamples", hostSamples);
         recording.stop();
-        var slowReads = commitReadNanos.entrySet().stream().map(entry -> {
-            var stats = entry.getValue();
-            return Map.of("endEpochSecond", entry.getKey(), "count", stats.getCount(),
-                    "maxMs", stats.getMax() / 1_000_000.0, "totalMs", stats.getSum() / 1_000_000.0);
-        }).toList();
+        var slowReads =
+                commitReadNanos.entrySet().stream()
+                        .map(
+                                entry -> {
+                                    var stats = entry.getValue();
+                                    return Map.of(
+                                            "endEpochSecond",
+                                            entry.getKey(),
+                                            "count",
+                                            stats.getCount(),
+                                            "maxMs",
+                                            stats.getMax() / 1_000_000.0,
+                                            "totalMs",
+                                            stats.getSum() / 1_000_000.0);
+                                })
+                        .toList();
         var result = new LinkedHashMap<>(databaseReport());
         if (latestHost != null) result.put("hostSamples", hostSamples);
         result.put("hikari", poolSamples);
@@ -438,10 +498,23 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
     }
 
     Map<String, Object> databaseReport() {
-        return Map.of("lockSamples", lockSamples, "lockSampleFailures", lockSampleFailures,
-                "lockSampleError", lockSampleError, "resourceSamples", resourceSamples,
-                "resourceSampleFailures", resourceSampleFailures, "fileIoSampleFailures", fileIoSampleFailures,
-                "sessionSampleFailures", sessionSampleFailures, "mysqlSampleTimeline", mysqlSampleTimeline);
+        return Map.of(
+                "lockSamples",
+                lockSamples,
+                "lockSampleFailures",
+                lockSampleFailures,
+                "lockSampleError",
+                lockSampleError,
+                "resourceSamples",
+                resourceSamples,
+                "resourceSampleFailures",
+                resourceSampleFailures,
+                "fileIoSampleFailures",
+                fileIoSampleFailures,
+                "sessionSampleFailures",
+                sessionSampleFailures,
+                "mysqlSampleTimeline",
+                mysqlSampleTimeline);
     }
 
     @Override
@@ -450,7 +523,6 @@ final class QueuedLoadDiagnostics implements AutoCloseable {
             sampler.shutdownNow();
             sampler.close();
         }
-        if (recording != null)
-            recording.close();
+        if (recording != null) recording.close();
     }
 }

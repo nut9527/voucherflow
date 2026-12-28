@@ -58,9 +58,15 @@ final class ClaimInboxProcessor {
     private final Counter confirmed;
     private final Counter misses;
 
-    ClaimInboxProcessor(CampaignMapper campaigns, ClaimInboxWorkerMapper inbox, LocalClaimBatchWriter writer,
-            StockUnitPool stock, ClaimDecisions decisions, TransactionTemplate template,
-            Optional<InboxResultPublisher> publisher, MeterRegistry metrics,
+    ClaimInboxProcessor(
+            CampaignMapper campaigns,
+            ClaimInboxWorkerMapper inbox,
+            LocalClaimBatchWriter writer,
+            StockUnitPool stock,
+            ClaimDecisions decisions,
+            TransactionTemplate template,
+            Optional<InboxResultPublisher> publisher,
+            MeterRegistry metrics,
             @Value("${voucherflow.messaging.inbox-sellout-enabled:false}") boolean protectSellout) {
         this.campaigns = campaigns;
         this.inbox = inbox;
@@ -97,14 +103,17 @@ final class ClaimInboxProcessor {
             }
         } catch (IllegalStateException | DuplicateKeyException unsafe) {
             // 无法证明归属或库存安全。单独提交活动退避，不能把整批改成业务拒绝。
-            if (recover) transaction.executeWithoutResult(status -> {
-                campaigns.lockById(campaignId).orElseThrow();
-                inbox.pauseCampaign(campaignId);
-            });
+            if (recover)
+                transaction.executeWithoutResult(
+                        status -> {
+                            campaigns.lockById(campaignId).orElseThrow();
+                            inbox.pauseCampaign(campaignId);
+                        });
             throw unsafe;
         }
         if (outcome.marked()) confirmed.increment();
-        if (publisher == null) decisions.publishCommittedBatch(ClaimDispatch.SQL_INBOX, outcome.completed());
+        if (publisher == null)
+            decisions.publishCommittedBatch(ClaimDispatch.SQL_INBOX, outcome.completed());
         else if (!outcome.completed().isEmpty()) publisher.committed(outcome.completed());
         return outcome.completed().size();
     }
@@ -120,26 +129,32 @@ final class ClaimInboxProcessor {
     }
 
     private Outcome commit(long campaignId, Supplier<Outcome> work) {
-        var attempt = new TransactionCallback<Outcome>() {
-            private Outcome candidate;
+        var attempt =
+                new TransactionCallback<Outcome>() {
+                    private Outcome candidate;
 
-            @Override
-            public Outcome doInTransaction(TransactionStatus status) {
-                candidate = work.get();
-                return candidate;
-            }
-        };
+                    @Override
+                    public Outcome doInTransaction(TransactionStatus status) {
+                        candidate = work.get();
+                        return candidate;
+                    }
+                };
         for (int retry = 0; ; retry++) {
             try {
                 return transaction.execute(attempt);
             } catch (TransactionException | DataAccessException failure) {
                 if (attempt.candidate == null) {
-                    if (retry == 0 && failure instanceof PessimisticLockingFailureException) continue;
+                    if (retry == 0 && failure instanceof PessimisticLockingFailureException)
+                        continue;
                     throw failure;
                 }
                 // 事务体已返回，提交应答丢失时只认原号的已提交终态，不能重放本批。
-                var ids = attempt.candidate.completed().stream().map(c -> c.claimId().toString()).toList();
-                if (ids.isEmpty() || inbox.confirmedCount(campaignId, ids) != ids.size()) throw failure;
+                var ids =
+                        attempt.candidate.completed().stream()
+                                .map(c -> c.claimId().toString())
+                                .toList();
+                if (ids.isEmpty() || inbox.confirmedCount(campaignId, ids) != ids.size())
+                    throw failure;
                 return attempt.candidate;
             }
         }
@@ -151,14 +166,16 @@ final class ClaimInboxProcessor {
         var batch = inbox.lockOriginal(campaignId, original);
         if (batch.isEmpty()) return IDLE;
         if (!original.containsAll(batch) || inbox.hasDecision(campaignId, batch)) {
-            throw new IllegalStateException("SQL inbox ownership or decision changed during recovery");
+            throw new IllegalStateException(
+                    "SQL inbox ownership or decision changed during recovery");
         }
         var slots = inbox.lockSlots(campaignId, batch);
         requireRows(slots.size(), batch.size());
         var free = new HashSet<Integer>();
-        slots.forEach(slot -> {
-            if (!slot.occupied()) free.add(slot.slotId());
-        });
+        slots.forEach(
+                slot -> {
+                    if (!slot.occupied()) free.add(slot.slotId());
+                });
         var broken = batch.stream().filter(row -> free.contains(row.slotId())).toList();
         if (!broken.isEmpty()) {
             requireRows(inbox.isolate(campaignId, broken), broken.size());
@@ -223,11 +240,13 @@ final class ClaimInboxProcessor {
         // 与准入、分配和补货持有的活动共享锁互斥。库存单元和未生成配额均已在本事务复核。
         boolean mark = protectSellout && !inbox.soldOut(campaignId);
         if (mark) requireRows(inbox.confirmSellout(campaignId), 1);
-        var rejected = reject(campaignId, batch, commands(campaignId, batch), ErrorCode.OUT_OF_STOCK);
+        var rejected =
+                reject(campaignId, batch, commands(campaignId, batch), ErrorCode.OUT_OF_STOCK);
         return new Outcome(rejected.completed(), false, mark);
     }
 
-    private Outcome reject(long campaignId, List<Pending> batch, List<ClaimCommand> commands, ErrorCode failure) {
+    private Outcome reject(
+            long campaignId, List<Pending> batch, List<ClaimCommand> commands, ErrorCode failure) {
         writer.writeInboxRejections(campaignId, commands, failure);
         finish(campaignId, batch, batch.size());
         return new Outcome(commands, false);
@@ -237,7 +256,8 @@ final class ClaimInboxProcessor {
         var batch = original.subList(0, completed);
         if (publisher != null) {
             // 活动内每个 PENDING 行独占一个席位。两张表各更新 N 行才允许整批提交。
-            if (inbox.finishAndRelease(campaignId, batch) != completed * 2) throw new SlotMismatch(original);
+            if (inbox.finishAndRelease(campaignId, batch) != completed * 2)
+                throw new SlotMismatch(original);
             return;
         }
         requireRows(inbox.finish(campaignId, batch), batch.size());
@@ -249,7 +269,8 @@ final class ClaimInboxProcessor {
     }
 
     private static CampaignRow requireInboxRoute(CampaignRow campaign) {
-        if (campaign.getClaimDispatch() != ClaimDispatch.SQL_INBOX || campaign.getClaimMode() != ClaimMode.QUEUED
+        if (campaign.getClaimDispatch() != ClaimDispatch.SQL_INBOX
+                || campaign.getClaimMode() != ClaimMode.QUEUED
                 || campaign.getFulfillmentMode() != FulfillmentMode.LOCAL
                 || campaign.getClaimEngineVersion() != CampaignRow.UNIT_POOL_ENGINE) {
             throw new IllegalStateException("Claim dispatch does not match the SQL inbox worker");
@@ -258,16 +279,26 @@ final class ClaimInboxProcessor {
     }
 
     private static List<ClaimCommand> commands(long campaignId, List<Pending> batch) {
-        return batch.stream().map(pending -> {
-            var command = new ClaimCommand(campaignId, pending.userId(), pending.acceptedAt(), ClaimCommand.UNIT_POOL);
-            if (!command.claimId().toString().equals(pending.claimId())) {
-                throw new IllegalStateException("SQL inbox claim identity mismatch");
-            }
-            return command;
-        }).toList();
+        return batch.stream()
+                .map(
+                        pending -> {
+                            var command =
+                                    new ClaimCommand(
+                                            campaignId,
+                                            pending.userId(),
+                                            pending.acceptedAt(),
+                                            ClaimCommand.UNIT_POOL);
+                            if (!command.claimId().toString().equals(pending.claimId())) {
+                                throw new IllegalStateException(
+                                        "SQL inbox claim identity mismatch");
+                            }
+                            return command;
+                        })
+                .toList();
     }
 
     private static void requireRows(int actual, int expected) {
-        if (actual != expected) throw new IllegalStateException("SQL inbox batch state changed while locked");
+        if (actual != expected)
+            throw new IllegalStateException("SQL inbox batch state changed while locked");
     }
 }

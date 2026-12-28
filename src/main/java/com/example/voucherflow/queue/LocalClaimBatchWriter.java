@@ -1,8 +1,8 @@
 package com.example.voucherflow.queue;
 
 import com.example.voucherflow.campaign.mapper.CampaignMapper;
-import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.campaign.model.CampaignRow;
+import com.example.voucherflow.campaign.model.ClaimDispatch;
 import com.example.voucherflow.campaign.model.ClaimMode;
 import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.ErrorCode;
@@ -32,16 +32,21 @@ final class LocalClaimBatchWriter {
     private final StockUnitPool stockUnits;
     private final org.springframework.util.ConcurrentLruCache<Long, Integer> bucketCounts;
 
-    LocalClaimBatchWriter(CampaignMapper campaigns, InventoryService inventory, LocalClaimBatchMapper batch,
-            LocalIssueWriter localIssues, StockUnitPool stockUnits) {
+    LocalClaimBatchWriter(
+            CampaignMapper campaigns,
+            InventoryService inventory,
+            LocalClaimBatchMapper batch,
+            LocalIssueWriter localIssues,
+            StockUnitPool stockUnits) {
         this.campaigns = campaigns;
         this.inventory = inventory;
         this.batch = batch;
         this.localIssues = localIssues;
         this.stockUnits = stockUnits;
         // 发布后的分桶数固定。缓存仅用于调度，扣库存仍在事务内核对真实活动。
-        bucketCounts = new org.springframework.util.ConcurrentLruCache<>(1024,
-                id -> campaigns.localQueueBucketCount(id).orElse(0));
+        bucketCounts =
+                new org.springframework.util.ConcurrentLruCache<>(
+                        1024, id -> campaigns.localQueueBucketCount(id).orElse(0));
     }
 
     int routingBucket(ClaimCommand command) {
@@ -59,7 +64,8 @@ final class LocalClaimBatchWriter {
             return false;
         }
         var campaign = campaigns.shareById(campaignId).orElse(null);
-        if (campaign == null || campaign.getClaimMode() != ClaimMode.QUEUED
+        if (campaign == null
+                || campaign.getClaimMode() != ClaimMode.QUEUED
                 || campaign.getFulfillmentMode() != FulfillmentMode.LOCAL
                 || campaign.getClaimDispatch() != ClaimDispatch.BROKER
                 || campaign.getClaimEngineVersion() != commands.getFirst().engineVersion()) {
@@ -81,7 +87,8 @@ final class LocalClaimBatchWriter {
                 orders.add(new Allocation(key.userId(), bucket, UUID.randomUUID().toString()));
             }
             for (var item : quantities.entrySet()) {
-                if (!inventory.tryIssueBucketInCurrentTransaction(campaign, item.getKey(), item.getValue())) {
+                if (!inventory.tryIssueBucketInCurrentTransaction(
+                        campaign, item.getKey(), item.getValue())) {
                     return false;
                 }
             }
@@ -107,8 +114,10 @@ final class LocalClaimBatchWriter {
             stockUnits.consume(campaign, assignments);
             var claims = keys.stream().collect(Collectors.toMap(Key::userId, Key::claimId));
             var issued = localIssues.issueInbox(campaign, keys.stream().map(Key::userId).toList());
-            var decisions = issued.stream()
-                    .map(o -> new Issued(claims.get(o.userId()), o.userId(), o.id())).toList();
+            var decisions =
+                    issued.stream()
+                            .map(o -> new Issued(claims.get(o.userId()), o.userId(), o.id()))
+                            .toList();
             requireRows(batch.insertDecisions(id, decisions), count);
             return count;
         }
@@ -120,16 +129,22 @@ final class LocalClaimBatchWriter {
     }
 
     void writeInboxRejections(long campaignId, List<ClaimCommand> commands, ErrorCode reason) {
-        requireRows(batch.insertRejections(campaignId, keys(commands), reason.name()), commands.size());
+        requireRows(
+                batch.insertRejections(campaignId, keys(commands), reason.name()), commands.size());
     }
 
     private static List<Key> keys(List<ClaimCommand> commands) {
-        return commands.stream().sorted(Comparator.comparingLong(ClaimCommand::userId))
-                .map(c -> new Key(c.userId(), c.claimId().toString())).toList();
+        return commands.stream()
+                .sorted(Comparator.comparingLong(ClaimCommand::userId))
+                .map(c -> new Key(c.userId(), c.claimId().toString()))
+                .toList();
     }
 
-    private static void allocateUnits(List<Key> keys, List<StockUnitPool.Unit> units,
-            List<Allocation> orders, List<StockUnitPool.Assignment> assignments) {
+    private static void allocateUnits(
+            List<Key> keys,
+            List<StockUnitPool.Unit> units,
+            List<Allocation> orders,
+            List<StockUnitPool.Assignment> assignments) {
         for (int i = 0; i < keys.size(); i++) {
             long user = keys.get(i).userId();
             var unit = units.get(i);
@@ -138,7 +153,10 @@ final class LocalClaimBatchWriter {
         }
     }
 
-    private boolean writeOrders(CampaignRow campaign, List<Key> keys, List<Allocation> orders,
+    private boolean writeOrders(
+            CampaignRow campaign,
+            List<Key> keys,
+            List<Allocation> orders,
             List<StockUnitPool.Assignment> assignments) {
         long campaignId = campaign.getId();
         int size = keys.size();
@@ -157,7 +175,8 @@ final class LocalClaimBatchWriter {
 
     private static void requireRows(int actual, int expected) {
         if (actual != expected) {
-            throw new IllegalStateException("Expected " + expected + " local claim rows, wrote " + actual);
+            throw new IllegalStateException(
+                    "Expected " + expected + " local claim rows, wrote " + actual);
         }
     }
 }

@@ -26,14 +26,16 @@ public class AdminFulfillmentController {
 
     @GetMapping("/stores/{storeId}/settlement")
     public ApiResponse<FulfillmentOperationsQuery.Settlement> settlement(
-            @PathVariable long storeId, @RequestParam(required = false) Long campaignId,
+            @PathVariable long storeId,
+            @RequestParam(required = false) Long campaignId,
             @RequestParam(required = false) Instant asOf) {
         return ApiResponse.ok(operations.settlement(storeId, campaignId, asOf));
     }
 
     @GetMapping("/claims/{claimId}")
     public ApiResponse<FulfillmentOperationsQuery.ClaimTrace> claim(
-            @PathVariable UUID claimId, @RequestParam(defaultValue = "false") boolean includeUnconfirmed) {
+            @PathVariable UUID claimId,
+            @RequestParam(defaultValue = "false") boolean includeUnconfirmed) {
         return ApiResponse.ok(operations.claim(claimId, includeUnconfirmed));
     }
 

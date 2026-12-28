@@ -30,7 +30,8 @@ public record CampaignMetadata(
         ClaimDispatch claimDispatch) {
     public CampaignMetadata {
         if (claimMode == null) claimMode = ClaimMode.DIRECT;
-        if (claimEngineVersion == null || claimEngineVersion == 0) claimEngineVersion = CampaignRow.COUNTED_ENGINE;
+        if (claimEngineVersion == null || claimEngineVersion == 0)
+            claimEngineVersion = CampaignRow.COUNTED_ENGINE;
         if (id < 1
                 || name == null
                 || description == null

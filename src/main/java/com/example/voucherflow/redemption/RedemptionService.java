@@ -11,8 +11,8 @@ import com.example.voucherflow.redemption.model.VoucherRow;
 import com.example.voucherflow.redemption.model.VoucherStatus;
 import java.util.Objects;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 在同一事务内核销券并生成回执，重复核销返回首次回执。 */
 @Service

@@ -36,8 +36,19 @@ class StockUnitRefillTest {
         var metrics = new SimpleMeterRegistry();
         var units = mock(StockUnitMapper.class);
         var campaigns = mock(CampaignMapper.class);
-        var pool = new StockUnitPool(units, campaigns, new TransactionTemplate(manager),
-                mock(ClaimQueueProperties.class), Clock.systemUTC(), metrics, "UNIT_POOL", true, true, 4, 8);
+        var pool =
+                new StockUnitPool(
+                        units,
+                        campaigns,
+                        new TransactionTemplate(manager),
+                        mock(ClaimQueueProperties.class),
+                        Clock.systemUTC(),
+                        metrics,
+                        "UNIT_POOL",
+                        true,
+                        true,
+                        4,
+                        8);
 
         var active = new CampaignRow();
         active.setStatus(CampaignStatus.ACTIVE);
@@ -48,7 +59,8 @@ class StockUnitRefillTest {
         var ready = new Bucket(1, 1);
         var low = new Bucket(1, 2);
         var disappeared = new Bucket(2, 0);
-        when(units.refillCandidates(4, 64, false, true)).thenReturn(List.of(locked, ready, low, disappeared));
+        when(units.refillCandidates(4, 64, false, true))
+                .thenReturn(List.of(locked, ready, low, disappeared));
         when(units.lockQuota(locked)).thenReturn(Optional.empty());
         when(units.lockQuota(ready)).thenReturn(Optional.of(new Quota(9, 6)));
         when(units.availableUnits(ready)).thenReturn(4);

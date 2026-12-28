@@ -28,15 +28,19 @@ public interface ClaimInboxWorkerMapper {
         }
     }
 
-    Optional<LockedBatch> lockDueBatch(@Param("campaignId") long campaignId, @Param("limit") int limit);
+    Optional<LockedBatch> lockDueBatch(
+            @Param("campaignId") long campaignId, @Param("limit") int limit);
 
     List<Pending> lockDue(@Param("campaignId") long campaignId, @Param("limit") int limit);
 
-    List<Pending> lockOriginal(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
+    List<Pending> lockOriginal(
+            @Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
 
-    List<Slot> lockSlots(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
+    List<Slot> lockSlots(
+            @Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
 
-    boolean hasDecision(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
+    boolean hasDecision(
+            @Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
 
     int confirmedCount(@Param("campaignId") long campaignId, @Param("ids") List<String> ids);
 
@@ -54,7 +58,8 @@ public interface ClaimInboxWorkerMapper {
 
     int release(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
 
-    int finishAndRelease(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
+    int finishAndRelease(
+            @Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
 
     int retryLater(@Param("campaignId") long campaignId, @Param("claims") List<Pending> claims);
 }

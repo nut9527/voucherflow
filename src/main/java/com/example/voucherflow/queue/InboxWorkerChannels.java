@@ -11,8 +11,10 @@ import org.springframework.data.redis.core.script.RedisScript;
 /** 只在提示发送线程上访问。频道不持久化，订阅连接断开后 Redis 自动移除。 */
 final class InboxWorkerChannels {
     static final String PREFIX = "vf:claim:inbox:ready:v2:";
-    private static final Pattern WORKER = Pattern.compile(Pattern.quote(PREFIX)
-            + "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}");
+    private static final Pattern WORKER =
+            Pattern.compile(
+                    Pattern.quote(PREFIX)
+                            + "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}");
     private static final RedisScript<List> DISCOVER =
             RedisScript.of("return redis.call('PUBSUB','CHANNELS',ARGV[1])", List.class);
 
@@ -26,8 +28,9 @@ final class InboxWorkerChannels {
     InboxWorkerChannels(StringRedisTemplate redis) {
         this.redis = redis;
         // 集群的 CHANNELS 只有单节点视图，沿用公共频道。
-        singlePrimary = redis.getConnectionFactory() instanceof LettuceConnectionFactory factory
-                && !factory.isClusterAware();
+        singlePrimary =
+                redis.getConnectionFactory() instanceof LettuceConnectionFactory factory
+                        && !factory.isClusterAware();
     }
 
     boolean sendToOne(String campaign) {
@@ -52,8 +55,12 @@ final class InboxWorkerChannels {
         try {
             List<?> channels = redis.execute(DISCOVER, List.of(), PREFIX + "*");
             if (channels == null) return List.of();
-            return channels.stream().filter(String.class::isInstance).map(String.class::cast)
-                    .filter(WORKER.asMatchPredicate()).sorted().toList();
+            return channels.stream()
+                    .filter(String.class::isInstance)
+                    .map(String.class::cast)
+                    .filter(WORKER.asMatchPredicate())
+                    .sorted()
+                    .toList();
         } catch (RuntimeException unavailable) {
             // ACL 不允许发现时仍允许仅有 PUBLISH 权限的旧部署发送提示。
             return List.of();

@@ -47,20 +47,28 @@ class InboxResultPublisherTest {
         var resume = new CountDownLatch(1);
         var published = new ConcurrentLinkedQueue<ClaimCommand>();
         var worker = Thread.currentThread();
-        doAnswer(invocation -> {
-            assertThat(Thread.currentThread()).isSameAs(worker);
-            return null;
-        }).when(decisions).recordCommittedBatch(eq(SQL_INBOX), anyList());
-        doAnswer(invocation -> {
-            List<ClaimCommand> commands = invocation.getArgument(0);
-            if (commands.equals(batch(1))) {
-                busy.countDown();
-                if (!resume.await(5, TimeUnit.SECONDS)) return ClaimResultSignals.Publication.FAILED;
-            }
-            if (commands.equals(batch(66))) assertThat(Thread.currentThread()).isSameAs(worker);
-            published.addAll(commands);
-            return ClaimResultSignals.Publication.PUBLISHED;
-        }).when(decisions).publishResults(anyList());
+        doAnswer(
+                        invocation -> {
+                            assertThat(Thread.currentThread()).isSameAs(worker);
+                            return null;
+                        })
+                .when(decisions)
+                .recordCommittedBatch(eq(SQL_INBOX), anyList());
+        doAnswer(
+                        invocation -> {
+                            List<ClaimCommand> commands = invocation.getArgument(0);
+                            if (commands.equals(batch(1))) {
+                                busy.countDown();
+                                if (!resume.await(5, TimeUnit.SECONDS))
+                                    return ClaimResultSignals.Publication.FAILED;
+                            }
+                            if (commands.equals(batch(66)))
+                                assertThat(Thread.currentThread()).isSameAs(worker);
+                            published.addAll(commands);
+                            return ClaimResultSignals.Publication.PUBLISHED;
+                        })
+                .when(decisions)
+                .publishResults(anyList());
 
         var publisher = new InboxResultPublisher(decisions, metrics);
         try {
@@ -69,20 +77,27 @@ class InboxResultPublisherTest {
             verify(decisions).recordCommittedBatch(SQL_INBOX, batch(1));
             for (int i = 2; i <= 66; i++) publisher.committed(batch(i));
             assertThat(published).containsExactlyElementsOf(batch(66));
-            assertThat(metrics.get("vf.claim.inbox.publish.synchronous").counter().count()).isEqualTo(1);
+            assertThat(metrics.get("vf.claim.inbox.publish.synchronous").counter().count())
+                    .isEqualTo(1);
         } finally {
             resume.countDown();
             publisher.stop();
         }
-        assertThat(published).containsExactlyInAnyOrderElementsOf(
-                LongStream.rangeClosed(1, 66).mapToObj(i -> batch(i).getFirst()).toList());
-        verify(decisions).publishResults(LongStream.rangeClosed(2, 5).mapToObj(i -> batch(i).getFirst()).toList());
+        assertThat(published)
+                .containsExactlyInAnyOrderElementsOf(
+                        LongStream.rangeClosed(1, 66).mapToObj(i -> batch(i).getFirst()).toList());
+        verify(decisions)
+                .publishResults(
+                        LongStream.rangeClosed(2, 5).mapToObj(i -> batch(i).getFirst()).toList());
     }
 
     @Test
     void failedNotificationDoesNotRepeatTheDecisionOrKillTheConsumer() {
-        doThrow(new IllegalStateException("publication failed")).when(decisions).publishResults(batch(1));
-        when(decisions.publishResults(batch(2))).thenReturn(ClaimResultSignals.Publication.PUBLISHED);
+        doThrow(new IllegalStateException("publication failed"))
+                .when(decisions)
+                .publishResults(batch(1));
+        when(decisions.publishResults(batch(2)))
+                .thenReturn(ClaimResultSignals.Publication.PUBLISHED);
         var publisher = new InboxResultPublisher(decisions, metrics);
         try {
             publisher.committed(batch(1));
@@ -99,12 +114,25 @@ class InboxResultPublisherTest {
     @Test
     void caughtRedisFailureWakesLocalWaiterButDoesNotReportCrossInstancePublication() {
         var redis = mock(StringRedisTemplate.class);
-        when(redis.execute(ArgumentMatchers.<RedisScript<Long>>any(), anyList(), any(Object[].class)))
+        when(redis.execute(
+                        ArgumentMatchers.<RedisScript<Long>>any(), anyList(), any(Object[].class)))
                 .thenThrow(new DataAccessResourceFailureException("offline"));
         var waiters = new ClaimResultWaiters(2, metrics);
         var signals = new ClaimResultSignals(redis, waiters, true, metrics);
-        var actual = new ClaimDecisions(null, new TransactionTemplate(mock(PlatformTransactionManager.class)),
-                null, null, null, Clock.systemUTC(), metrics, null, mock(ClaimStatusCache.class), signals, null, null);
+        var actual =
+                new ClaimDecisions(
+                        null,
+                        new TransactionTemplate(mock(PlatformTransactionManager.class)),
+                        null,
+                        null,
+                        null,
+                        Clock.systemUTC(),
+                        metrics,
+                        null,
+                        mock(ClaimStatusCache.class),
+                        signals,
+                        null,
+                        null);
         var logger = (Logger) LoggerFactory.getLogger("vf.load.claimCommit");
         var previous = logger.getLevel();
         var logs = new ListAppender<ILoggingEvent>();
@@ -119,10 +147,12 @@ class InboxResultPublisherTest {
                 publisher.stop();
             }
             assertThat(local.signal()).isCompleted();
-            assertThat(metrics.get("vf.claim.result.signal.publish.errors").counter().count()).isEqualTo(1);
+            assertThat(metrics.get("vf.claim.result.signal.publish.errors").counter().count())
+                    .isEqualTo(1);
             assertThat(metrics.get("vf.claim.inbox.publish.errors").counter().count()).isEqualTo(1);
             assertThat(metrics.get("vf.claim.inbox.publish.time").timer().count()).isZero();
-            assertThat(logs.list).extracting(ILoggingEvent::getFormattedMessage)
+            assertThat(logs.list)
+                    .extracting(ILoggingEvent::getFormattedMessage)
                     .anyMatch(line -> line.startsWith("VF_CLAIM_COMMITTED "))
                     .noneMatch(line -> line.startsWith("VF_INBOX_PUBLISHED "));
         } finally {

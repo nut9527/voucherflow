@@ -1,5 +1,10 @@
 package com.example.voucherflow.infrastructure;
 
+import io.lettuce.core.RedisFuture;
+import io.lettuce.core.event.command.CommandListener;
+import io.lettuce.core.event.command.CommandStartedEvent;
+import io.lettuce.core.protocol.CommandType;
+import io.lettuce.core.protocol.CommandWrapper;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CancellationException;
@@ -7,17 +12,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.function.LongSupplier;
-
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
 import org.springframework.stereotype.Component;
-
-import io.lettuce.core.RedisFuture;
-import io.lettuce.core.event.command.CommandListener;
-import io.lettuce.core.event.command.CommandStartedEvent;
-import io.lettuce.core.protocol.CommandType;
-import io.lettuce.core.protocol.CommandWrapper;
 
 /** 各压测进程的 Lettuce 客户端观测。只保留命令类型和统计量，不读取键、参数、结果或错误文本。 */
 @Component
@@ -60,20 +58,37 @@ final class ClaimLoadRedisCommands implements BeanPostProcessor, CommandListener
         peak.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
         long start = nanos.getAsLong();
         // 从命令写入到客户端 Future 完成，含客户端排队及网络时间。取消也必须归还在途计数。
-        future.whenComplete((ignored, error) -> {
-            long elapsed = nanos.getAsLong() - start;
-            inFlight.decrementAndGet();
-            counts.elapsed.add(elapsed);
-            if (elapsed > 100_000_000L) counts.slow.increment();
-            if (error != null) counts.failed.increment();
-            if (error instanceof CancellationException) counts.cancelled.increment();
-            counts.completed.increment();
-        });
+        future.whenComplete(
+                (ignored, error) -> {
+                    long elapsed = nanos.getAsLong() - start;
+                    inFlight.decrementAndGet();
+                    counts.elapsed.add(elapsed);
+                    if (elapsed > 100_000_000L) counts.slow.increment();
+                    if (error != null) counts.failed.increment();
+                    if (error instanceof CancellationException) counts.cancelled.increment();
+                    counts.completed.increment();
+                });
     }
 
-    record Totals(long started, long completed, long failed, long cancelled, long over100Ms, double totalMs) {}
-    record Snapshot(long started, long completed, long failed, long cancelled, long over100Ms, double totalMs,
-            int inFlight, int peakInFlight, long untracked, Map<String, Totals> byType) {}
+    record Totals(
+            long started,
+            long completed,
+            long failed,
+            long cancelled,
+            long over100Ms,
+            double totalMs) {}
+
+    record Snapshot(
+            long started,
+            long completed,
+            long failed,
+            long cancelled,
+            long over100Ms,
+            double totalMs,
+            int inFlight,
+            int peakInFlight,
+            long untracked,
+            Map<String, Totals> byType) {}
 
     private static final class Counts {
         final LongAdder started = new LongAdder();
@@ -84,8 +99,13 @@ final class ClaimLoadRedisCommands implements BeanPostProcessor, CommandListener
         final LongAdder elapsed = new LongAdder();
 
         Totals totals() {
-            return new Totals(started.sum(), completed.sum(), failed.sum(), cancelled.sum(),
-                    slow.sum(), elapsed.sum() / 1_000_000.0);
+            return new Totals(
+                    started.sum(),
+                    completed.sum(),
+                    failed.sum(),
+                    cancelled.sum(),
+                    slow.sum(),
+                    elapsed.sum() / 1_000_000.0);
         }
     }
 
@@ -105,6 +125,16 @@ final class ClaimLoadRedisCommands implements BeanPostProcessor, CommandListener
             slow += t.over100Ms;
             totalMs += t.totalMs;
         }
-        return new Snapshot(started, completed, failed, cancelled, slow, totalMs, current, high, untracked.sum(), totals);
+        return new Snapshot(
+                started,
+                completed,
+                failed,
+                cancelled,
+                slow,
+                totalMs,
+                current,
+                high,
+                untracked.sum(),
+                totals);
     }
 }

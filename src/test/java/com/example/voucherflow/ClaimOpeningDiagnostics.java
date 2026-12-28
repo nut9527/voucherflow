@@ -10,18 +10,35 @@ import java.util.Map;
 final class ClaimOpeningDiagnostics {
     private ClaimOpeningDiagnostics() {}
 
-    record Second(int second, int planned, int sent, long sentInSecond, int accepted,
-            int receiptsOver200Ms, Latencies dispatchDelay, Latencies planToReceipt,
-            Latencies actualSendToReceipt, int detailsVerified, Integer eligibleWithinTwoSeconds,
-            Latencies planToDetail, Map<String, Integer> failureCounts) {}
+    record Second(
+            int second,
+            int planned,
+            int sent,
+            long sentInSecond,
+            int accepted,
+            int receiptsOver200Ms,
+            Latencies dispatchDelay,
+            Latencies planToReceipt,
+            Latencies actualSendToReceipt,
+            int detailsVerified,
+            Integer eligibleWithinTwoSeconds,
+            Latencies planToDetail,
+            Map<String, Integer> failureCounts) {}
 
-    static List<Second> summarize(List<Arrival> arrivals, long hotWindowStartMs,
-            int hotDurationSeconds, Map<Long, Long> sendsBySecond) {
+    static List<Second> summarize(
+            List<Arrival> arrivals,
+            long hotWindowStartMs,
+            int hotDurationSeconds,
+            Map<Long, Long> sendsBySecond) {
         return summarize(arrivals, hotWindowStartMs, hotDurationSeconds, sendsBySecond, true);
     }
 
-    static List<Second> summarize(List<Arrival> arrivals, long hotWindowStartMs,
-            int hotDurationSeconds, Map<Long, Long> sendsBySecond, boolean calibrated) {
+    static List<Second> summarize(
+            List<Arrival> arrivals,
+            long hotWindowStartMs,
+            int hotDurationSeconds,
+            Map<Long, Long> sendsBySecond,
+            boolean calibrated) {
         int seconds = Math.min(10, hotDurationSeconds);
         var groups = new ArrayList<List<Arrival>>(seconds);
         for (int i = 0; i < seconds; i++) groups.add(new ArrayList<>());
@@ -40,12 +57,26 @@ final class ClaimOpeningDiagnostics {
                 if (arrival.actualSentAtMs() == null || delay == null || delay < 0) continue;
                 dispatch.add(Math.ceilDiv(delay, 1_000_000L));
                 Long receipt = arrival.receiptFromPlanNanos();
-                if (arrival.accepted() && receipt != null && receipt >= delay && receipt > 200_000_000L) slow++;
+                if (arrival.accepted()
+                        && receipt != null
+                        && receipt >= delay
+                        && receipt > 200_000_000L) slow++;
             }
-            opening.add(new Second(i, cohort.planned(), cohort.sent(), sendsBySecond.getOrDefault((long) i, 0L),
-                    cohort.accepted(), slow, Latencies.of(dispatch), cohort.planToReceipt(),
-                    cohort.actualSendToReceipt(), cohort.detailsVerified(), cohort.eligibleWithinTwoSeconds(),
-                    cohort.planToDetail(), cohort.failureCounts()));
+            opening.add(
+                    new Second(
+                            i,
+                            cohort.planned(),
+                            cohort.sent(),
+                            sendsBySecond.getOrDefault((long) i, 0L),
+                            cohort.accepted(),
+                            slow,
+                            Latencies.of(dispatch),
+                            cohort.planToReceipt(),
+                            cohort.actualSendToReceipt(),
+                            cohort.detailsVerified(),
+                            cohort.eligibleWithinTwoSeconds(),
+                            cohort.planToDetail(),
+                            cohort.failureCounts()));
         }
         return opening;
     }

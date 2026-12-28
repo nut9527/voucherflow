@@ -13,7 +13,8 @@ import java.util.function.Consumer;
 import org.slf4j.LoggerFactory;
 
 /** Hot API probe only. Keep one original VF record per line, without the console layout. */
-public final class BatchIngressLogs extends UnsynchronizedAppenderBase<ILoggingEvent> implements AutoCloseable {
+public final class BatchIngressLogs extends UnsynchronizedAppenderBase<ILoggingEvent>
+        implements AutoCloseable {
     private static final int BATCH = 64;
     private static final String END = new String();
     private final LinkedBlockingQueue<String> queue;
@@ -49,8 +50,10 @@ public final class BatchIngressLogs extends UnsynchronizedAppenderBase<ILoggingE
     @Override
     protected void append(ILoggingEvent event) {
         String name = event.getLoggerName();
-        if (event.getLevel() != Level.DEBUG || !(name.equals(ingress.getName()) || name.equals(batch.getName()))) {
-            if (name.startsWith(ingress.getName()) ? ingressAdditive : batchAdditive) parent.callAppenders(event);
+        if (event.getLevel() != Level.DEBUG
+                || !(name.equals(ingress.getName()) || name.equals(batch.getName()))) {
+            if (name.startsWith(ingress.getName()) ? ingressAdditive : batchAdditive)
+                parent.callAppenders(event);
             return;
         }
         String line = event.getFormattedMessage();

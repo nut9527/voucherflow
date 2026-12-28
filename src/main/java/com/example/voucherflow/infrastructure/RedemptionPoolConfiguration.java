@@ -14,7 +14,9 @@ import org.springframework.context.annotation.Configuration;
 public class RedemptionPoolConfiguration {
     @Bean
     @ConfigurationProperties("spring.datasource.hikari")
-    RedemptionPool dataSource(DataSourceProperties properties, ObjectProvider<JdbcConnectionDetails> details,
+    RedemptionPool dataSource(
+            DataSourceProperties properties,
+            ObjectProvider<JdbcConnectionDetails> details,
             @Value("${voucherflow.write-isolation.redeem-connections:2}") int reserved,
             ObjectProvider<Factory> factories) {
         if (reserved < 1)
@@ -22,8 +24,10 @@ public class RedemptionPoolConfiguration {
         var pool = factories.getIfAvailable(() -> RedemptionPool::new).create(reserved);
         var connection = details.getIfAvailable();
         pool.setJdbcUrl(connection == null ? properties.determineUrl() : connection.getJdbcUrl());
-        pool.setUsername(connection == null ? properties.determineUsername() : connection.getUsername());
-        pool.setPassword(connection == null ? properties.determinePassword() : connection.getPassword());
+        pool.setUsername(
+                connection == null ? properties.determineUsername() : connection.getUsername());
+        pool.setPassword(
+                connection == null ? properties.determinePassword() : connection.getPassword());
         return pool;
     }
 

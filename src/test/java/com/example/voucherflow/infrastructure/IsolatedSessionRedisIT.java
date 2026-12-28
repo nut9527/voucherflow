@@ -26,41 +26,56 @@ import vfload.IsolatedSessionRedis;
 @Testcontainers
 class IsolatedSessionRedisIT {
     @Container
-    static final GenericContainer<?> redis = new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379);
+    static final GenericContainer<?> redis =
+            new GenericContainer<>("redis:7.4.2-alpine").withExposedPorts(6379);
 
     @TestConfiguration(proxyBeanMethods = false)
     @EnableRedisHttpSession(redisNamespace = "vf:session")
     static class SessionConfig {
-        @Bean static BeanPostProcessor sessionTiming() { return InboxTimingProbe.inboxSessionTiming(); }
+        @Bean
+        static BeanPostProcessor sessionTiming() {
+            return InboxTimingProbe.inboxSessionTiming();
+        }
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void checksNativeConnectionReuseAndSamplesBothTemplates(boolean isolated) {
-        var environment = new MockEnvironment()
-                .withProperty("spring.data.redis.host", redis.getHost())
-                .withProperty("spring.data.redis.port", redis.getMappedPort(6379).toString())
-                .withProperty("spring.data.redis.database", "2")
-                .withProperty("spring.data.redis.timeout", "1250ms")
-                .withProperty("spring.threads.virtual.enabled", "true")
-                .withProperty("voucherflow.session-store", "redis")
-                .withProperty("voucherflow.load.resource-sampling", "true");
+        var environment =
+                new MockEnvironment()
+                        .withProperty("spring.data.redis.host", redis.getHost())
+                        .withProperty(
+                                "spring.data.redis.port", redis.getMappedPort(6379).toString())
+                        .withProperty("spring.data.redis.database", "2")
+                        .withProperty("spring.data.redis.timeout", "1250ms")
+                        .withProperty("spring.threads.virtual.enabled", "true")
+                        .withProperty("voucherflow.session-store", "redis")
+                        .withProperty("voucherflow.load.resource-sampling", "true");
         if (isolated) environment.setProperty("voucherflow.load.isolated-session-redis", "true");
         try (var context = new AnnotationConfigApplicationContext()) {
             context.setEnvironment(environment);
-            context.register(SessionConfig.class, IsolatedSessionRedis.class, ClaimLoadRedisCommands.class,
+            context.register(
+                    SessionConfig.class,
+                    IsolatedSessionRedis.class,
+                    ClaimLoadRedisCommands.class,
                     DataRedisAutoConfiguration.class);
-            context.refresh(); // The startup verifier compares two CLIENT ID reads per real template.
+            context.refresh(); // The startup verifier compares two CLIENT ID reads per real
+            // template.
 
             var business = context.getBean(StringRedisTemplate.class);
             var main = (LettuceConnectionFactory) business.getRequiredConnectionFactory();
-            assertThat(context.getBeansOfType(LettuceConnectionFactory.class)).hasSize(isolated ? 2 : 1);
+            assertThat(context.getBeansOfType(LettuceConnectionFactory.class))
+                    .hasSize(isolated ? 2 : 1);
             assertThat(main.getDatabase()).isEqualTo(2);
-            assertThat(main.getClientConfiguration().getCommandTimeout()).isEqualTo(Duration.ofMillis(1250));
+            assertThat(main.getClientConfiguration().getCommandTimeout())
+                    .isEqualTo(Duration.ofMillis(1250));
             if (isolated) {
-                var sessions = context.getBean("isolatedSessionConnectionFactory", LettuceConnectionFactory.class);
+                var sessions =
+                        context.getBean(
+                                "isolatedSessionConnectionFactory", LettuceConnectionFactory.class);
                 assertThat(sessions).isNotSameAs(main);
-                assertThat(sessions.getClientConfiguration()).isSameAs(main.getClientConfiguration());
+                assertThat(sessions.getClientConfiguration())
+                        .isSameAs(main.getClientConfiguration());
                 assertThat(sessions.getDatabase()).isEqualTo(main.getDatabase());
             }
 

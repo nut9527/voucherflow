@@ -4,6 +4,6 @@
 *.yml text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf
-scripts/replay-binlog.sh text eol=lf
+scripts/recovery/replay-binlog.sh text eol=lf
 mvnw text eol=lf
 mvnw.cmd text eol=crlf

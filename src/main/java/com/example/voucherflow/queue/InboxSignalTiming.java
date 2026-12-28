@@ -34,9 +34,15 @@ final class InboxSignalTiming {
             ignored("READY", end);
         } else {
             long logStart = System.nanoTime();
-            log.debug("VF_INBOX_SIGNAL {} {} {} {} {}", retried ? "RETRIED" : "MATCHED",
-                    signalAt, queueNanos, transactionNanos, end - signalAt);
-            if (commitAt != 0) ClaimIngressTiming.resumed(commitAt, signalAt, end, logStart, System.nanoTime());
+            log.debug(
+                    "VF_INBOX_SIGNAL {} {} {} {} {}",
+                    retried ? "RETRIED" : "MATCHED",
+                    signalAt,
+                    queueNanos,
+                    transactionNanos,
+                    end - signalAt);
+            if (commitAt != 0)
+                ClaimIngressTiming.resumed(commitAt, signalAt, end, logStart, System.nanoTime());
         }
     }
 

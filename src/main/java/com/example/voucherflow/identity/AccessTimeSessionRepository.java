@@ -26,7 +26,9 @@ final class AccessTimeSessionRepository<S extends Session>
         implements SessionRepository<AccessTimeSessionRepository.Tracked> {
     private static final Logger log = LoggerFactory.getLogger(AccessTimeSessionRepository.class);
     // 只续期仍然存在且超时策略未变的会话。并发请求乱序结束时，保留更晚的访问时间。
-    private static final RedisScript<String> TOUCH = RedisScript.of("""
+    private static final RedisScript<String> TOUCH =
+            RedisScript.of(
+                    """
             local key = KEYS[1]
             if redis.call('HEXISTS', key, 'creationTime') == 0 then return 'MISSING' end
             if redis.call('HGET', key, 'maxInactiveInterval') ~= ARGV[3] then return 'UNCHANGED' end
@@ -34,7 +36,8 @@ final class AccessTimeSessionRepository<S extends Session>
             redis.call('HSET', key, 'lastAccessedTime', ARGV[1])
             redis.call('PEXPIREAT', key, ARGV[2])
             return 'UPDATED'
-            """, String.class);
+            """,
+                    String.class);
     private final SessionRepository<S> delegate;
     private final RedisOperations<String, Object> redis;
     private final RedisSerializer<Object> values;
@@ -48,11 +51,14 @@ final class AccessTimeSessionRepository<S extends Session>
     }
 
     static SessionRepository<Tracked> wrap(RedisSessionRepository repository, boolean atomicTouch) {
-        return new AccessTimeSessionRepository<>(repository, repository.getSessionRedisOperations(), atomicTouch);
+        return new AccessTimeSessionRepository<>(
+                repository, repository.getSessionRedisOperations(), atomicTouch);
     }
 
     @SuppressWarnings("unchecked")
-    private AccessTimeSessionRepository(SessionRepository<S> delegate, RedisOperations<String, Object> redis,
+    private AccessTimeSessionRepository(
+            SessionRepository<S> delegate,
+            RedisOperations<String, Object> redis,
             boolean atomicTouch) {
         this.delegate = delegate;
         this.redis = redis;
@@ -60,8 +66,13 @@ final class AccessTimeSessionRepository<S extends Session>
         this.atomicTouch = atomicTouch;
     }
 
-    @Override public Tracked createSession() { return new Tracked(delegate.createSession(), delegate, true); }
-    @Override public void deleteById(String id) {
+    @Override
+    public Tracked createSession() {
+        return new Tracked(delegate.createSession(), delegate, true);
+    }
+
+    @Override
+    public void deleteById(String id) {
         InboxSession.bind(null, this);
         delegate.deleteById(id);
     }
@@ -132,11 +143,14 @@ final class AccessTimeSessionRepository<S extends Session>
     }
 
     private void persist(Tracked session) {
-        if (session.fullSave || !atomicTouch || session.getMaxInactiveInterval().getSeconds() <= 0) {
+        if (session.fullSave
+                || !atomicTouch
+                || session.getMaxInactiveInterval().getSeconds() <= 0) {
             session.saveOriginal.run();
             return;
         }
-        boolean present = session.touched ? touch(session) : Boolean.TRUE.equals(redis.hasKey(key(session)));
+        boolean present =
+                session.touched ? touch(session) : Boolean.TRUE.equals(redis.hasKey(key(session)));
         if (!present) throw new IllegalStateException("Session was invalidated");
         session.touched = false;
         InboxSession.saved(session);
@@ -150,9 +164,15 @@ final class AccessTimeSessionRepository<S extends Session>
         long seconds = session.getMaxInactiveInterval().getSeconds();
         long access = session.getLastAccessedTime().toEpochMilli();
         long deadline = Instant.ofEpochMilli(access).plusSeconds(seconds).toEpochMilli();
-        String result = redis.execute(TOUCH, RedisSerializer.byteArray(), RedisSerializer.string(), List.of(key(session)),
-                values.serialize(access), Long.toString(deadline).getBytes(StandardCharsets.US_ASCII),
-                values.serialize(Math.toIntExact(seconds)));
+        String result =
+                redis.execute(
+                        TOUCH,
+                        RedisSerializer.byteArray(),
+                        RedisSerializer.string(),
+                        List.of(key(session)),
+                        values.serialize(access),
+                        Long.toString(deadline).getBytes(StandardCharsets.US_ASCII),
+                        values.serialize(Math.toIntExact(seconds)));
         return "UPDATED".equals(result) || "UNCHANGED".equals(result);
     }
 
@@ -164,27 +184,82 @@ final class AccessTimeSessionRepository<S extends Session>
         private boolean touched;
         private boolean renewedBeforeAdmission;
 
-        boolean readOnly() { return !fullSave && !touched; }
-        boolean readOnlyAfterRenewal() { return renewedBeforeAdmission && readOnly(); }
+        boolean readOnly() {
+            return !fullSave && !touched;
+        }
 
-        private <S extends Session> Tracked(S original, SessionRepository<S> repository, boolean fullSave) {
+        boolean readOnlyAfterRenewal() {
+            return renewedBeforeAdmission && readOnly();
+        }
+
+        private <S extends Session> Tracked(
+                S original, SessionRepository<S> repository, boolean fullSave) {
             this.original = original;
             this.saveOriginal = () -> repository.save(original);
             this.fullSave = fullSave;
         }
 
-        @Override public String getId() { return original.getId(); }
-        @Override public Instant getCreationTime() { return original.getCreationTime(); }
-        @Override public Instant getLastAccessedTime() { return original.getLastAccessedTime(); }
-        @Override public Duration getMaxInactiveInterval() { return original.getMaxInactiveInterval(); }
-        @Override public boolean isExpired() { return original.isExpired(); }
-        @Override public <T> T getAttribute(String name) { return original.getAttribute(name); }
-        @Override public Set<String> getAttributeNames() { return original.getAttributeNames(); }
-        @Override public void setLastAccessedTime(Instant time) { original.setLastAccessedTime(time); touched = true; }
-        @Override public void setAttribute(String name, Object value) { fullSave = true; original.setAttribute(name, value); }
-        @Override public void removeAttribute(String name) { fullSave = true; original.removeAttribute(name); }
-        @Override public String changeSessionId() { fullSave = true; return original.changeSessionId(); }
-        @Override public void setMaxInactiveInterval(Duration interval) {
+        @Override
+        public String getId() {
+            return original.getId();
+        }
+
+        @Override
+        public Instant getCreationTime() {
+            return original.getCreationTime();
+        }
+
+        @Override
+        public Instant getLastAccessedTime() {
+            return original.getLastAccessedTime();
+        }
+
+        @Override
+        public Duration getMaxInactiveInterval() {
+            return original.getMaxInactiveInterval();
+        }
+
+        @Override
+        public boolean isExpired() {
+            return original.isExpired();
+        }
+
+        @Override
+        public <T> T getAttribute(String name) {
+            return original.getAttribute(name);
+        }
+
+        @Override
+        public Set<String> getAttributeNames() {
+            return original.getAttributeNames();
+        }
+
+        @Override
+        public void setLastAccessedTime(Instant time) {
+            original.setLastAccessedTime(time);
+            touched = true;
+        }
+
+        @Override
+        public void setAttribute(String name, Object value) {
+            fullSave = true;
+            original.setAttribute(name, value);
+        }
+
+        @Override
+        public void removeAttribute(String name) {
+            fullSave = true;
+            original.removeAttribute(name);
+        }
+
+        @Override
+        public String changeSessionId() {
+            fullSave = true;
+            return original.changeSessionId();
+        }
+
+        @Override
+        public void setMaxInactiveInterval(Duration interval) {
             fullSave = true;
             original.setMaxInactiveInterval(interval);
         }

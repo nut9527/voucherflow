@@ -17,15 +17,21 @@ import org.springframework.session.data.redis.config.annotation.web.http.EnableR
 @EnableRedisHttpSession(redisNamespace = RedisSessionConfiguration.NAMESPACE)
 class RedisSessionConfiguration {
     static final String NAMESPACE = "vf:session";
-    private static final String EARLY = "(${voucherflow.messaging.inbox-producer-enabled:false} and "
-            + "${voucherflow.redis-inbox-early-touch:true})";
+    private static final String EARLY =
+            "(${voucherflow.messaging.inbox-producer-enabled:false} and "
+                    + "${voucherflow.redis-inbox-early-touch:true})";
 
     @Bean
-    // Result-only nodes never produce inbox rows, but still run the session filter on each GET dispatch.
-    @ConditionalOnExpression(EARLY + " or ('${voucherflow.runtime.role:store}' == 'result' and "
-            + "${voucherflow.redis-session-request-reuse:false})")
-    InboxSession inboxSession(@Value("${voucherflow.hot-claim-concurrency:0}") int limit,
-            SqlAdmissionProperties config, MeterRegistry metrics) {
+    // Result-only nodes never produce inbox rows, but still run the session filter on each GET
+    // dispatch.
+    @ConditionalOnExpression(
+            EARLY
+                    + " or ('${voucherflow.runtime.role:store}' == 'result' and "
+                    + "${voucherflow.redis-session-request-reuse:false})")
+    InboxSession inboxSession(
+            @Value("${voucherflow.hot-claim-concurrency:0}") int limit,
+            SqlAdmissionProperties config,
+            MeterRegistry metrics) {
         var session = new InboxSession();
         if (config.mode() == SqlAdmissionProperties.Mode.ENFORCE)
             session.limitClaims(limit, metrics);
@@ -36,7 +42,8 @@ class RedisSessionConfiguration {
     @Primary
     @ConditionalOnExpression("${voucherflow.redis-session-atomic-touch:false} or " + EARLY)
     // 过滤器按 SessionRepository<S> 选择仓库，通配符返回类型会让它继续注入原仓库。
-    SessionRepository<AccessTimeSessionRepository.Tracked> accessTimeSessionRepository(RedisSessionRepository repository,
+    SessionRepository<AccessTimeSessionRepository.Tracked> accessTimeSessionRepository(
+            RedisSessionRepository repository,
             @Value("${voucherflow.redis-session-atomic-touch:false}") boolean atomicTouch) {
         return AccessTimeSessionRepository.wrap(repository, atomicTouch);
     }

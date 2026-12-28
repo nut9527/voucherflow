@@ -10,8 +10,10 @@ public final class AdmissionException extends RuntimeException {
     private final long retryAfterSeconds;
     private final String scope;
 
-    private AdmissionException(int status, String code, String message, long retryAfterSeconds, String scope) {
-        // A denied SQL token is an expected decision at peak. Keep traces for failures and other paths.
+    private AdmissionException(
+            int status, String code, String message, long retryAfterSeconds, String scope) {
+        // A denied SQL token is an expected decision at peak. Keep traces for failures and other
+        // paths.
         super(message, null, true, !"sql_campaign".equals(scope) && !"sql_global".equals(scope));
         this.status = status;
         this.code = code;
@@ -26,7 +28,11 @@ public final class AdmissionException extends RuntimeException {
 
     public static AdmissionException throttled(long retryAfterMillis, String scope) {
         return new AdmissionException(
-                429, "RATE_LIMITED", "请求过于频繁，请稍后重试", Math.max(1, (retryAfterMillis + 999) / 1000), scope);
+                429,
+                "RATE_LIMITED",
+                "请求过于频繁，请稍后重试",
+                Math.max(1, (retryAfterMillis + 999) / 1000),
+                scope);
     }
 
     public static AdmissionException unavailable() {

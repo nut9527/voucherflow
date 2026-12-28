@@ -14,13 +14,16 @@ public interface ClaimInboxAdmissionMapper {
 
     record Admission(long userId, String claimId, int slotId) {}
 
-    boolean previouslyAccepted(@Param("campaignId") long campaignId, @Param("userId") long userId,
+    boolean previouslyAccepted(
+            @Param("campaignId") long campaignId,
+            @Param("userId") long userId,
             @Param("claimId") String claimId);
 
-    List<Existing> existing(@Param("campaignId") long campaignId, @Param("userIds") List<Long> userIds);
+    List<Existing> existing(
+            @Param("campaignId") long campaignId, @Param("userIds") List<Long> userIds);
 
-    List<ReceiptRow> receiptsAndSellouts(@Param("owners") List<Owner> owners,
-            @Param("campaigns") List<Long> campaigns);
+    List<ReceiptRow> receiptsAndSellouts(
+            @Param("owners") List<Owner> owners, @Param("campaigns") List<Long> campaigns);
 
     boolean soldOut(@Param("campaignId") long campaignId);
 

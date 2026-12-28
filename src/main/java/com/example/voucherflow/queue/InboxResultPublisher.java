@@ -16,8 +16,10 @@ import org.springframework.stereotype.Component;
 
 /** 已提交决定的缓存与唤醒均可由本人查主库恢复，派发异常不再进入发券重试路径。 */
 @Component
-@ConditionalOnProperty(prefix = "voucherflow.messaging",
-        name = {"integrated-claim-flow", "inbox-worker-enabled"}, havingValue = "true")
+@ConditionalOnProperty(
+        prefix = "voucherflow.messaging",
+        name = {"integrated-claim-flow", "inbox-worker-enabled"},
+        havingValue = "true")
 final class InboxResultPublisher {
     private record Batch(List<ClaimCommand> commands, long committedNanos) {}
 
@@ -68,8 +70,10 @@ final class InboxResultPublisher {
     }
 
     private void publish(List<Batch> batches) {
-        var commands = batches.size() == 1 ? batches.getFirst().commands()
-                : batches.stream().flatMap(batch -> batch.commands().stream()).toList();
+        var commands =
+                batches.size() == 1
+                        ? batches.getFirst().commands()
+                        : batches.stream().flatMap(batch -> batch.commands().stream()).toList();
         try {
             var publication = decisions.publishResults(commands);
             if (publication == ClaimResultSignals.Publication.DISABLED) return;
@@ -79,7 +83,9 @@ final class InboxResultPublisher {
             }
         } catch (RuntimeException failure) {
             errors.increment(commands.size());
-            log.warn("Committed SQL inbox notifications unavailable, recover via owned lookup", failure);
+            log.warn(
+                    "Committed SQL inbox notifications unavailable, recover via owned lookup",
+                    failure);
             return;
         }
         long end = System.nanoTime();
@@ -87,8 +93,11 @@ final class InboxResultPublisher {
             long nanos = end - batch.committedNanos();
             elapsed.record(nanos, TimeUnit.NANOSECONDS);
             if (log.isDebugEnabled()) {
-                log.debug("VF_INBOX_PUBLISHED {} {} {}", batch.commands().getFirst().campaignId(),
-                        batch.commands().size(), TimeUnit.NANOSECONDS.toMicros(nanos));
+                log.debug(
+                        "VF_INBOX_PUBLISHED {} {} {}",
+                        batch.commands().getFirst().campaignId(),
+                        batch.commands().size(),
+                        TimeUnit.NANOSECONDS.toMicros(nanos));
             }
         }
     }

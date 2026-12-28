@@ -1,19 +1,13 @@
 package com.example.voucherflow.infrastructure;
 
+import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.function.Supplier;
-
 import org.springframework.beans.factory.InitializingBean;
 
-import com.zaxxer.hikari.HikariDataSource;
-
-import io.micrometer.core.instrument.MeterRegistry;
-
-/**
- * Reserves part of this instance's configured connection budget for redemption
- * transactions.
- */
+/** Reserves part of this instance's configured connection budget for redemption transactions. */
 public class RedemptionPool extends HikariDataSource implements InitializingBean {
     private static final ThreadLocal<Boolean> REDEEMING = new ThreadLocal<>();
     private final int reserved;
@@ -25,11 +19,11 @@ public class RedemptionPool extends HikariDataSource implements InitializingBean
 
     @Override
     public void afterPropertiesSet() {
-        if (reserved == 0)
-            return;
+        if (reserved == 0) return;
         int total = getMaximumPoolSize();
         if (reserved < 0 || reserved >= total) {
-            throw new IllegalArgumentException("Redeem connections must be below the API pool budget");
+            throw new IllegalArgumentException(
+                    "Redeem connections must be below the API pool budget");
         }
         var pool = new HikariDataSource();
         copyStateTo(pool);
@@ -37,8 +31,7 @@ public class RedemptionPool extends HikariDataSource implements InitializingBean
         pool.setMaximumPoolSize(reserved);
         pool.setMinimumIdle(reserved);
         setMaximumPoolSize(total - reserved);
-        if (getMinimumIdle() > total - reserved)
-            setMinimumIdle(total - reserved);
+        if (getMinimumIdle() > total - reserved) setMinimumIdle(total - reserved);
         cashiers = pool;
     }
 
@@ -49,8 +42,7 @@ public class RedemptionPool extends HikariDataSource implements InitializingBean
     }
 
     public static <T> T forRedemption(Supplier<T> action) {
-        if (Boolean.TRUE.equals(REDEEMING.get()))
-            return action.get();
+        if (Boolean.TRUE.equals(REDEEMING.get())) return action.get();
         REDEEMING.set(true);
         try {
             return action.get();
@@ -64,10 +56,10 @@ public class RedemptionPool extends HikariDataSource implements InitializingBean
         if (cashiers != null && Boolean.TRUE.equals(REDEEMING.get()))
             return cashiers.getConnection();
         var timing = DirectClaimTiming.current();
-        if (timing == null)
-            return super.getConnection();
+        if (timing == null) return super.getConnection();
         var pool = getHikariPoolMXBean();
-        if (pool != null) timing.pool(pool.getActiveConnections(), pool.getThreadsAwaitingConnection());
+        if (pool != null)
+            timing.pool(pool.getActiveConnections(), pool.getThreadsAwaitingConnection());
         Connection connection;
         long start = System.nanoTime();
         try {
@@ -82,8 +74,7 @@ public class RedemptionPool extends HikariDataSource implements InitializingBean
     @Override
     public void close() {
         try {
-            if (cashiers != null)
-                cashiers.close();
+            if (cashiers != null) cashiers.close();
         } finally {
             super.close();
         }

@@ -14,7 +14,8 @@ import org.springframework.context.event.EventListener;
 public final class DispatchProbe implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(DispatchProbe.class);
     static final long PERIOD = TimeUnit.MILLISECONDS.toNanos(50);
-    private final Thread timer = Thread.ofPlatform().daemon().name("vf-load-dispatch").unstarted(this::sample);
+    private final Thread timer =
+            Thread.ofPlatform().daemon().name("vf-load-dispatch").unstarted(this::sample);
     private final Executor dispatch;
     private final Consumer<String> output;
     private volatile boolean closed;
@@ -47,7 +48,8 @@ public final class DispatchProbe implements AutoCloseable {
         if (pending != null) output.accept(pending.line());
     }
 
-    // Only the platform thread touches pending or logs. A delayed task never queues another task behind it.
+    // Only the platform thread touches pending or logs. A delayed task never queues another task
+    // behind it.
     long tick(long due, long wake) {
         var tick = new Tick(System.currentTimeMillis(), wake, wake - due);
         var completed = pending != null && pending.delay >= 0 ? pending : null;
@@ -87,8 +89,20 @@ public final class DispatchProbe implements AutoCloseable {
         String line() {
             long observed = delay;
             long missed = late / PERIOD + (observed < 0 ? 1 : 0);
-            return "VF_DISPATCH " + epochMs + " " + wake + " " + late + " " + (observed < 0 ? 0 : submitted)
-                    + " " + observed + " " + cost + " " + missed;
+            return "VF_DISPATCH "
+                    + epochMs
+                    + " "
+                    + wake
+                    + " "
+                    + late
+                    + " "
+                    + (observed < 0 ? 0 : submitted)
+                    + " "
+                    + observed
+                    + " "
+                    + cost
+                    + " "
+                    + missed;
         }
     }
 

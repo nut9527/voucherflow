@@ -30,7 +30,8 @@ public class StoreAdminController {
 
     public record Created(String id) {}
 
-    public record TransferRequest(@Positive long targetStoreId, @NotBlank @Size(max = 200) String reason) {}
+    public record TransferRequest(
+            @Positive long targetStoreId, @NotBlank @Size(max = 200) String reason) {}
 
     public record DisableRequest(@NotBlank @Size(max = 200) String reason) {}
 
@@ -59,7 +60,8 @@ public class StoreAdminController {
             @PathVariable @Positive long storeId,
             @PathVariable @Positive long clerkId,
             @Valid @RequestBody TransferRequest request) {
-        return ApiResponse.ok(stores.transfer(storeId, clerkId, request.targetStoreId(), request.reason()));
+        return ApiResponse.ok(
+                stores.transfer(storeId, clerkId, request.targetStoreId(), request.reason()));
     }
 
     @PostMapping("/stores/{storeId}/clerks/{clerkId}/disable")

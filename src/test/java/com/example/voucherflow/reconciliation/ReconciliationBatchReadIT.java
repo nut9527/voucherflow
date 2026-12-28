@@ -42,14 +42,15 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /** 真实订单与 MySQL 扫描，固定两次读取之间的变更时点。 */
-@TestPropertySource(properties = {
-    "voucherflow.reconciliation.interval-ms=3600000",
-    "voucherflow.reconciliation.batch-size=200",
-    "voucherflow.fulfillment.enabled=true",
-    "voucherflow.fulfillment.api-token=local-reconciliation-test-password",
-    "voucherflow.fulfillment.callback-secret=local-reconciliation-test-password",
-    "voucherflow.fulfillment.worker-enabled=false"
-})
+@TestPropertySource(
+        properties = {
+            "voucherflow.reconciliation.interval-ms=3600000",
+            "voucherflow.reconciliation.batch-size=200",
+            "voucherflow.fulfillment.enabled=true",
+            "voucherflow.fulfillment.api-token=local-reconciliation-test-password",
+            "voucherflow.fulfillment.callback-secret=local-reconciliation-test-password",
+            "voucherflow.fulfillment.worker-enabled=false"
+        })
 class ReconciliationBatchReadIT extends MySqlIntegrationTest {
     @Autowired CampaignService campaigns;
     @Autowired ClaimService claims;
@@ -91,22 +92,34 @@ class ReconciliationBatchReadIT extends MySqlIntegrationTest {
         var original = store.order(changed);
         int ledgerEntries = count("stock_ledger", campaign);
         long run = store.create(campaign);
-        doAnswer(call -> {
-            // 初读已经结束。分别注入正常的版本推进和遗漏版本递增的异常状态变化。
-            jdbc.update("UPDATE fulfillment_orders SET revision=revision+1 WHERE id=?", changed);
-            jdbc.update("UPDATE fulfillment_orders SET status='FAILED' WHERE id=?", inconsistent);
-            return call.callRealMethod();
-        }).when(store).localOrders(anyList());
+        doAnswer(
+                        call -> {
+                            // 初读已经结束。分别注入正常的版本推进和遗漏版本递增的异常状态变化。
+                            jdbc.update(
+                                    "UPDATE fulfillment_orders SET revision=revision+1 WHERE id=?",
+                                    changed);
+                            jdbc.update(
+                                    "UPDATE fulfillment_orders SET status='FAILED' WHERE id=?",
+                                    inconsistent);
+                            return call.callRealMethod();
+                        })
+                .when(store)
+                .localOrders(anyList());
         worker.process(store.claim().orElseThrow());
 
         var diffs = store.diffs(run, 0, 5);
-        assertThat(diffs).extracting(DiffDetail::orderId)
+        assertThat(diffs)
+                .extracting(DiffDetail::orderId)
                 .containsExactlyInAnyOrder(Long.toString(changed), Long.toString(inconsistent));
-        assertThat(diffs).allSatisfy(diff -> {
-            assertThat(diff.diffType()).isEqualTo("AWAITING_CONFIRMATION");
-            assertThat(diff.state()).isEqualTo("NEEDS_RECHECK");
-            assertThat(diff.observedRevision()).isEqualTo(store.order(Long.parseLong(diff.orderId())).revision());
-        });
+        assertThat(diffs)
+                .allSatisfy(
+                        diff -> {
+                            assertThat(diff.diffType()).isEqualTo("AWAITING_CONFIRMATION");
+                            assertThat(diff.state()).isEqualTo("NEEDS_RECHECK");
+                            assertThat(diff.observedRevision())
+                                    .isEqualTo(
+                                            store.order(Long.parseLong(diff.orderId())).revision());
+                        });
         assertThat(store.order(changed).revision()).isEqualTo(original.revision() + 1);
         assertThat(store.run(run).scannedCount()).isEqualTo(4);
         assertThat(count("stock_ledger", campaign)).isEqualTo(ledgerEntries);
@@ -121,16 +134,30 @@ class ReconciliationBatchReadIT extends MySqlIntegrationTest {
         long run = store.create(campaign);
         var lease = store.claim().orElseThrow();
         // 模拟初读包含一笔随后消失的订单，无需破坏订单关联的外键。
-        var missing = new Observation(Long.MAX_VALUE, campaign, last.revision(), last.status(), last.mode(),
-                last.jobState(), last.manualQueryGrantedTotal(), last.expiresAt(), last.completedAt());
+        var missing =
+                new Observation(
+                        Long.MAX_VALUE,
+                        campaign,
+                        last.revision(),
+                        last.status(),
+                        last.mode(),
+                        last.jobState(),
+                        last.manualQueryGrantedTotal(),
+                        last.expiresAt(),
+                        last.completedAt());
         var page = store.page(lease);
-        doAnswer(call -> List.of(page.getFirst(), missing)).doCallRealMethod().when(store).page(lease);
+        doAnswer(call -> List.of(page.getFirst(), missing))
+                .doCallRealMethod()
+                .when(store)
+                .page(lease);
         assertThatThrownBy(() -> worker.process(lease)).isInstanceOf(IllegalStateException.class);
         assertThat(store.run(run).lastSeenId()).isEqualTo("0");
         assertThat(store.run(run).scannedCount()).isZero();
         assertThat(store.diffs(run, 0, 1)).isEmpty();
 
-        jdbc.update("UPDATE reconciliation_runs SET lease_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?", run);
+        jdbc.update(
+                "UPDATE reconciliation_runs SET lease_until=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?",
+                run);
         var successor = store.claim().orElseThrow();
         assertThat(successor.token()).isNotEqualTo(lease.token());
         worker.process(lease);
@@ -147,14 +174,21 @@ class ReconciliationBatchReadIT extends MySqlIntegrationTest {
         var ids = List.of(issue(campaign), issue(campaign), issue(campaign));
         long changed = ids.get(1);
         var before = store.order(changed);
-        when(supplier.observe(anyLong())).thenAnswer(call -> {
-            assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
-            if ((long) call.getArgument(0) == changed) {
-                jdbc.update("UPDATE fulfillment_orders SET revision=revision+1 WHERE id=?", changed);
-                return new ReceiptEvidence(0, "REJECTED", 2L, null);
-            }
-            return new ReceiptEvidence(0, "ACCEPTED", 1L, null);
-        });
+        when(supplier.observe(anyLong()))
+                .thenAnswer(
+                        call -> {
+                            assertThat(
+                                            TransactionSynchronizationManager
+                                                    .isActualTransactionActive())
+                                    .isFalse();
+                            if ((long) call.getArgument(0) == changed) {
+                                jdbc.update(
+                                        "UPDATE fulfillment_orders SET revision=revision+1 WHERE id=?",
+                                        changed);
+                                return new ReceiptEvidence(0, "REJECTED", 2L, null);
+                            }
+                            return new ReceiptEvidence(0, "ACCEPTED", 1L, null);
+                        });
         long run = store.create(campaign);
         clearInvocations(store, supplier);
         long start = System.nanoTime();
@@ -170,49 +204,76 @@ class ReconciliationBatchReadIT extends MySqlIntegrationTest {
             sequence.verify(store).order(id);
         }
         var diffs = store.diffs(run, 0, 5);
-        assertThat(diffs).extracting(DiffDetail::state)
+        assertThat(diffs)
+                .extracting(DiffDetail::state)
                 .containsExactlyInAnyOrder("OBSERVING", "NEEDS_RECHECK", "OBSERVING");
-        assertThat(diffs).filteredOn(row -> row.orderId().equals(Long.toString(changed))).singleElement()
-                .satisfies(row -> {
-                    assertThat(row.state()).isEqualTo("NEEDS_RECHECK");
-                    assertThat(row.observedRevision()).isEqualTo(before.revision() + 1);
-                    assertThat(row.supplierVersion()).isEqualTo(2);
-                });
+        assertThat(diffs)
+                .filteredOn(row -> row.orderId().equals(Long.toString(changed)))
+                .singleElement()
+                .satisfies(
+                        row -> {
+                            assertThat(row.state()).isEqualTo("NEEDS_RECHECK");
+                            assertThat(row.observedRevision()).isEqualTo(before.revision() + 1);
+                            assertThat(row.supplierVersion()).isEqualTo(2);
+                        });
         assertThat(store.order(changed).status()).isEqualTo(before.status());
         assertThat(count("stock_ledger", campaign)).isEqualTo(3);
         assertThat(count("user_vouchers", campaign)).isZero();
-        System.out.printf("SUPPLIER_CHECK evidence=mock pages=1 observations=3 singleReads=3 rechecks=1 "
-                + "releases=0 issued=0 elapsedUs=%d%n", micros);
+        System.out.printf(
+                "SUPPLIER_CHECK evidence=mock pages=1 observations=3 singleReads=3 rechecks=1 "
+                        + "releases=0 issued=0 elapsedUs=%d%n",
+                micros);
     }
 
     private int count(String table, long campaign) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM " + table + " WHERE campaign_id=?", Integer.class, campaign);
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM " + table + " WHERE campaign_id=?", Integer.class, campaign);
     }
 
     private long publish(int stock, FulfillmentMode mode) {
-        return as("admin-demo", Role.ADMIN, () -> {
-            var now = Instant.now();
-            boolean remote = mode == FulfillmentMode.SUPPLIER;
-            var draft = campaigns.create(new DraftRequest("复读校验", "", stock, now.minusSeconds(1),
-                    now.plusSeconds(600), now.plusSeconds(1200), mode, remote ? "simulator" : null,
-                    remote ? "coffee" : null, remote ? "v1" : null, testStoreId(), "饮品", "到店兑换", ClaimMode.DIRECT));
-            long id = Long.parseLong(draft.id());
-            campaigns.publish(id);
-            return id;
-        });
+        return as(
+                "admin-demo",
+                Role.ADMIN,
+                () -> {
+                    var now = Instant.now();
+                    boolean remote = mode == FulfillmentMode.SUPPLIER;
+                    var draft =
+                            campaigns.create(
+                                    new DraftRequest(
+                                            "复读校验",
+                                            "",
+                                            stock,
+                                            now.minusSeconds(1),
+                                            now.plusSeconds(600),
+                                            now.plusSeconds(1200),
+                                            mode,
+                                            remote ? "simulator" : null,
+                                            remote ? "coffee" : null,
+                                            remote ? "v1" : null,
+                                            testStoreId(),
+                                            "饮品",
+                                            "到店兑换",
+                                            ClaimMode.DIRECT));
+                    long id = Long.parseLong(draft.id());
+                    campaigns.publish(id);
+                    return id;
+                });
     }
 
     private long issue(long campaign) {
         String name = UUID.randomUUID().toString();
-        jdbc.update("INSERT INTO users(username,password_hash,role) VALUES(?,'unused','USER')", name);
+        jdbc.update(
+                "INSERT INTO users(username,password_hash,role) VALUES(?,'unused','USER')", name);
         return as(name, Role.USER, () -> Long.parseLong(claims.claim(campaign).orderId()));
     }
 
     private <T> T as(String name, Role role, Supplier<T> action) {
         var id = jdbc.queryForObject("SELECT id FROM users WHERE username=?", Long.class, name);
         var principal = new LoginPrincipal(id, name, role, null);
-        SecurityContextHolder.getContext().setAuthentication(
-                UsernamePasswordAuthenticationToken.authenticated(principal, null, principal.getAuthorities()));
+        SecurityContextHolder.getContext()
+                .setAuthentication(
+                        UsernamePasswordAuthenticationToken.authenticated(
+                                principal, null, principal.getAuthorities()));
         try {
             return action.get();
         } finally {

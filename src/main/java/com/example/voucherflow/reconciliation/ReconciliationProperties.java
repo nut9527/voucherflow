@@ -47,11 +47,16 @@ public class ReconciliationProperties {
 
     @PostConstruct
     void validate() {
-        if (statementPageSize < 1 || statementPageSize > 100 || statementGraceMs < 0 || statementGraceMs > 86_400_000) {
-            throw new IllegalArgumentException("Invalid supplier statement page size or grace period");
+        if (statementPageSize < 1
+                || statementPageSize > 100
+                || statementGraceMs < 0
+                || statementGraceMs > 86_400_000) {
+            throw new IllegalArgumentException(
+                    "Invalid supplier statement page size or grace period");
         }
         if (maxBatchesPerTick < 1 || maxBatchesPerTick > 16) {
-            throw new IllegalArgumentException("Reconciliation max batches per tick must be between 1 and 16");
+            throw new IllegalArgumentException(
+                    "Reconciliation max batches per tick must be between 1 and 16");
         }
         if (batchSize < 1 || batchSize > 1000) {
             throw new IllegalArgumentException(

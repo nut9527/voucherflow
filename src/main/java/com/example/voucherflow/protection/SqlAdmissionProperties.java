@@ -11,5 +11,9 @@ public record SqlAdmissionProperties(
         @DefaultValue("OFF") Mode mode,
         @DefaultValue("720") @Min(1) int maxRate,
         @DefaultValue("144") @Min(1) int burst) {
-    public enum Mode { OFF, OBSERVE, ENFORCE }
+    public enum Mode {
+        OFF,
+        OBSERVE,
+        ENFORCE
+    }
 }

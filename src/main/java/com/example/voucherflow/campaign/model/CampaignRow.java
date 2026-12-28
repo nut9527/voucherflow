@@ -1,11 +1,10 @@
 package com.example.voucherflow.campaign.model;
 
-import java.time.Instant;
-
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import java.time.Instant;
 
 /** 活动持久化模型，保存活动规则以及可用、预留、已发放库存。 */
 @TableName("campaigns")

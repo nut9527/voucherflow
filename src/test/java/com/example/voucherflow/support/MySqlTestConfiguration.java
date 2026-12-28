@@ -17,25 +17,33 @@ public class MySqlTestConfiguration {
     @Bean
     @ServiceConnection
     MySQLContainer mysqlContainer() throws IOException {
-        var mysql = isolatedMySql(Boolean.getBoolean("vf.load.mysqlWriteHeadroom"),
-                Boolean.getBoolean("vf.load.mysqlGroupCommit"), Integer.getInteger("vf.load.mysqlGroupNoDelayCount", 0));
+        var mysql =
+                isolatedMySql(
+                        Boolean.getBoolean("vf.load.mysqlWriteHeadroom"),
+                        Boolean.getBoolean("vf.load.mysqlGroupCommit"),
+                        Integer.getInteger("vf.load.mysqlGroupNoDelayCount", 0));
         String scratch = System.getProperty("vf.load.mysqlScratch", "");
         if (!scratch.isBlank()) {
             Path directory = verifiedScratch(Path.of(scratch));
             mysql.withLabel("vf.mysql.scratch", directory.getFileName().toString())
-                    .withFileSystemBind(directory.toString(), "/var/lib/mysql", BindMode.READ_WRITE);
+                    .withFileSystemBind(
+                            directory.toString(), "/var/lib/mysql", BindMode.READ_WRITE);
         }
         return mysql;
     }
 
     static MySQLContainer isolatedMySql(boolean writeHeadroom, boolean groupCommit, int threshold) {
-        MySQLContainer mysql = new MySQLContainer(
-                        DockerImageName.parse(
-                                "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902"))
-                .withDatabaseName("voucherflow_test")
-                .withUsername("vf_test")
-                .withPassword("isolated-test-password");
-        var args = new java.util.ArrayList<>(java.util.List.of("--default-time-zone=+00:00", "--character-set-server=utf8mb4"));
+        MySQLContainer mysql =
+                new MySQLContainer(
+                                DockerImageName.parse(
+                                        "mysql@sha256:a81d043930e51745522bd5c430961cf8286f0a23f0a9a2a6e0108f7ea71b0902"))
+                        .withDatabaseName("voucherflow_test")
+                        .withUsername("vf_test")
+                        .withPassword("isolated-test-password");
+        var args =
+                new java.util.ArrayList<>(
+                        java.util.List.of(
+                                "--default-time-zone=+00:00", "--character-set-server=utf8mb4"));
         if (writeHeadroom) {
             args.add("--innodb-buffer-pool-size=512M");
             args.add("--innodb-redo-log-capacity=512M");
@@ -53,15 +61,20 @@ public class MySqlTestConfiguration {
         return mysql.withCommand(args.toArray(String[]::new));
     }
 
-    // Never initialize an existing database or pass an arbitrary project directory to the image entrypoint.
+    // Never initialize an existing database or pass an arbitrary project directory to the image
+    // entrypoint.
     static Path verifiedScratch(Path path) throws IOException {
-        if (!path.isAbsolute() || !path.normalize().equals(path) || path.getFileName() == null
+        if (!path.isAbsolute()
+                || !path.normalize().equals(path)
+                || path.getFileName() == null
                 || !path.getFileName().toString().matches("VoucherFlow-bench-[a-f0-9]{32}")
-                || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) || !path.toRealPath().equals(path)) {
+                || !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)
+                || !path.toRealPath().equals(path)) {
             throw new IllegalArgumentException("Expected a fresh absolute benchmark directory");
         }
         try (var entries = Files.list(path)) {
-            if (entries.findAny().isPresent()) throw new IllegalArgumentException("Benchmark directory is not empty");
+            if (entries.findAny().isPresent())
+                throw new IllegalArgumentException("Benchmark directory is not empty");
         }
         return path;
     }

@@ -39,7 +39,10 @@ final class InboxSellouts {
     Snapshot load(long campaign) {
         var snapshot = snapshots.computeIfAbsent(campaign, this::read);
         if (snapshot != null && snapshots.size() > MAX_CAMPAIGNS) {
-            snapshots.keySet().stream().filter(id -> id != campaign).findFirst().ifPresent(snapshots::remove);
+            snapshots.keySet().stream()
+                    .filter(id -> id != campaign)
+                    .findFirst()
+                    .ifPresent(snapshots::remove);
         }
         return snapshot;
     }

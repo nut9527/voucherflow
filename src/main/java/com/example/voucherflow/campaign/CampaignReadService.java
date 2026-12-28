@@ -1,11 +1,5 @@
 package com.example.voucherflow.campaign;
 
-import java.time.Clock;
-import java.util.Optional;
-
-import org.springframework.stereotype.Service;
-import org.springframework.util.ConcurrentLruCache;
-
 import com.example.voucherflow.campaign.cache.CacheProperties;
 import com.example.voucherflow.campaign.cache.CampaignDetailCache;
 import com.example.voucherflow.campaign.cache.CampaignMetadata;
@@ -16,9 +10,12 @@ import com.example.voucherflow.campaign.model.FulfillmentMode;
 import com.example.voucherflow.common.BusinessException;
 import com.example.voucherflow.common.ErrorCode;
 import com.example.voucherflow.protection.BoundedSingleFlight;
-
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Clock;
+import java.util.Optional;
+import org.springframework.stereotype.Service;
+import org.springframework.util.ConcurrentLruCache;
 
 /** 读取公开活动详情，通过缓存和同键请求合并控制数据库回源。 */
 @Service
@@ -31,8 +28,8 @@ public class CampaignReadService {
     private final BoundedSingleFlight<Long, Optional<CampaignMetadata>> flights;
     private final ConcurrentLruCache<Long, ClaimRoute> publishedRoutes;
 
-    public record ClaimRoute(ClaimMode mode, ClaimDispatch dispatch, FulfillmentMode fulfillmentMode) {
-    }
+    public record ClaimRoute(
+            ClaimMode mode, ClaimDispatch dispatch, FulfillmentMode fulfillmentMode) {}
 
     public CampaignReadService(
             CampaignMapper mapper,
@@ -45,15 +42,22 @@ public class CampaignReadService {
         this.config = config;
         this.clock = clock;
         this.databaseReads = metrics.counter("voucherflow.cache.database.reads");
-        this.flights = new BoundedSingleFlight<>(
-                config.maxKeys(),
-                config.dbConcurrency(),
-                config.waitTimeout(),
-                config.coalescingEnabled());
-        publishedRoutes = new ConcurrentLruCache<>(config.maxKeys(), id -> {
-            var published = detail(id);
-            return new ClaimRoute(published.claimMode(), published.claimDispatch(), published.fulfillmentMode());
-        });
+        this.flights =
+                new BoundedSingleFlight<>(
+                        config.maxKeys(),
+                        config.dbConcurrency(),
+                        config.waitTimeout(),
+                        config.coalescingEnabled());
+        publishedRoutes =
+                new ConcurrentLruCache<>(
+                        config.maxKeys(),
+                        id -> {
+                            var published = detail(id);
+                            return new ClaimRoute(
+                                    published.claimMode(),
+                                    published.claimDispatch(),
+                                    published.fulfillmentMode());
+                        });
     }
 
     /** 发布后的领取方式不可修改。活动状态与库存仍由领取事务判定。 */
@@ -73,8 +77,7 @@ public class CampaignReadService {
     public CampaignDtos.Detail admittedDetail(long id, String snapshot) {
         if (snapshot != null && config.enabled()) {
             var cached = cache.decode(id, snapshot);
-            if (cached.isPresent())
-                return detail(Optional.ofNullable(cached.get().metadata()));
+            if (cached.isPresent()) return detail(Optional.ofNullable(cached.get().metadata()));
         }
         return detail(id);
     }

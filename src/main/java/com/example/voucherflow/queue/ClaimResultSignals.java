@@ -20,10 +20,16 @@ import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.stereotype.Component;
 
-/** Post-commit hints carry only the claim ID. The caller verifies the outcome through an owned read. */
+/**
+ * Post-commit hints carry only the claim ID. The caller verifies the outcome through an owned read.
+ */
 @Component
 final class ClaimResultSignals implements MessageListener, SubscriptionListener {
-    enum Publication { DISABLED, FAILED, PUBLISHED }
+    enum Publication {
+        DISABLED,
+        FAILED,
+        PUBLISHED
+    }
 
     static final String CHANNEL = "vf:claim:result:v1";
     private static final DefaultRedisScript<Long> PUBLISH =
@@ -116,15 +122,21 @@ final class ClaimResultSignals implements MessageListener, SubscriptionListener 
                 havingValue = "true",
                 matchIfMissing = true)
         RedisMessageListenerContainer claimResultSubscription(
-                RedisConnectionFactory connections, ClaimResultSignals signals, MeterRegistry metrics) {
+                RedisConnectionFactory connections,
+                ClaimResultSignals signals,
+                MeterRegistry metrics) {
             var subscription = new RedisMessageListenerContainer();
             subscription.setConnectionFactory(connections);
-            subscription.setSubscriptionExecutor(new SimpleAsyncTaskExecutor("vf-claim-result-subscription-"));
-            // Only registry notifications run here. All result reads use the async request executor.
+            subscription.setSubscriptionExecutor(
+                    new SimpleAsyncTaskExecutor("vf-claim-result-subscription-"));
+            // Only registry notifications run here. All result reads use the async request
+            // executor.
             subscription.setTaskExecutor(Runnable::run);
             subscription.setRecoveryInterval(500);
             subscription.addMessageListener(signals, ChannelTopic.of(CHANNEL));
-            metrics.gauge("vf.claim.result.signal.subscribed", subscription,
+            metrics.gauge(
+                    "vf.claim.result.signal.subscribed",
+                    subscription,
                     container -> container.isListening() ? 1 : 0);
             return subscription;
         }

@@ -11,7 +11,10 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
 
-/** P4 routes both SQL producers through the same Nginx. Only scheduled SQL POSTs use the planned pools. */
+/**
+ * P4 routes both SQL producers through the same Nginx. Only scheduled SQL POSTs use the planned
+ * pools.
+ */
 final class CapacityGateway {
     private final QueuedClaimLoadCheck driver;
     private final GatewayHttpTransport client;
@@ -20,10 +23,13 @@ final class CapacityGateway {
     private final Set<String> ids = ConcurrentHashMap.newKeySet();
     private final Map<String, LongAdder> roles = new ConcurrentHashMap<>();
     private final Map<Integer, LongAdder> fresh = new ConcurrentHashMap<>();
-    private final LongAdder wrongRoute = new LongAdder(), wrongSocket = new LongAdder(), measured = new LongAdder();
+    private final LongAdder wrongRoute = new LongAdder(),
+            wrongSocket = new LongAdder(),
+            measured = new LongAdder();
     private String version;
 
-    CapacityGateway(QueuedClaimLoadCheck driver, GatewayHttpTransport client, int newRate, Path report) {
+    CapacityGateway(
+            QueuedClaimLoadCheck driver, GatewayHttpTransport client, int newRate, Path report) {
         this.driver = driver;
         this.client = client;
         this.newRate = newRate;
@@ -40,8 +46,14 @@ final class CapacityGateway {
         return ((position + 1) * fresh + rate / 2) / rate > (position * fresh + rate / 2) / rate;
     }
 
-    Response send(int port, Account user, String path, String body, Map<String, String> headers,
-            SqlCapacityExercise.Attempt claim) throws Exception {
+    Response send(
+            int port,
+            Account user,
+            String path,
+            String body,
+            Map<String, String> headers,
+            SqlCapacityExercise.Attempt claim)
+            throws Exception {
         boolean result = path.endsWith("/wait?includeVoucher=true");
         boolean recovery = path.startsWith("/api/me/claims/by-campaign/");
         boolean hot = port == driver.hotPort() && !recovery;
@@ -49,7 +61,10 @@ final class CapacityGateway {
         String role = result ? "result" : hot ? "hot" : "store";
         var request = driver.request(port, user, hot ? "/hot" + path : path, body, headers);
         boolean expectedNew = claim != null && newSocket(claim.position, claim.rate, newRate);
-        var reply = claim != null ? client.sendClaim(request, expectedNew) : client.send(request, result || recovery);
+        var reply =
+                claim != null
+                        ? client.sendClaim(request, expectedNew)
+                        : client.send(request, result || recovery);
         long received = System.nanoTime();
         if (reply.status() == 0) throw new IOException("P4 gateway transport failed");
         var fields = reply.headers();
@@ -64,8 +79,11 @@ final class CapacityGateway {
             if (opened != (expectedNew ? 1 : 0) || (expectedNew ? sequence != 1 : sequence <= 1))
                 wrongSocket.increment();
         }
-        return new Response(reply.status(), driver.json.readTree(reply.body()),
-                fields.firstValueAsLong("Retry-After").orElse(1), received);
+        return new Response(
+                reply.status(),
+                driver.json.readTree(reply.body()),
+                fields.firstValueAsLong("Retry-After").orElse(1),
+                received);
     }
 
     Path timeline() {
@@ -74,8 +92,11 @@ final class CapacityGateway {
 
     private void recordRoute(HttpHeaders fields, String route, String role) {
         String id = fields.firstValue("X-VF-Request-Id").orElse("");
-        if (id.isBlank() || !ids.add(id) || !route.equals(fields.firstValue("X-VF-Route").orElse(""))
-                || !role.equals(fields.firstValue("X-VF-App-Role").orElse(""))) wrongRoute.increment();
+        if (id.isBlank()
+                || !ids.add(id)
+                || !route.equals(fields.firstValue("X-VF-Route").orElse(""))
+                || !role.equals(fields.firstValue("X-VF-App-Role").orElse("")))
+            wrongRoute.increment();
         roles.computeIfAbsent(route + "." + role, k -> new LongAdder()).increment();
     }
 
@@ -85,10 +106,27 @@ final class CapacityGateway {
             sockets.put(i, fresh.getOrDefault(i, new LongAdder()).sum());
         var counts = new TreeMap<String, Long>();
         roles.forEach((role, n) -> counts.put(role, n.sum()));
-        return Map.of("runtime", version, "preopened", 256, "freshPerSecond", newRate,
-                "freshByPlannedSecond", sockets, "measured", measured.sum(), "routes", counts,
-                "routeOrIdErrors", wrongRoute.sum(), "connectionErrors", wrongSocket.sum(),
-                "verified", measured.sum() == planned && wrongSocket.sum() == 0 && wrongRoute.sum() == 0
+        return Map.of(
+                "runtime",
+                version,
+                "preopened",
+                256,
+                "freshPerSecond",
+                newRate,
+                "freshByPlannedSecond",
+                sockets,
+                "measured",
+                measured.sum(),
+                "routes",
+                counts,
+                "routeOrIdErrors",
+                wrongRoute.sum(),
+                "connectionErrors",
+                wrongSocket.sum(),
+                "verified",
+                measured.sum() == planned
+                        && wrongSocket.sum() == 0
+                        && wrongRoute.sum() == 0
                         && sockets.values().stream().allMatch(n -> n == newRate));
     }
 }

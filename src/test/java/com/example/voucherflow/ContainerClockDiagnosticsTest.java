@@ -19,7 +19,8 @@ class ContainerClockDiagnosticsTest {
     final ClientClock client = new ClientClock(100, 1_000_000_000);
 
     @Test
-    void boundsMysqlAndRedisUsingTheirOwnTripsWithoutDroppingSlowOrFailedReadings() throws IOException {
+    void boundsMysqlAndRedisUsingTheirOwnTripsWithoutDroppingSlowOrFailedReadings()
+            throws IOException {
         var c = new ContainerClockDiagnostics(List.of(), dir.resolve("missing"));
         c.mysql(99, 101, 1_000_003L);
         c.redis(DURING, 1_030_000_000L, 1_090_000_000L, 1_018_000L, null);
@@ -67,13 +68,20 @@ class ContainerClockDiagnosticsTest {
         var s = c.report(client, 1000, json).peers().get("worker");
         assertThat(s.firstMs()).isNull();
         assertThat(s.bounded()).isOne();
-        assertThat(s.readings()).extracting(ContainerClockDiagnostics.Reading::reason)
+        assertThat(s.readings())
+                .extracting(ContainerClockDiagnostics.Reading::reason)
                 .containsExactly("WALL_REVERSED", "NO_TIME", null);
     }
 
-    private void write(Path file, long start, long before, long after, Long micros) throws IOException {
-        Files.writeString(file, """
+    private void write(Path file, long start, long before, long after, Long micros)
+            throws IOException {
+        Files.writeString(
+                file,
+                """
                 INFO VF_LOAD_RESOURCES 100 {"peerClock":{"startNanos":%d,"endNanos":%d,"beforeMs":%d,"afterMs":%d,"redisMicros":%s,"reason":null}}
-                """.formatted(start, start + 90, before, after, micros), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                """
+                        .formatted(start, start + 90, before, after, micros),
+                StandardOpenOption.CREATE,
+                StandardOpenOption.APPEND);
     }
 }

@@ -21,8 +21,13 @@ import org.springframework.transaction.TransactionExecutionListener;
 @Component
 @ConditionalOnProperty(name = "voucherflow.load.issue-stages", havingValue = "true")
 @Intercepts({
-    @Signature(type = Executor.class, method = "update", args = {MappedStatement.class, Object.class}),
-    @Signature(type = Executor.class, method = "query",
+    @Signature(
+            type = Executor.class,
+            method = "update",
+            args = {MappedStatement.class, Object.class}),
+    @Signature(
+            type = Executor.class,
+            method = "query",
             args = {MappedStatement.class, Object.class, RowBounds.class, ResultHandler.class})
 })
 final class IssueStageProbe implements Interceptor, TransactionExecutionListener {
@@ -65,22 +70,35 @@ final class IssueStageProbe implements Interceptor, TransactionExecutionListener
         long nanos = System.nanoTime() - start;
         switch (method) {
             case "StockUnitMapper.lockAvailable", "InventoryMapper.issueLocal" -> s.stock += nanos;
-            case "LocalClaimBatchMapper.insertOrders", "OrderMapper.insert", "LocalIssueMapper.issuedOrders" -> s.orders += nanos;
+            case "LocalClaimBatchMapper.insertOrders",
+                            "OrderMapper.insert",
+                            "LocalIssueMapper.issuedOrders" ->
+                    s.orders += nanos;
             case "StockUnitMapper.consume" -> s.bind += nanos;
-            case "LocalClaimBatchMapper.insertClaims", "LocalClaimBatchMapper.linkDecisions",
-                    "LocalClaimBatchMapper.insertDecisions" -> s.decisions += nanos;
-            case "LocalIssueMapper.insertLedger", "LocalIssueMapper.writeLedger" -> s.ledger += nanos;
-            case "LocalIssueMapper.insertSingleVoucher", "LocalIssueMapper.insertVouchers",
-                    "LocalIssueMapper.writeVouchers", "LocalIssueMapper.writeSingleVoucher",
-                    "LocalIssueMapper.issuedVouchers" -> s.vouchers += nanos;
-            case "LocalIssueMapper.insertNotifications", "LocalIssueMapper.writeNotifications",
+            case "LocalClaimBatchMapper.insertClaims",
+                            "LocalClaimBatchMapper.linkDecisions",
+                            "LocalClaimBatchMapper.insertDecisions" ->
+                    s.decisions += nanos;
+            case "LocalIssueMapper.insertLedger", "LocalIssueMapper.writeLedger" ->
+                    s.ledger += nanos;
+            case "LocalIssueMapper.insertSingleVoucher",
+                            "LocalIssueMapper.insertVouchers",
+                            "LocalIssueMapper.writeVouchers",
+                            "LocalIssueMapper.writeSingleVoucher",
+                            "LocalIssueMapper.issuedVouchers" ->
+                    s.vouchers += nanos;
+            case "LocalIssueMapper.insertNotifications",
+                    "LocalIssueMapper.writeNotifications",
                     "LocalIssueMapper.writeInboxNotifications" -> {
                 s.notifications += nanos;
-                s.campaign = ((CampaignRow) ((Map<?, ?>) call.getArgs()[1]).get("campaign")).getId();
+                s.campaign =
+                        ((CampaignRow) ((Map<?, ?>) call.getArgs()[1]).get("campaign")).getId();
                 s.issued = (int) result;
             }
-            case "ClaimInboxWorkerMapper.finish", "ClaimInboxWorkerMapper.release",
-                    "ClaimInboxWorkerMapper.finishAndRelease" -> s.release += nanos;
+            case "ClaimInboxWorkerMapper.finish",
+                            "ClaimInboxWorkerMapper.release",
+                            "ClaimInboxWorkerMapper.finishAndRelease" ->
+                    s.release += nanos;
         }
         return result;
     }
@@ -95,10 +113,21 @@ final class IssueStageProbe implements Interceptor, TransactionExecutionListener
         long end = System.nanoTime();
         var s = endSample();
         if (failure == null && s.issued > 0) {
-            log.info("VF_ISSUE_US {} {} {} {} {} {} {} {} {} {} {} {} {}", s.epoch, s.campaign, s.issued,
-                    s.stock / 1000, s.orders / 1000, s.bind / 1000, s.decisions / 1000, s.ledger / 1000,
-                    s.vouchers / 1000, s.notifications / 1000, s.release / 1000,
-                    (end - s.committing) / 1000, (end - s.start) / 1000);
+            log.info(
+                    "VF_ISSUE_US {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                    s.epoch,
+                    s.campaign,
+                    s.issued,
+                    s.stock / 1000,
+                    s.orders / 1000,
+                    s.bind / 1000,
+                    s.decisions / 1000,
+                    s.ledger / 1000,
+                    s.vouchers / 1000,
+                    s.notifications / 1000,
+                    s.release / 1000,
+                    (end - s.committing) / 1000,
+                    (end - s.start) / 1000);
         }
     }
 

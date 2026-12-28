@@ -27,7 +27,10 @@ public class ClaimResultController {
     private final boolean enabled;
     private final boolean inlineReady;
 
-    ClaimResultController(CurrentUser user, ClaimTickets tickets, ClaimResultWait wait,
+    ClaimResultController(
+            CurrentUser user,
+            ClaimTickets tickets,
+            ClaimResultWait wait,
             @Value("${voucherflow.messaging.result-wait-enabled:false}") boolean enabled,
             @Value("${voucherflow.messaging.result-ready-inline:false}") boolean inlineReady) {
         this.user = user;
@@ -38,7 +41,8 @@ public class ClaimResultController {
     }
 
     @GetMapping(PATH)
-    public Object waitForResult(@PathVariable UUID claimId,
+    public Object waitForResult(
+            @PathVariable UUID claimId,
             @RequestHeader(value = "X-Claim-Ticket", required = false) String ticket,
             @RequestParam(defaultValue = "false") boolean includeVoucher) {
         long userId = user.requireUserId();
@@ -50,17 +54,34 @@ public class ClaimResultController {
         if (inlineReady) {
             var ready = wait.ready(claimId, userId, includeVoucher);
             if (ready.isPresent())
-                return ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate())
+                return ResponseEntity.ok()
+                        .cacheControl(CacheControl.noStore().cachePrivate())
                         .body(ApiResponse.ok(ready.get()));
         }
-        var response = new DeferredResult<ResponseEntity<ApiResponse<ClaimResultView>>>(ClaimResultWait.TIMEOUT_MILLIS);
+        var response =
+                new DeferredResult<ResponseEntity<ApiResponse<ClaimResultView>>>(
+                        ClaimResultWait.TIMEOUT_MILLIS);
         var envelope = ApiResponse.ok(ClaimResultWait.queued(claimId));
-        var request = wait.request(claimId, userId, includeVoucher, value -> {
-            var body = new ApiResponse<>(envelope.code(), envelope.message(), value, envelope.traceId());
-            var builder = ResponseEntity.ok().cacheControl(CacheControl.noStore().cachePrivate());
-            if (ClaimResultWait.pending(value.status())) builder.header(HttpHeaders.RETRY_AFTER, "1");
-            response.setResult(builder.body(body));
-        }, response::setErrorResult);
+        var request =
+                wait.request(
+                        claimId,
+                        userId,
+                        includeVoucher,
+                        value -> {
+                            var body =
+                                    new ApiResponse<>(
+                                            envelope.code(),
+                                            envelope.message(),
+                                            value,
+                                            envelope.traceId());
+                            var builder =
+                                    ResponseEntity.ok()
+                                            .cacheControl(CacheControl.noStore().cachePrivate());
+                            if (ClaimResultWait.pending(value.status()))
+                                builder.header(HttpHeaders.RETRY_AFTER, "1");
+                            response.setResult(builder.body(body));
+                        },
+                        response::setErrorResult);
         response.onTimeout(request::timedOut);
         response.onError(error -> request.close());
         response.onCompletion(request::close);

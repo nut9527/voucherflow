@@ -23,10 +23,17 @@ class MySqlTestConfigurationTest {
     }
 
     @Test
-    void refusesGeneralDirectoriesRelativePathsAndTraversal(@TempDir Path parent) throws IOException {
+    void refusesGeneralDirectoriesRelativePathsAndTraversal(@TempDir Path parent)
+            throws IOException {
         Path general = Files.createDirectory(parent.resolve("mysql"));
-        for (Path invalid : new Path[] {general, Path.of(NAME), parent.resolve(NAME),
-                general.resolve("..").resolve(NAME), parent.resolve("VoucherFlow-bench-example")}) {
+        for (Path invalid :
+                new Path[] {
+                    general,
+                    Path.of(NAME),
+                    parent.resolve(NAME),
+                    general.resolve("..").resolve(NAME),
+                    parent.resolve("VoucherFlow-bench-example")
+                }) {
             assertThatThrownBy(() -> MySqlTestConfiguration.verifiedScratch(invalid))
                     .isInstanceOf(IllegalArgumentException.class);
         }

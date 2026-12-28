@@ -39,10 +39,13 @@ public final class IsolatedRocketMq implements AutoCloseable {
                         .waitingFor(Wait.forLogMessage(".*Name Server boot success.*\\n", 1));
         String config =
                 "brokerClusterName=VoucherFlowTest\nbrokerName=voucherflow-test\nbrokerId=0\n"
-                        // The embedded proxy returns the broker's advertised host in its gRPC routes.
-                        // Bridge clients must be able to dial that host after the initial request via the alias.
+                        // The embedded proxy returns the broker's advertised host in its gRPC
+                        // routes.
+                        // Bridge clients must be able to dial that host after the initial request
+                        // via the alias.
                         + (bridgePeers ? "" : "brokerIP1=127.0.0.1\n")
-                        + "brokerRole=ASYNC_MASTER\nflushDiskType=" + FLUSH_DISK_TYPE
+                        + "brokerRole=ASYNC_MASTER\nflushDiskType="
+                        + FLUSH_DISK_TYPE
                         + "\nautoCreateTopicEnable=false\nautoCreateSubscriptionGroup=false\nuseServerSideResetOffset=true\n";
         broker =
                 new GenericContainer<>("apache/rocketmq:5.3.2")
@@ -117,7 +120,8 @@ public final class IsolatedRocketMq implements AutoCloseable {
                         "+message.type=NORMAL");
             }
             initializeGroup(RocketMqRuntime.TOPIC, RocketMqRuntime.GROUP, topics);
-            initializeGroup(RocketMqRuntime.UNIT_POOL_TOPIC, RocketMqRuntime.UNIT_POOL_GROUP, topics);
+            initializeGroup(
+                    RocketMqRuntime.UNIT_POOL_TOPIC, RocketMqRuntime.UNIT_POOL_GROUP, topics);
         } catch (RuntimeException ex) {
             close();
             throw ex;
@@ -127,28 +131,28 @@ public final class IsolatedRocketMq implements AutoCloseable {
     private void initializeGroup(String topic, String group, String[] topics) {
         if (!java.util.Arrays.asList(topics).contains(topic)) return;
         admin(
-                    "updateSubGroup",
-                    "-n",
-                    "namesrv:9876",
-                    "-b",
-                    "127.0.0.1:10911",
-                    "-g",
-                    group,
-                    "-m",
-                    "true",
-                    "-r",
-                    "2");
+                "updateSubGroup",
+                "-n",
+                "namesrv:9876",
+                "-b",
+                "127.0.0.1:10911",
+                "-g",
+                group,
+                "-m",
+                "true",
+                "-r",
+                "2");
         String offsets =
-                        admin(
-                                "resetOffsetByTime",
-                                "-n",
-                                "namesrv:9876",
-                                "-t",
-                                topic,
-                                "-g",
-                                group,
-                                "-s",
-                                "0");
+                admin(
+                        "resetOffsetByTime",
+                        "-n",
+                        "namesrv:9876",
+                        "-t",
+                        topic,
+                        "-g",
+                        group,
+                        "-s",
+                        "0");
         if (!offsets.contains("voucherflow-test")) {
             throw new IllegalStateException("Claim offsets were not initialized for " + topic);
         }
@@ -188,9 +192,17 @@ public final class IsolatedRocketMq implements AutoCloseable {
         var docker = service.getDockerClient();
         String networkId = network.getId();
         String containerId = service.getContainerId();
-        docker.connectToNetworkCmd().withNetworkId(networkId).withContainerId(containerId)
-                .withContainerNetwork(new com.github.dockerjava.api.model.ContainerNetwork().withAliases(alias)).exec();
-        return () -> docker.disconnectFromNetworkCmd().withNetworkId(networkId).withContainerId(containerId).exec();
+        docker.connectToNetworkCmd()
+                .withNetworkId(networkId)
+                .withContainerId(containerId)
+                .withContainerNetwork(
+                        new com.github.dockerjava.api.model.ContainerNetwork().withAliases(alias))
+                .exec();
+        return () ->
+                docker.disconnectFromNetworkCmd()
+                        .withNetworkId(networkId)
+                        .withContainerId(containerId)
+                        .exec();
     }
 
     public void pauseBroker() {

@@ -1,13 +1,5 @@
 package com.example.voucherflow.issuance;
 
-import java.util.Optional;
-
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RestController;
-
 import com.example.voucherflow.campaign.CampaignReadService;
 import com.example.voucherflow.campaign.model.CampaignPhase;
 import com.example.voucherflow.campaign.model.ClaimDispatch;
@@ -28,6 +20,12 @@ import com.example.voucherflow.queue.ClaimIngressTiming;
 import com.example.voucherflow.queue.ClaimIngressTiming.Stage;
 import com.example.voucherflow.queue.ClaimQueueGateway;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.Optional;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 public class ClaimController {
@@ -38,8 +36,10 @@ public class ClaimController {
     private final ClaimQueueGateway queue;
     private final ClaimDecisions decisions;
     private final ClaimInboxAdmission inbox;
+
     @Value("${voucherflow.gateway.static:false}")
     private boolean staticGateway;
+
     @Value("${voucherflow.runtime.role:store}")
     private String role;
 
@@ -66,8 +66,10 @@ public class ClaimController {
         long userId = user.requireUserId();
         var route = campaigns.claimRoute(id);
         // Explicit hot URLs must not move direct or Broker traffic onto the hot API.
-        if (staticGateway && "hot".equals(role)
-                && (route.mode() != ClaimMode.QUEUED || route.dispatch() != ClaimDispatch.SQL_INBOX)) {
+        if (staticGateway
+                && "hot".equals(role)
+                && (route.mode() != ClaimMode.QUEUED
+                        || route.dispatch() != ClaimDispatch.SQL_INBOX)) {
             throw new BusinessException(ErrorCode.NOT_FOUND);
         }
         try {
@@ -84,25 +86,27 @@ public class ClaimController {
         ClaimMode mode = route.mode();
         boolean sqlInbox = route.dispatch() == ClaimDispatch.SQL_INBOX;
         HttpObservation.claim(mode == ClaimMode.QUEUED, sqlInbox);
-        if (mode == ClaimMode.QUEUED)
-            ClaimIngressTiming.identify(id, userId);
+        if (mode == ClaimMode.QUEUED) ClaimIngressTiming.identify(id, userId);
         ClaimIngressTiming.mark(Stage.MODE_READY);
         HttpObservation.admissionStarted();
         String snapshot;
         try {
             String detailKey = mode == ClaimMode.QUEUED ? campaigns.detailCacheKey(id) : null;
-            if (sqlInbox && mode == ClaimMode.QUEUED && InboxSession.saturated() && !inbox.sealed(id)) {
+            if (sqlInbox
+                    && mode == ClaimMode.QUEUED
+                    && InboxSession.saturated()
+                    && !inbox.sealed(id)) {
                 admission.check(userId, id, mode, detailKey);
                 throw AdmissionException.throttled(1000, "sql_ingress");
             }
-            snapshot = sqlInbox && mode == ClaimMode.QUEUED && !inbox.sealed(id)
-                    ? admission.checkSql(userId, id, detailKey)
-                    : admission.check(userId, id, mode, detailKey);
+            snapshot =
+                    sqlInbox && mode == ClaimMode.QUEUED && !inbox.sealed(id)
+                            ? admission.checkSql(userId, id, detailKey)
+                            : admission.check(userId, id, mode, detailKey);
         } catch (AdmissionException rejected) {
             HttpObservation.admissionDecided();
             ClaimIngressTiming.mark(Stage.ADMITTED);
-            if (mode != ClaimMode.QUEUED || rejected.status() != 429)
-                throw rejected;
+            if (mode != ClaimMode.QUEUED || rejected.status() != 429) throw rejected;
             if (sqlInbox) {
                 if (!inbox.recoverAfterThrottle(id, userId)) return rejected.toResponse();
                 return accepted(queue.inboxReceipt(ClaimCommand.idFor(id, userId), userId), true);
@@ -112,19 +116,23 @@ public class ClaimController {
         HttpObservation.admissionDecided();
         ClaimIngressTiming.mark(Stage.ADMITTED);
         if (mode == ClaimMode.QUEUED) {
-            var activity = snapshot == null ? campaigns.detail(id) : campaigns.admittedDetail(id, snapshot);
+            var activity =
+                    snapshot == null
+                            ? campaigns.detail(id)
+                            : campaigns.admittedDetail(id, snapshot);
             ClaimIngressTiming.mark(Stage.DETAIL_READY);
             if (activity.phase() != CampaignPhase.CLAIMABLE) {
                 var previous = decisions.find(ClaimCommand.idFor(id, userId), userId);
                 if (previous.isPresent()) {
                     if ("QUEUED".equals(previous.get().status())) {
-                        return accepted(queue.inboxReceipt(ClaimCommand.idFor(id, userId), userId), sqlInbox);
+                        return accepted(
+                                queue.inboxReceipt(ClaimCommand.idFor(id, userId), userId),
+                                sqlInbox);
                     }
                     return ResponseEntity.ok(ApiResponse.ok(previous.get()));
                 }
                 var pending = previousReceipt(id, userId, sqlInbox);
-                if (pending.isPresent())
-                    return accepted(pending.get(), sqlInbox);
+                if (pending.isPresent()) return accepted(pending.get(), sqlInbox);
                 throw new BusinessException(
                         switch (activity.phase()) {
                             case NOT_STARTED -> ErrorCode.CAMPAIGN_NOT_STARTED;
@@ -148,19 +156,23 @@ public class ClaimController {
         return ResponseEntity.status(status).body(ApiResponse.ok(result));
     }
 
-    private Optional<ClaimQueueGateway.Submission> previousReceipt(long campaignId, long userId, boolean sqlInbox) {
-        if (!sqlInbox)
-            return queue.previous(campaignId, userId);
-        if (!inbox.previouslyAccepted(campaignId, userId))
-            return Optional.empty();
+    private Optional<ClaimQueueGateway.Submission> previousReceipt(
+            long campaignId, long userId, boolean sqlInbox) {
+        if (!sqlInbox) return queue.previous(campaignId, userId);
+        if (!inbox.previouslyAccepted(campaignId, userId)) return Optional.empty();
         return Optional.of(queue.inboxReceipt(ClaimCommand.idFor(campaignId, userId), userId));
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record GatewayReceipt(String claimId, String status, String ticket, String statusUrl, String resultWaitUrl) {
+    record GatewayReceipt(
+            String claimId, String status, String ticket, String statusUrl, String resultWaitUrl) {
         static GatewayReceipt from(ClaimQueueGateway.Receipt receipt, boolean sql) {
             String path = (sql ? "/hot" : "") + "/api/me/claims/" + receipt.claimId();
-            return new GatewayReceipt(receipt.claimId(), receipt.status(), receipt.ticket(), path,
+            return new GatewayReceipt(
+                    receipt.claimId(),
+                    receipt.status(),
+                    receipt.ticket(),
+                    path,
                     receipt.resultWaitUrl() == null ? null : path + "/wait");
         }
     }

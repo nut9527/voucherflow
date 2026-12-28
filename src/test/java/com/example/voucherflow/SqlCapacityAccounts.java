@@ -26,9 +26,11 @@ import org.springframework.session.SessionRepository;
 /** Only for disposable load fixtures. No login traffic or HTTP calls during session preparation. */
 final class SqlCapacityAccounts {
     private static final HttpSessionCsrfTokenRepository csrf = new HttpSessionCsrfTokenRepository();
-    private static final XorCsrfTokenRequestAttributeHandler mask = new XorCsrfTokenRequestAttributeHandler();
+    private static final XorCsrfTokenRequestAttributeHandler mask =
+            new XorCsrfTokenRequestAttributeHandler();
 
-    static List<Account> prepare(JdbcTemplate db, SessionRepository<?> sessions, int count) throws Exception {
+    static List<Account> prepare(JdbcTemplate db, SessionRepository<?> sessions, int count)
+            throws Exception {
         String prefix = "sql-cap-" + UUID.randomUUID().toString().substring(0, 8) + "-";
         var users = new ArrayList<Account>(count);
         try (var writers = Executors.newFixedThreadPool(12)) {
@@ -36,11 +38,20 @@ final class SqlCapacityAccounts {
                 int size = Math.min(500, count - base);
                 var names = new Object[size];
                 for (int i = 0; i < size; i++) names[i] = prefix + (base + i);
-                db.update("INSERT INTO users(username,password_hash,role) VALUES "
-                        + String.join(",", Collections.nCopies(size, "(?,'fixture','USER')")), names);
-                var ids = db.queryForList("SELECT id FROM users WHERE username IN ("
-                        + String.join(",", Collections.nCopies(size, "?")) + ") ORDER BY id", Long.class, names);
-                if (ids.size() != size) throw new IllegalStateException("Missing SQL capacity fixtures");
+                db.update(
+                        "INSERT INTO users(username,password_hash,role) VALUES "
+                                + String.join(
+                                        ",", Collections.nCopies(size, "(?,'fixture','USER')")),
+                        names);
+                var ids =
+                        db.queryForList(
+                                "SELECT id FROM users WHERE username IN ("
+                                        + String.join(",", Collections.nCopies(size, "?"))
+                                        + ") ORDER BY id",
+                                Long.class,
+                                names);
+                if (ids.size() != size)
+                    throw new IllegalStateException("Missing SQL capacity fixtures");
                 var tasks = new ArrayList<Callable<Account>>(size);
                 for (long id : ids) tasks.add(() -> account(id, sessions));
                 for (var result : writers.invokeAll(tasks)) users.add(result.get());
@@ -54,10 +65,12 @@ final class SqlCapacityAccounts {
     private static <S extends Session> Account account(long id, SessionRepository<S> repository) {
         var context = SecurityContextHolder.createEmptyContext();
         var principal = new LoginPrincipal(id, "sql-cap-" + id, Role.USER, null);
-        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
-                principal, null, principal.getAuthorities()));
+        context.setAuthentication(
+                UsernamePasswordAuthenticationToken.authenticated(
+                        principal, null, principal.getAuthorities()));
         S session = repository.createSession();
-        session.setAttribute(HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
+        session.setAttribute(
+                HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY, context);
         // Run Spring's own CSRF generation and masking, just as GET /api/auth/csrf would.
         var request = new MockHttpServletRequest();
         var response = new MockHttpServletResponse();
@@ -69,7 +82,11 @@ final class SqlCapacityAccounts {
             session.setAttribute(name, request.getSession().getAttribute(name));
         }
         repository.save(session);
-        return new Account(id, "SESSION=" + Base64.getEncoder().encodeToString(
-                session.getId().getBytes(StandardCharsets.UTF_8)), token);
+        return new Account(
+                id,
+                "SESSION="
+                        + Base64.getEncoder()
+                                .encodeToString(session.getId().getBytes(StandardCharsets.UTF_8)),
+                token);
     }
 }

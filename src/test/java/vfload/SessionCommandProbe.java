@@ -9,7 +9,9 @@ import io.lettuce.core.protocol.CommandWrapper;
 import java.util.StringJoiner;
 import java.util.regex.Pattern;
 
-/** Benchmark only. Pair the synchronous Spring Data call with its own Lettuce command, never by key. */
+/**
+ * Benchmark only. Pair the synchronous Spring Data call with its own Lettuce command, never by key.
+ */
 public final class SessionCommandProbe {
     private static final Pattern SEQUENCE = Pattern.compile("[1-9][0-9]{0,8}");
     private static final ThreadLocal<SessionCommandProbe> ACTIVE = new ThreadLocal<>();
@@ -32,7 +34,9 @@ public final class SessionCommandProbe {
 
     static SessionCommandProbe enter(String sequence) {
         boolean steady = "steady".equals(sequence);
-        if (sequence == null || (!steady && !SEQUENCE.matcher(sequence).matches()) || ACTIVE.get() != null) return null;
+        if (sequence == null
+                || (!steady && !SEQUENCE.matcher(sequence).matches())
+                || ACTIVE.get() != null) return null;
         var probe = new SessionCommandProbe(sequence, steady);
         ACTIVE.set(probe);
         return probe;
@@ -55,7 +59,16 @@ public final class SessionCommandProbe {
     String finish() {
         ACTIVE.remove();
         if (timings == null) return null;
-        return "VF_SESSION_READ " + sequence + " " + finds + " " + findNanos + " " + outcome + " " + timings;
+        return "VF_SESSION_READ "
+                + sequence
+                + " "
+                + finds
+                + " "
+                + findNanos
+                + " "
+                + outcome
+                + " "
+                + timings;
     }
 
     String resumeLine() {
@@ -66,12 +79,15 @@ public final class SessionCommandProbe {
         if (timings == null) return;
         finds++;
         findNanos += nanos;
-        if ("NONE".equals(outcome) || "HIT".equals(outcome) || ("MISS".equals(outcome) && !"HIT".equals(result)))
-            outcome = result;
+        if ("NONE".equals(outcome)
+                || "HIT".equals(outcome)
+                || ("MISS".equals(outcome) && !"HIT".equals(result))) outcome = result;
     }
 
     void begin(String operation, long start) {
-        if (timings == null && !"HASH_WRITE".equals(operation) && (readSeen || !"READ".equals(operation))) return;
+        if (timings == null
+                && !"HASH_WRITE".equals(operation)
+                && (readSeen || !"READ".equals(operation))) return;
         call = new Call(operation, start);
     }
 
@@ -96,8 +112,13 @@ public final class SessionCommandProbe {
         if (!readSeen && "READ".equals(completed.operation)) {
             readSeen = true;
             if ("MATCHED".equals(pairing)) {
-                resumeLine = "VF_REDIS_RESUME " + done.at + " " + (returned - done.at) + " "
-                        + (done.at - completed.dispatched);
+                resumeLine =
+                        "VF_REDIS_RESUME "
+                                + done.at
+                                + " "
+                                + (returned - done.at)
+                                + " "
+                                + (done.at - completed.dispatched);
             }
             // No per-request read report in steady state.
             if (timings == null) ACTIVE.remove();
@@ -117,8 +138,11 @@ public final class SessionCommandProbe {
             RedisFuture<?> future = CommandWrapper.unwrap(command, RedisFuture.class);
             if (future == null) return;
             current.dispatched = System.nanoTime();
-            // Callback can run on the event loop after return. Capture this call only, never a request or result.
-            future.whenComplete((ignored, error) -> current.completion = new Completion(System.nanoTime(), error == null));
+            // Callback can run on the event loop after return. Capture this call only, never a
+            // request or result.
+            future.whenComplete(
+                    (ignored, error) ->
+                            current.completion = new Completion(System.nanoTime(), error == null));
         }
     }
 
@@ -152,15 +176,24 @@ public final class SessionCommandProbe {
             if (!success || (done != null && !done.success)) return "FAILED";
             if (starts == 0 || dispatched == 0) return "NO_START";
             if (done == null) return "NO_COMPLETION";
-            if (dispatched - start < 0 || done.at - dispatched < 0 || returned - done.at < 0) return "UNORDERED";
+            if (dispatched - start < 0 || done.at - dispatched < 0 || returned - done.at < 0)
+                return "UNORDERED";
             return "MATCHED";
         }
 
         String timing(long returned, String pairing, Completion done) {
             long total = returned - start;
-            if (!"MATCHED".equals(pairing)) return operation + ":" + pairing + ":" + total + ":0:0:0";
-            return operation + ":MATCHED:" + total + ":" + (dispatched - start) + ":"
-                    + (done.at - dispatched) + ":" + (returned - done.at);
+            if (!"MATCHED".equals(pairing))
+                return operation + ":" + pairing + ":" + total + ":0:0:0";
+            return operation
+                    + ":MATCHED:"
+                    + total
+                    + ":"
+                    + (dispatched - start)
+                    + ":"
+                    + (done.at - dispatched)
+                    + ":"
+                    + (returned - done.at);
         }
     }
 }

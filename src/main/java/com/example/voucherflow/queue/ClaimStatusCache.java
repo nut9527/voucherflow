@@ -29,15 +29,22 @@ public class ClaimStatusCache {
     }
 
     private record Snapshot(Optional<Result> result, String generation) {}
+
     private static final Snapshot MISS = new Snapshot(Optional.empty(), "");
-    // A miss gets a short-lived generation before the origin read. Eviction cancels late transient writes.
-    private static final DefaultRedisScript<String> READ = new DefaultRedisScript<>("""
+    // A miss gets a short-lived generation before the origin read. Eviction cancels late transient
+    // writes.
+    private static final DefaultRedisScript<String> READ =
+            new DefaultRedisScript<>(
+                    """
             local value = redis.call('GET', KEYS[1])
             if value then return value end
             redis.call('SET', KEYS[1], ARGV[1], 'EX', 2)
             return ARGV[1]
-            """, String.class);
-    private static final DefaultRedisScript<Long> ADVANCE = new DefaultRedisScript<>("""
+            """,
+                    String.class);
+    private static final DefaultRedisScript<Long> ADVANCE =
+            new DefaultRedisScript<>(
+                    """
             local written = 0
             for i, key in ipairs(KEYS) do
                 local current = redis.call('GET', key)
@@ -50,7 +57,8 @@ public class ClaimStatusCache {
                 end
             end
             return written
-            """, Long.class);
+            """,
+                    Long.class);
     private final StringRedisTemplate redis;
     private final ObjectMapper json;
     private final MeterRegistry metrics;
@@ -59,10 +67,14 @@ public class ClaimStatusCache {
     private final BoundedSingleFlight<Key, Optional<Result>> loads;
     private final AtomicInteger active;
 
-    public ClaimStatusCache(StringRedisTemplate redis, ObjectMapper json, MeterRegistry metrics,
+    public ClaimStatusCache(
+            StringRedisTemplate redis,
+            ObjectMapper json,
+            MeterRegistry metrics,
             @Value("${voucherflow.messaging.status-cache-enabled:false}") boolean enabled,
             @Value("${voucherflow.messaging.status-db-concurrency:4}") int concurrency) {
-        if (concurrency < 1) throw new IllegalArgumentException("status-db-concurrency must be positive");
+        if (concurrency < 1)
+            throw new IllegalArgumentException("status-db-concurrency must be positive");
         this.redis = redis;
         this.json = json;
         this.metrics = metrics;
@@ -76,11 +88,16 @@ public class ClaimStatusCache {
         return enabled;
     }
 
-    Optional<Result> lookup(UUID id, long userId, boolean hasTicket, Supplier<Optional<Result>> database) {
+    Optional<Result> lookup(
+            UUID id, long userId, boolean hasTicket, Supplier<Optional<Result>> database) {
         return lookup(id, userId, hasTicket, false, database);
     }
 
-    Optional<Result> lookup(UUID id, long userId, boolean hasTicket, boolean bounded,
+    Optional<Result> lookup(
+            UUID id,
+            long userId,
+            boolean hasTicket,
+            boolean bounded,
             Supplier<Optional<Result>> database) {
         var key = new Key(id, userId);
         var slot = enabled ? read(key) : MISS;
@@ -116,10 +133,12 @@ public class ClaimStatusCache {
     }
 
     <K, V> BoundedSingleFlight<K, V> originFlights() {
-        return new BoundedSingleFlight<>(256, originCapacity, Duration.ofMillis(500), true, Duration.ofMillis(150));
+        return new BoundedSingleFlight<>(
+                256, originCapacity, Duration.ofMillis(500), true, Duration.ofMillis(150));
     }
 
-    private Optional<Result> query(Key key, Supplier<Optional<Result>> database, String generation) {
+    private Optional<Result> query(
+            Key key, Supplier<Optional<Result>> database, String generation) {
         metrics.counter("vf.claim.status.origin").increment();
         active.incrementAndGet();
         Optional<Result> result;
@@ -175,13 +194,16 @@ public class ClaimStatusCache {
             }
             if (!keys.isEmpty()) redis.execute(ADVANCE, keys, args.toArray());
         } catch (RuntimeException ex) {
-            String cause = ex instanceof DataAccessException failure
-                    ? failure.getMostSpecificCause().getMessage() : null;
+            String cause =
+                    ex instanceof DataAccessException failure
+                            ? failure.getMostSpecificCause().getMessage()
+                            : null;
             if (cause != null && cause.startsWith("CROSSSLOT")) {
                 for (var row : results) publish(row.userId(), row.result());
                 return;
             }
-            metrics.counter("vf.claim.status.cache", "outcome", "write_error").increment(results.size());
+            metrics.counter("vf.claim.status.cache", "outcome", "write_error")
+                    .increment(results.size());
         }
     }
 
@@ -190,8 +212,12 @@ public class ClaimStatusCache {
         try {
             char rank = rank(result);
             if (rank == '2' || !generation.isEmpty()) {
-                redis.execute(ADVANCE, List.of(key.redisKey()), rank == '2' ? "600" : "2",
-                        generation, rank + json.writeValueAsString(result));
+                redis.execute(
+                        ADVANCE,
+                        List.of(key.redisKey()),
+                        rank == '2' ? "600" : "2",
+                        generation,
+                        rank + json.writeValueAsString(result));
             }
         } catch (RuntimeException ex) {
             metrics.counter("vf.claim.status.cache", "outcome", "write_error").increment();

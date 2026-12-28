@@ -23,12 +23,15 @@ class InboxSamplingIT extends MySqlIntegrationTest {
     @Test
     void samplesSameWaitThenSeesTheRelease() throws Exception {
         long id = testStoreId();
-        try (var observer = new SingleConnectionDataSource(database.getJdbcUrl(), "root", database.getPassword(), true);
+        try (var observer =
+                        new SingleConnectionDataSource(
+                                database.getJdbcUrl(), "root", database.getPassword(), true);
                 var holder = jdbc.getDataSource().getConnection();
                 var waiter = jdbc.getDataSource().getConnection();
                 var executor = Executors.newSingleThreadExecutor()) {
             var monitor = new JdbcTemplate(observer);
-            monitor.update("UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME='events_waits_current'");
+            monitor.update(
+                    "UPDATE performance_schema.setup_consumers SET ENABLED='YES' WHERE NAME='events_waits_current'");
             var light = new QueuedLoadDiagnostics(monitor);
             var full = new QueuedLoadDiagnostics(monitor);
             long holderId = connectionId(holder), waiterId = connectionId(waiter);
@@ -36,11 +39,17 @@ class InboxSamplingIT extends MySqlIntegrationTest {
             waiter.setAutoCommit(false);
             try {
                 lock(holder, id);
-                // Leave a newer, unrelated statement on the blocker before the second session waits.
+                // Leave a newer, unrelated statement on the blocker before the second session
+                // waits.
                 try (var other = holder.createStatement()) {
                     other.execute("DO 1");
                 }
-                var waiting = executor.submit(() -> { lock(waiter, id); return true; });
+                var waiting =
+                        executor.submit(
+                                () -> {
+                                    lock(waiter, id);
+                                    return true;
+                                });
                 try {
                     for (int i = 0; i < 20; i++) {
                         light.sampleSessionsAndLocks();
@@ -49,7 +58,8 @@ class InboxSamplingIT extends MySqlIntegrationTest {
                     }
                     assertThat(locks(light)).isNotEmpty();
                     full.sampleDatabase(null);
-                    // Alternate the order after warmup. Compare on the same connection while the row is locked.
+                    // Alternate the order after warmup. Compare on the same connection while the
+                    // row is locked.
                     int before = timeline(light).size();
                     for (int i = 0; i < 8; i++) {
                         if (i % 2 == 0) full.sampleDatabase(null);
@@ -73,7 +83,8 @@ class InboxSamplingIT extends MySqlIntegrationTest {
         }
     }
 
-    private static void verify(QueuedLoadDiagnostics d, int from, long blocker, long waiter, boolean light) {
+    private static void verify(
+            QueuedLoadDiagnostics d, int from, long blocker, long waiter, boolean light) {
         var ticks = timeline(d).subList(from, from + 8);
         for (var tick : ticks) {
             assertThat(tick.get("lockRows")).isEqualTo(1);
@@ -90,11 +101,22 @@ class InboxSamplingIT extends MySqlIntegrationTest {
             assertThat(row.toString()).doesNotContainIgnoringCase("SELECT id FROM");
         }
         var row = locks(d).getFirst();
-        var report = Map.of("light", light, "durationMs", ticks.stream().map(t -> t.get("durationMs")).toList(),
-                "lockQueryMs", ticks.stream().map(t -> t.get("lockQueryMs")).toList(),
-                "waiting", String.valueOf(row.get("waitingStatement")),
-                "blocking", String.valueOf(row.get("blockingStatement")),
-                "waitingBasis", row.get("waitingBasis"), "blockingBasis", row.get("blockingBasis"));
+        var report =
+                Map.of(
+                        "light",
+                        light,
+                        "durationMs",
+                        ticks.stream().map(t -> t.get("durationMs")).toList(),
+                        "lockQueryMs",
+                        ticks.stream().map(t -> t.get("lockQueryMs")).toList(),
+                        "waiting",
+                        String.valueOf(row.get("waitingStatement")),
+                        "blocking",
+                        String.valueOf(row.get("blockingStatement")),
+                        "waitingBasis",
+                        row.get("waitingBasis"),
+                        "blockingBasis",
+                        row.get("blockingBasis"));
         System.out.println("VF_TEST_SAMPLE " + new ObjectMapper().writeValueAsString(report));
     }
 
@@ -109,7 +131,8 @@ class InboxSamplingIT extends MySqlIntegrationTest {
     }
 
     private static long connectionId(Connection connection) throws SQLException {
-        try (var st = connection.createStatement(); var rs = st.executeQuery("SELECT CONNECTION_ID()")) {
+        try (var st = connection.createStatement();
+                var rs = st.executeQuery("SELECT CONNECTION_ID()")) {
             rs.next();
             return rs.getLong(1);
         }

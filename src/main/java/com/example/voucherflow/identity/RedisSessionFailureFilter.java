@@ -41,19 +41,22 @@ final class RedisSessionFailureFilter extends OncePerRequestFilter {
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+    protected void doFilterInternal(
+            HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
         try {
             chain.doFilter(request, response);
         } catch (RuntimeException | ServletException ex) {
-            if (response.isCommitted() || request.getAttribute(SessionRepositoryFilter.SESSION_REPOSITORY_ATTR) == null
+            if (response.isCommitted()
+                    || request.getAttribute(SessionRepositoryFilter.SESSION_REPOSITORY_ATTR) == null
                     || !redisUnavailable(ex)) {
                 throw ex;
             }
             // 提交会话时业务可能已经完成。仅替换尚未送出的正文，不重放请求。
             LoggerFactory.getLogger(RedisSessionFailureFilter.class).warn("VF_REDIS_UNAVAILABLE");
             var code = ErrorCode.SYSTEM_BUSY;
-            byte[] body = json.writeValueAsBytes(ApiResponse.error(code.name(), code.defaultMessage()));
+            byte[] body =
+                    json.writeValueAsBytes(ApiResponse.error(code.name(), code.defaultMessage()));
             response.resetBuffer();
             response.setStatus(code.httpStatus().value());
             response.setHeader("Retry-After", "1");
@@ -67,7 +70,8 @@ final class RedisSessionFailureFilter extends OncePerRequestFilter {
 
     private static boolean redisUnavailable(Throwable failure) {
         for (int depth = 0; depth < 8 && failure != null; depth++, failure = failure.getCause()) {
-            if (failure instanceof RedisConnectionFailureException || failure instanceof RedisConnectionException
+            if (failure instanceof RedisConnectionFailureException
+                    || failure instanceof RedisConnectionException
                     || failure instanceof RedisCommandTimeoutException) return true;
         }
         return false;

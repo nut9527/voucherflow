@@ -42,7 +42,8 @@ class RedisTimeCoverageTest {
         read(BEFORE, 100, 100_000);
         read(DURING, 200, 200_000);
         read(AFTER, 300, 300_000);
-        assertThat(result().effective()).isEqualTo(readings.report("docker-redis-time", 100).bounds());
+        assertThat(result().effective())
+                .isEqualTo(readings.report("docker-redis-time", 100).bounds());
     }
 
     @Test
@@ -73,8 +74,10 @@ class RedisTimeCoverageTest {
         var broken = new RedisTimeCoverage();
         broken.add(100 * MS, 101 * MS, 100_000L);
         broken.add(102 * MS, 103 * MS, 99_000L);
-        assertThat(broken.report(readings.report("docker-redis-time", 100), 110 * MS, 295 * MS)
-                .error()).isEqualTo("NON_MONOTONIC");
+        assertThat(
+                        broken.report(readings.report("docker-redis-time", 100), 110 * MS, 295 * MS)
+                                .error())
+                .isEqualTo("NON_MONOTONIC");
     }
 
     @Test

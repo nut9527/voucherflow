@@ -29,11 +29,12 @@ class SqlCapacityFeedbackTest {
     static class Settings {}
 
     private final StringRedisTemplate redis = mock(StringRedisTemplate.class);
-    private final ApplicationContextRunner context = new ApplicationContextRunner()
-            .withBean(StringRedisTemplate.class, () -> redis)
-            .withPropertyValues("voucherflow.sql-admission.mode=observe")
-            .withBean(MeterRegistry.class, () -> new SimpleMeterRegistry())
-            .withUserConfiguration(Settings.class, SqlCapacityFeedback.class);
+    private final ApplicationContextRunner context =
+            new ApplicationContextRunner()
+                    .withBean(StringRedisTemplate.class, () -> redis)
+                    .withPropertyValues("voucherflow.sql-admission.mode=observe")
+                    .withBean(MeterRegistry.class, () -> new SimpleMeterRegistry())
+                    .withUserConfiguration(Settings.class, SqlCapacityFeedback.class);
 
     @Test
     void defaultsToLegacyWithoutChangingTheExistingBudgetProperties() {
@@ -42,45 +43,85 @@ class SqlCapacityFeedbackTest {
 
     @Test
     void deploymentEnvironmentSelectsBalancedPolicy() {
-        var environment = new SystemEnvironmentPropertySource("systemEnvironment",
-                Map.of("VOUCHERFLOW_SQLADMISSION_FEEDBACKPOLICY", "balanced"));
-        verifyMode(context.withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(environment)),
+        var environment =
+                new SystemEnvironmentPropertySource(
+                        "systemEnvironment",
+                        Map.of("VOUCHERFLOW_SQLADMISSION_FEEDBACKPOLICY", "balanced"));
+        verifyMode(
+                context.withInitializer(
+                        ctx -> ctx.getEnvironment().getPropertySources().addFirst(environment)),
                 "balanced");
     }
 
     @Test
     void unknownPolicyDoesNotSilentlySwitchControllers() {
-        context.withPropertyValues("voucherflow.sql-admission.feedback-policy=invalid").run(ctx ->
-                assertThat(ctx.getStartupFailure()).hasRootCauseInstanceOf(IllegalArgumentException.class));
+        context.withPropertyValues("voucherflow.sql-admission.feedback-policy=invalid")
+                .run(
+                        ctx ->
+                                assertThat(ctx.getStartupFailure())
+                                        .hasRootCauseInstanceOf(IllegalArgumentException.class));
     }
 
     @Test
     void onlyNewIngressTimeoutsAreReportedOnEachSample() {
-        when(redis.execute(ArgumentMatchers.<RedisScript<List>>any(), anyList(), any(Object[].class)))
+        when(redis.execute(
+                        ArgumentMatchers.<RedisScript<List>>any(), anyList(), any(Object[].class)))
                 .thenReturn(List.of(180L, 0L, -1L, -1L, 0L, 0L, 0L));
-        context.withPropertyValues("voucherflow.sql-admission.feedback-policy=balanced").run(ctx -> {
-            var feedback = ctx.getBean(SqlCapacityFeedback.class);
-            var saturated = ctx.getBean(MeterRegistry.class).counter("vf.claim.ingress.saturated");
-            saturated.increment(80);
-            feedback.sample();
-            saturated.increment(3);
-            feedback.sample();
-            for (String delta : List.of("80", "3")) {
-                verify(redis).execute(ArgumentMatchers.<RedisScript<List>>any(), anyList(),
-                        eq("0"), eq("0"), eq("0"), eq("0"), eq("0"), eq("-1"), eq("-1"),
-                        eq("720"), eq("balanced"), eq(delta));
-            }
-        });
+        context.withPropertyValues("voucherflow.sql-admission.feedback-policy=balanced")
+                .run(
+                        ctx -> {
+                            var feedback = ctx.getBean(SqlCapacityFeedback.class);
+                            var saturated =
+                                    ctx.getBean(MeterRegistry.class)
+                                            .counter("vf.claim.ingress.saturated");
+                            saturated.increment(80);
+                            feedback.sample();
+                            saturated.increment(3);
+                            feedback.sample();
+                            for (String delta : List.of("80", "3")) {
+                                verify(redis)
+                                        .execute(
+                                                ArgumentMatchers.<RedisScript<List>>any(),
+                                                anyList(),
+                                                eq("0"),
+                                                eq("0"),
+                                                eq("0"),
+                                                eq("0"),
+                                                eq("0"),
+                                                eq("-1"),
+                                                eq("-1"),
+                                                eq("720"),
+                                                eq("balanced"),
+                                                eq(delta));
+                            }
+                        });
     }
 
     private void verifyMode(ApplicationContextRunner runner, String policy) {
-        when(redis.execute(ArgumentMatchers.<RedisScript<List>>any(), anyList(), any(Object[].class)))
+        when(redis.execute(
+                        ArgumentMatchers.<RedisScript<List>>any(), anyList(), any(Object[].class)))
                 .thenReturn(List.of(180L, 0L, -1L, -1L, 0L, 0L, 0L));
-        runner.run(ctx -> {
-            ctx.getBean(SqlCapacityFeedback.class).sample();
-            verify(redis).execute(ArgumentMatchers.<RedisScript<List>>any(),
-                    eq(List.of(SqlCapacityFeedback.SAMPLES, SqlAdmissionBudget.RATE, SqlCapacityFeedback.HISTORY)),
-                    eq("0"), eq("0"), eq("0"), eq("0"), eq("0"), eq("-1"), eq("-1"), eq("720"), eq(policy), eq("0"));
-        });
+        runner.run(
+                ctx -> {
+                    ctx.getBean(SqlCapacityFeedback.class).sample();
+                    verify(redis)
+                            .execute(
+                                    ArgumentMatchers.<RedisScript<List>>any(),
+                                    eq(
+                                            List.of(
+                                                    SqlCapacityFeedback.SAMPLES,
+                                                    SqlAdmissionBudget.RATE,
+                                                    SqlCapacityFeedback.HISTORY)),
+                                    eq("0"),
+                                    eq("0"),
+                                    eq("0"),
+                                    eq("0"),
+                                    eq("0"),
+                                    eq("-1"),
+                                    eq("-1"),
+                                    eq("720"),
+                                    eq(policy),
+                                    eq("0"));
+                });
     }
 }

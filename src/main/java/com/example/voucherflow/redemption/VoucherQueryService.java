@@ -41,7 +41,8 @@ public class VoucherQueryService {
     }
 
     /** 已鉴权的券号与持券人逐一配对，供同一批异步响应查询。 */
-    public Map<VoucherOwnerKey, VoucherDtos.Detail> ownedDetailsForUsers(List<VoucherOwnerKey> owners) {
+    public Map<VoucherOwnerKey, VoucherDtos.Detail> ownedDetailsForUsers(
+            List<VoucherOwnerKey> owners) {
         Map<VoucherOwnerKey, VoucherDtos.Detail> result = new HashMap<>();
         if (!owners.isEmpty()) {
             for (var row : vouchers.findOwnedBatch(owners)) {

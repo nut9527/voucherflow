@@ -17,11 +17,15 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 @Component
-@ConditionalOnProperty(name = "voucherflow.metrics.enabled", havingValue = "true", matchIfMissing = true)
+@ConditionalOnProperty(
+        name = "voucherflow.metrics.enabled",
+        havingValue = "true",
+        matchIfMissing = true)
 public class ClaimQueueMetrics {
     private static final Logger log = LoggerFactory.getLogger(ClaimQueueMetrics.class);
     // PENDING 包含延期重试，最老等待从受理开始计算，不能用被重试更新的 available_at。
-    private static final String INBOX_SAMPLE = """
+    private static final String INBOX_SAMPLE =
+            """
             SELECT COUNT(*), COALESCE(GREATEST(0, TIMESTAMPDIFF(MICROSECOND, MIN(accepted_at), UTC_TIMESTAMP(3))), 0)
             FROM claim_inbox FORCE INDEX (ix_claim_inbox_due)
             WHERE status='PENDING'
@@ -47,7 +51,11 @@ public class ClaimQueueMetrics {
         Backlog(MeterRegistry metrics, ClaimDispatch dispatch) {
             var tags = Tags.of("dispatch", dispatch.name());
             metrics.gauge("vf.claim.channel.pending", tags, this, b -> b.sample.pending());
-            metrics.gauge("vf.claim.channel.oldest.pending.seconds", tags, this, b -> b.sample.oldestSeconds());
+            metrics.gauge(
+                    "vf.claim.channel.oldest.pending.seconds",
+                    tags,
+                    this,
+                    b -> b.sample.oldestSeconds());
         }
     }
 
@@ -59,10 +67,14 @@ public class ClaimQueueMetrics {
     private final JdbcTemplate jdbc;
     private final Backlog broker;
     private final Backlog inbox;
+
     @Value("${voucherflow.sql-admission.mode:off}")
     private String sqlMode = "off";
 
-    public ClaimQueueMetrics(StringRedisTemplate redis, JdbcTemplate jdbc, MeterRegistry metrics,
+    public ClaimQueueMetrics(
+            StringRedisTemplate redis,
+            JdbcTemplate jdbc,
+            MeterRegistry metrics,
             ClaimQueueProperties queue,
             @Value("${voucherflow.messaging.inbox-producer-enabled:false}") boolean inboxProducer,
             @Value("${voucherflow.messaging.inbox-worker-enabled:false}") boolean inboxWorker) {
@@ -73,7 +85,8 @@ public class ClaimQueueMetrics {
         if (broker != null) {
             // 历史指标只反映 Broker 已受理集合。与带通道标签的指标共用采样。
             metrics.gauge("vf.claim.queue.pending", broker, b -> b.sample.pending());
-            metrics.gauge("vf.claim.queue.oldest.pending.seconds", broker, b -> b.sample.oldestSeconds());
+            metrics.gauge(
+                    "vf.claim.queue.oldest.pending.seconds", broker, b -> b.sample.oldestSeconds());
         }
     }
 
@@ -92,7 +105,8 @@ public class ClaimQueueMetrics {
 
     private Sample sampleInbox() {
         try {
-            return jdbc.queryForObject(INBOX_SAMPLE,
+            return jdbc.queryForObject(
+                    INBOX_SAMPLE,
                     (rs, row) -> new Sample(rs.getLong(1), rs.getLong(2) / 1_000_000d));
         } catch (DataAccessException ex) {
             log.warn("SQL inbox metrics unavailable: {}", ex.getClass().getSimpleName());
@@ -103,7 +117,9 @@ public class ClaimQueueMetrics {
     private Sample sampleBroker() {
         try {
             List<?> sample = redis.execute(SAMPLE, List.of(ClaimQueueBudget.ACCEPTED));
-            return new Sample(((Number) sample.get(0)).doubleValue(), ((Number) sample.get(1)).doubleValue() / 1000);
+            return new Sample(
+                    ((Number) sample.get(0)).doubleValue(),
+                    ((Number) sample.get(1)).doubleValue() / 1000);
         } catch (DataAccessException ex) {
             log.warn("Broker queue metrics unavailable: {}", ex.getClass().getSimpleName());
             return Sample.UNKNOWN;
